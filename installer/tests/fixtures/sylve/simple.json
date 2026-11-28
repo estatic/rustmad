@@ -1,0 +1,1 @@
+{"status":"success","message":"jail_listed_simple","data":[{"id":15,"name":"qdrant","ctId":112,"state":"ACTIVE"},{"id":17,"name":"kiwix","ctId":113,"state":"ACTIVE"},{"id":21,"name":"traefik","ctId":116,"state":"ACTIVE"}],"error":""}

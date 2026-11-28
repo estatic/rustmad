@@ -1,0 +1,63 @@
+use rustmad_core::cli::{parse, Command};
+use std::path::PathBuf;
+
+fn args(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn cli_no_args_serves_default_config() {
+    assert_eq!(
+        parse(&args(&[])),
+        Ok(Command::Serve(PathBuf::from("rustmad.toml")))
+    );
+    assert_eq!(
+        parse(&args(&["/x.toml"])),
+        Ok(Command::Serve(PathBuf::from("/x.toml")))
+    );
+}
+
+#[test]
+fn cli_rebuild_index_all_or_one() {
+    assert_eq!(
+        parse(&args(&["rebuild-index"])),
+        Ok(Command::RebuildIndex {
+            collection: None,
+            config: PathBuf::from("rustmad.toml")
+        })
+    );
+    assert_eq!(
+        parse(&args(&["rebuild-index", "--collection", "wiki", "/c.toml"])),
+        Ok(Command::RebuildIndex {
+            collection: Some("wiki".into()),
+            config: PathBuf::from("/c.toml")
+        })
+    );
+    assert!(parse(&args(&["rebuild-index", "--collection"])).is_err());
+    assert!(parse(&args(&["rebuild-index", "--bogus"])).is_err());
+}
+
+#[test]
+fn cli_migrate_index_needs_from_qdrant() {
+    assert_eq!(
+        parse(&args(&["migrate-index", "--from-qdrant"])),
+        Ok(Command::MigrateIndex {
+            collection: None,
+            config: PathBuf::from("rustmad.toml")
+        })
+    );
+    assert_eq!(
+        parse(&args(&[
+            "migrate-index",
+            "--from-qdrant",
+            "--collection",
+            "library",
+            "/c.toml"
+        ])),
+        Ok(Command::MigrateIndex {
+            collection: Some("library".into()),
+            config: PathBuf::from("/c.toml")
+        })
+    );
+    assert!(parse(&args(&["migrate-index"])).is_err());
+}

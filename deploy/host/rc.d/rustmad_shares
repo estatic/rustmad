@@ -1,0 +1,16 @@
+#!/bin/sh
+# PROVIDE: rustmad_shares
+# REQUIRE: FILESYSTEMS
+# BEFORE: jail sylve
+# KEYWORD: nojail
+#
+# Общая библиотека rustmad (nullfs ro) — до запуска джейлов, с проверкой путей.
+#   rustmad_shares_enable="YES"
+. /etc/rc.subr
+name=rustmad_shares
+rcvar=rustmad_shares_enable
+start_cmd="/bin/sh /usr/local/libexec/rustmad-shares.sh"
+stop_cmd=":"
+load_rc_config $name
+: "${rustmad_shares_enable:=NO}"
+run_rc_command "$1"

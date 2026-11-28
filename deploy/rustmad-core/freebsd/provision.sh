@@ -1,0 +1,19 @@
+#!/bin/sh
+# rustmad-core: сборка из этого репозитория (git archive HEAD), служба rustmad.
+# CORE_TOML — готовый rustmad.toml (installer/lib/config.sh); ставится root:rustmad 640.
+. "$REPO/deploy/provision-lib.sh"
+need CORE_TOML "файл rustmad.toml"
+SRC=/home/builder/rustmad
+pkg_add rust
+user_add rustmad /var/db/rustmad /usr/sbin/nologin
+user_add builder /home/builder /bin/sh -m
+in_jail rm -rf "$SRC"
+git -C "$REPO" archive --prefix=rustmad/ HEAD | as_user builder tar -xf - -C /home/builder
+cargo_build "$SRC" -p rustmad-core
+in_jail install -m 755 "$SRC/target/release/rustmad-core" /usr/local/bin/rustmad-core
+in_jail install -d -o rustmad -m 750 /var/db/rustmad /var/db/rustmad/library
+put /var/db/rustmad/themes/terminal/theme.css 644 < "$REPO/themes/terminal/theme.css"
+put /usr/local/etc/rustmad/rustmad.toml 640 root:rustmad < "$CORE_TOML"
+put /usr/local/etc/rc.d/rustmad 755 < "$REPO/deploy/rustmad-core/freebsd/rc.d/rustmad"
+svc_up rustmad
+rust_cleanup "$SRC"

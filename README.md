@@ -1,0 +1,107 @@
+# rustmad
+
+**An offline knowledge library with an AI assistant.** rustmad keeps encyclopedias, books, your own documents and media on your own computer or server, makes them searchable by meaning and by words, and lets a local AI assistant answer questions with links to the sources. It works without the internet; with the internet it can also search the web and import pages.
+
+rustmad is written in Rust, runs as a few small services, and needs no cloud account. The LLM runs locally (Ollama or any OpenAI-compatible server).
+
+> [!WARNING]
+> **Very early stage.** rustmad is tested only on FreeBSD (jails). The Docker Compose and local-service modes for Linux, macOS and Windows are written but not yet tested end to end. Expect rough edges and breaking changes.
+>
+> **AI-generated.** The code and the documentation were generated with the help of AI.
+
+**Goal:** an offline knowledge base you own. Planned next: navigation (offline maps) and radio — work with RTL-SDR receivers. See the [roadmap](ROADMAP.md).
+
+## Why
+
+- **Knowledge that stays available.** Wikipedia, Wikibooks, manuals and your notes work during an outage, in the field, on a boat, or on an isolated network.
+- **Answers you can check.** The assistant cites the articles it used; one click opens the source in the built-in reader.
+- **Your data, your hardware.** Files, the index and the chat stay on your machine. Nothing is sent outside unless you turn on web search.
+- **Low resource use.** The disk index keeps memory use small (tens to hundreds of MB) and does no work while idle — fit for a home server or a laptop.
+
+## What it does
+
+| Area | Features |
+|---|---|
+| Library | ZIM archives (Wikipedia, Wikibooks, …) via Kiwix; upload of Markdown, HTML, PDF, audio and video (speech is transcribed with whisper.cpp). |
+| Search | Hybrid search: by meaning (embeddings) and by words (BM25, Russian and English stemming), merged with RRF. Disk index (IVF int8 + tantivy) or Qdrant. |
+| Assistant | Chat with the library (ZeroClaw agent + MCP tools); sessions with memory; sources of each answer; an operations assistant that proposes actions — a human confirms each one. |
+| Wiki | Topic pages curated by the assistant from library articles, editable by people (Sausagewiki); a catalog of topics. |
+| Translation | Machine translation of articles into another language, cached and searchable. |
+| Web (optional) | Web search through SearXNG, page summaries, import of pages into the library with de-duplication. |
+| Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. |
+| Interface | Keyboard-first, themeable (default: green terminal theme); languages: Russian, English (Polish and German prepared). |
+
+## How it is built
+
+```
+browser ──► rustmad-core (Rust: UI, REST, MCP, index, ingest)
+               │        │            │
+               │        │            └─► Ollama / OpenAI-compatible LLM + embeddings
+               │        └─► Kiwix (ZIM)    Sausagewiki (wiki)
+               └─◄ ZeroClaw assistant (MCP client of the core)
+```
+
+- `crates/rustmad-core` — the core: web UI, REST API, MCP server, ingestion, disk index.
+- `crates/rustmad-component` — helpers for component authors (presence, MCP, events).
+- `crates/rustmad-install` — the installer for Docker Compose, local services and FreeBSD jails.
+- `installer/` — FreeBSD jail installer (Sylve API or native jails).
+- `deploy/` — Dockerfiles, FreeBSD provisioning templates, nginx proxy.
+
+## Install
+
+Short version — see **[docs/install.md](docs/install.md)** for the details and the dependency list.
+
+```sh
+git clone https://github.com/estatic/rustmad.git
+cd rustmad
+cargo run --release -p rustmad-install
+```
+
+The installer asks, in order: the language, the deployment mode, the install folder, the Ollama URL and models, and optional parts (assistant, wiki).
+
+| Mode | For | Needs |
+|---|---|---|
+| Docker Compose | Linux, macOS, Windows (Docker Desktop) | Docker with the compose plugin, Rust to run the installer, Ollama |
+| Local services | Linux (systemd user units), macOS (launchd), Windows (PowerShell scripts) | Rust, kiwix-tools, Ollama |
+| FreeBSD jails | FreeBSD servers (Sylve or native jails) | FreeBSD 15, `installer/install.sh` |
+
+Then open **http://localhost:8090/**.
+
+Before the first start, pull the models into Ollama:
+
+```sh
+ollama pull qwen3:8b
+ollama pull nomic-embed-text
+```
+
+## Use
+
+1. **Add knowledge.** Files → upload ZIM archives (from [library.kiwix.org](https://library.kiwix.org)), PDFs, notes or recordings. With auto-indexing on, each file is indexed at once.
+2. **Ask.** The home page is a chat with the assistant; answer sources appear on the right. Weak matches are folded away.
+3. **Read.** Links open in the reader (Esc closes it). Library shows all books; Wiki shows curated topics.
+4. **Operate.** Operations: ask the operations assistant (“index the book …”, “switch the interface to English”); it proposes an action, you confirm it. Settings and Status are next to it.
+5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status; `/` search; F1 help.
+
+Documentation in Russian: [docs/ru/](docs/ru/README.md).
+
+More: [application language](docs/i18n.md), [disk index and migration from Qdrant](docs/disk-index.md), [web import](docs/web-import.md), [component contract](docs/component-contract.md), [security and TLS](docs/security-tls.md), [search quality](docs/search-quality.md), [FreeBSD installer](installer/README.md).
+
+## Roadmap
+
+See **[ROADMAP.md](ROADMAP.md)** — what is done and what is planned.
+
+## Contributing
+
+Fixes and additions are welcome. Open an [issue](https://github.com/estatic/rustmad/issues) for bugs, questions and ideas, or send a pull request.
+
+## Development
+
+```sh
+cargo test --workspace          # all tests (Node is used for a few JS tests if present)
+cargo clippy --workspace --all-targets -- -D warnings
+sh installer/tests/run.sh       # FreeBSD installer tests (run on any POSIX shell)
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE). Sausagewiki (GPLv3), Kiwix (GPLv3), ZeroClaw and Qdrant run as separate programs; rustmad does not link them.

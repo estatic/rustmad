@@ -1,0 +1,16 @@
+general:
+  debug: false
+search:
+  safe_search: 0
+  formats:
+    - html
+server:
+  port: 8888
+  bind_address: "127.0.0.1"
+  # Is overwritten by ${SEARXNG_SECRET}
+  secret_key: "ultrasecretkey"
+  limiter: false
+  image_proxy: false
+ui:
+  static_use_hash: false
+default_doi_resolver: 'oadoi.org'

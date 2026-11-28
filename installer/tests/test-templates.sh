@@ -1,0 +1,98 @@
+#!/bin/sh
+# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
+# Шаблоны deploy/<svc>/freebsd/provision.sh: последовательность команд (программы поддельные).
+# Безопасность: на хосте ничего не пишется в корень джейла — все файловые операции
+# идут внутри джейла (jexec), файлы с хоста — через stdin (функция put).
+. "$(dirname "$0")/lib.sh"
+REPO=$(cd "$INSTALLER/.." && pwd)
+CALLS=$TMP/calls
+PUT=$TMP/put
+export CALLS PUT
+for p in pkg install fetch tar git rm; do
+    fake "$p" "echo \"$p \$*\" >> \"\$CALLS\""
+done
+fake git 'echo "git $*" >> "$CALLS"; echo archive-stream'
+# jexec: службы не запущены, пользователей нет. put (": put;") — stdin в $PUT/<путь>.
+# tar из конвейера (git archive | tar): сначала дочитать stdin, потом писать журнал —
+# иначе строка tar может опередить строку git (гонка, тест «core» плавал).
+fake jexec 'case "$*" in *" tar -xf - "*) cat > /dev/null ;; esac
+echo "jexec $*" >> "$CALLS"
+case "$*" in
+    *": put;"*) shift 4; d=$2; mkdir -p "$PUT$(dirname "$d")"; cat > "$PUT$d" ;;
+    *" service "*" status") exit 1 ;;
+    *" pw usershow "*) exit 1 ;;
+    *" test -x "* | *" test -f "*) exit 1 ;;
+esac
+exit 0'
+
+run() {
+    _s=$1
+    shift
+    : > "$CALLS"
+    /bin/rm -rf "$PUT"
+    env JAIL=J REPO="$REPO" AS_ROOT= "$@" sh "$REPO/deploy/$_s/freebsd/provision.sh" > "$TMP/out" 2>&1
+}
+in_order() {
+    _last=0
+    for _p; do
+        _n=$(grep -nF -- "$_p" "$CALLS" | head -1 | cut -d: -f1)
+        [ -n "$_n" ] || { echo "нет: $_p"; return; }
+        [ "$_n" -gt "$_last" ] || { echo "порядок: $_p"; return; }
+        _last=$_n
+    done
+    echo yes
+}
+# Ни одна программа хоста (не jexec/pkg) не трогает файлы джейла.
+host_safe() { grep -v '^jexec \|^pkg \|^git ' "$CALLS" | grep -c . ; }
+put_of() { cat "$PUT$1" 2>/dev/null; }
+
+run qdrant
+check "qdrant" "$(in_order 'pkg -j J install -y qdrant' 'jexec J sysrc qdrant_enable=YES' 'jexec J service qdrant start')" "yes"
+check "qdrant_no_host_ops" "$(host_safe)" "0"
+
+run llm
+check "llm" "$(in_order 'pkg -j J install -y ollama' 'jexec J sysrc ollama_enable=YES ollama_use_vulkan=0 ollama_env=OLLAMA_HOST=0.0.0.0:11434' 'jexec J service ollama start' 'jexec J ollama pull nomic-embed-text' 'jexec J ollama pull qwen3:8b')" "yes"
+run llm LLM_MODELS="a b"
+check "llm_models_override" "$(grep -c 'ollama pull' "$CALLS")" "2"
+
+run kiwix
+check "kiwix" "$(in_order 'pkg -j J install -y kiwix-tools' 'jexec J pw useradd kiwix -d /var/db/kiwix -s /usr/sbin/nologin' 'jexec J install -d -o kiwix /var/db/kiwix /var/db/kiwix/zim' 'jexec J install -d -o root -m 755 /var/db/kiwix/shared' 'jexec J sysrc kiwix_serve_enable=YES kiwix_serve_port=8080' 'jexec J service kiwix_serve start')" "yes"
+check "kiwix_rc_put" "$(put_of /usr/local/etc/rc.d/kiwix_serve)" "$(cat "$REPO/deploy/kiwix/freebsd/rc.d/kiwix_serve")"
+check "kiwix_sync_put" "$(put_of /usr/local/libexec/kiwix-sync.sh)" "$(cat "$REPO/deploy/kiwix/freebsd/kiwix-sync.sh")"
+check "kiwix_sync_cron" "$(put_of /etc/cron.d/kiwix-sync)" "* * * * * kiwix /usr/local/libexec/kiwix-sync.sh"
+check "kiwix_empty_library" "$(put_of /var/db/kiwix/library.xml)" '<library version="20110515"></library>'
+check "kiwix_library_owner" "$(grep -c '_ /var/db/kiwix/library.xml 644 kiwix$' "$CALLS")" "1"
+check "kiwix_library_before_start" "$(in_order '/var/db/kiwix/library.xml' 'service kiwix_serve start')" "yes"
+check "kiwix_no_host_ops" "$(host_safe)" "0"
+
+run sausagewiki
+check "sausagewiki_needs_addr" "$(grep -c 'WIKI_ADDR' "$TMP/out")" "1"
+run sausagewiki WIKI_ADDR=10.0.0.5
+check "sausagewiki" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd sausagewiki' 'jexec J pw useradd builder -d /home/builder -s /bin/sh -m' 'jexec -U builder J fetch -o /home/builder/sw.tar.gz https://github.com/maghoff/sausagewiki/archive/b034dcf61ab299f48b6dce4bad15745e31fc0bca.tar.gz' '9b05061198af6c9c22365f3d92a9ffd66f5c3ee0aefb89a0c45bcdfc9908eb57' 'jexec -U builder J tar -xf /home/builder/sw.tar.gz -C /home/builder/src-sw --strip-components 1' 'jexec -U builder J sh -c cd /home/builder/src-sw && HOME=/home/builder cargo build --release' 'jexec J install -m 755 /home/builder/src-sw/target/release/sausagewiki /usr/local/bin/sausagewiki' 'jexec J sysrc sausagewiki_enable=YES sausagewiki_address=10.0.0.5 sausagewiki_port=8080' 'jexec J service sausagewiki start')" "yes"
+check "sausagewiki_rust_removed_after_build" "$(in_order 'cargo build' 'pkg -j J delete -y rust' 'jexec J rm -rf /home/builder/src-sw/target')" "yes"
+check "sausagewiki_no_host_ops" "$(host_safe)" "0"
+
+printf 'listen = "127.0.0.1:8090"\n' > "$TMP/core.toml"
+run rustmad-core
+check "core_needs_toml" "$(grep -c 'CORE_TOML' "$TMP/out")" "1"
+run rustmad-core CORE_TOML="$TMP/core.toml"
+check "core" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad -s /usr/sbin/nologin' 'jexec J rm -rf /home/builder/rustmad' 'archive --prefix=rustmad/ HEAD' 'jexec -U builder J tar -xf - -C /home/builder' 'cargo build --release -p rustmad-core' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-core /usr/local/bin/rustmad-core' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad /var/db/rustmad/library' 'jexec J sysrc rustmad_enable=YES' 'jexec J service rustmad start')" "yes"
+check "core_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/rustmad.toml 640 root:rustmad$' "$CALLS")" "1"
+check "core_toml_content" "$(put_of /usr/local/etc/rustmad/rustmad.toml)" 'listen = "127.0.0.1:8090"'
+check "core_theme" "$(put_of /var/db/rustmad/themes/terminal/theme.css)" "$(cat "$REPO/themes/terminal/theme.css")"
+check "core_rust_removed_after_build" "$(in_order 'cargo build' 'pkg -j J delete -y rust' 'jexec J rm -rf /home/builder/rustmad/target')" "yes"
+check "core_no_host_ops" "$(host_safe)" "0"
+
+run proxy KIWIX_ADDR=10.0.0.7 WIKI_ADDR=10.0.0.8
+check "proxy" "$(in_order 'pkg -j J install -y nginx' 'jexec J sh /root/proxy/gen-cert.sh' 'jexec J nginx -t' 'jexec J sysrc nginx_enable=YES' 'jexec J service nginx start')" "yes"
+conf=$(put_of /usr/local/etc/nginx/nginx.conf)
+case "$conf" in *"proxy_pass http://10.0.0.7:8080;"*"proxy_pass http://10.0.0.8:8080;"*) r=yes ;; *) r=no ;; esac
+check "proxy_addrs_substituted" "$r" "yes"
+case "$conf" in *10.10.0.212* | *10.10.0.226*) r=no ;; *) r=yes ;; esac
+check "proxy_no_hardcoded_lan_ips" "$r" "yes"
+# Загрузка: предел частоты и одновременных потоков на IP (диск не заполнить параллельно).
+up=$(printf '%s\n' "$conf" | awk '/location = \/ops\/upload/ { f = 1 } f { print } f && /}/ { exit }')
+case "$up" in *"limit_req zone=upload"*"limit_conn upload_conn 2;"*) r=yes ;; *) r=no ;; esac
+check "proxy_upload_limited" "$r" "yes"
+check "proxy_no_host_ops" "$(host_safe)" "0"
+finish

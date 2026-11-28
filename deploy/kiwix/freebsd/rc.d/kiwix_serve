@@ -1,0 +1,51 @@
+#!/bin/sh
+#
+# PROVIDE: kiwix_serve
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Служба kiwix-serve для rustmad (пакет www/kiwix-tools не ставит rc-скрипт).
+#
+# rc.conf:
+#   kiwix_serve_enable="YES"
+#   kiwix_serve_user="kiwix"                         # по умолчанию
+#   kiwix_serve_port="8080"                          # по умолчанию
+#   kiwix_serve_library="/var/db/kiwix/library.xml"  # по умолчанию
+#   kiwix_serve_flags=""                             # доп. флаги kiwix-serve
+
+. /etc/rc.subr
+
+name=kiwix_serve
+rcvar=kiwix_serve_enable
+
+load_rc_config $name
+
+: ${kiwix_serve_enable:="NO"}
+: ${kiwix_serve_user:="kiwix"}
+: ${kiwix_serve_port:="8080"}
+: ${kiwix_serve_library:="/var/db/kiwix/library.xml"}
+: ${kiwix_serve_flags:=""}
+
+pidfile="/var/run/${name}.pid"
+# В pidfile — pid надзирающего daemon(8) (-P), поэтому procname не задаём.
+kiwix_serve_bin="/usr/local/bin/kiwix-serve"
+command="/usr/sbin/daemon"
+# Пользователя задаёт rc.subr (${name}_user → su). Флаг -u у daemon(8) с -r
+# ломает перезапуск: initgroups без прав root.
+command_args="-f -r -P ${pidfile} -t ${name} \
+    ${kiwix_serve_bin} --port ${kiwix_serve_port} ${kiwix_serve_flags} \
+    --library --monitorLibrary ${kiwix_serve_library}"
+
+start_precmd="${name}_precmd"
+
+kiwix_serve_precmd()
+{
+    # daemon(8) пишет pidfile от имени пользователя службы.
+    install -o "${kiwix_serve_user}" -m 644 /dev/null "${pidfile}"
+    if [ ! -f "${kiwix_serve_library}" ]; then
+        echo "${name}: library file ${kiwix_serve_library} not found (kiwix-manage ... add <file>.zim)"
+        return 1
+    fi
+}
+
+run_rc_command "$1"

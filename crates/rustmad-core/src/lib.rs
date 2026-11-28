@@ -1,0 +1,34 @@
+//! rustmad-core — контрол-плейн rustmad: REST API, UI, оркестрация.
+
+pub mod autoindex;
+pub mod chat;
+pub mod chunk;
+pub mod cli;
+pub mod components;
+pub mod config;
+pub mod curate;
+pub mod docs;
+pub mod embed;
+pub mod files;
+pub mod http;
+pub mod i18n;
+pub mod index;
+pub mod ingest;
+pub mod jobs;
+pub mod lexical;
+pub mod library;
+pub mod mcp;
+pub mod ops;
+pub mod qdrant;
+pub mod reader;
+pub mod search;
+pub mod services;
+pub mod store;
+pub mod themes;
+pub mod token;
+pub mod transcribe;
+pub mod translate;
+pub mod ui;
+pub mod web;
+pub mod wiki;
+pub mod zim_reader;

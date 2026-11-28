@@ -1,0 +1,52 @@
+# Запросы проверки качества переезда индекса (migrate-index): по одному в строке.
+# Темы библиотеки: энциклопедия, навигация, электроника, медицина, история, быт.
+закон Ома для участка цепи
+как работает ядерный реактор
+первая помощь при ожоге
+навигация по звёздам без компаса
+история Древнего Рима
+фотосинтез у растений
+устройство двигателя внутреннего сгорания
+симптомы сердечного приступа
+как очистить воду в походе
+Великая Отечественная война Сталинградская битва
+теория относительности Эйнштейна
+рецепт борща
+строение клетки
+как работает транзистор
+вулканы и землетрясения
+Пётр Первый реформы
+электромагнитная индукция
+лечение простуды у детей
+солнечная система планеты
+как развести костёр под дождём
+квантовая механика принцип неопределённости
+происхождение русского языка
+антибиотики и устойчивость бактерий
+устройство радиоприёмника
+климат Сибири
+ДНК и наследственность
+как пользоваться секстантом
+Наполеон Бонапарт поход на Россию
+химические элементы таблица Менделеева
+съедобные грибы средней полосы
+how does a solar panel work
+treatment of hypothermia
+history of the printing press
+basic electronics resistor color code
+how to purify drinking water
+photosynthesis light reaction
+celestial navigation with a sextant
+World War II Battle of Stalingrad
+how vaccines work immune system
+3D printer Voron build
+Ohm's law voltage current resistance
+plate tectonics earthquakes
+Roman Empire fall
+how a nuclear reactor produces electricity
+first aid for bleeding
+operating system kernel scheduler
+Linux file permissions
+ancient Egypt pyramids construction
+radio antenna design dipole
+edible wild plants foraging

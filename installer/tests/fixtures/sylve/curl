@@ -1,0 +1,29 @@
+#!/bin/sh
+# Поддельный curl для test-sylve.sh. Маршруты — файл $FAKE_DIR/routes:
+#   <метод> <путь после /api> <код> <файл ответа> [once]
+# Журналы: curl.argv (аргументы), curl.req (метод и путь), curl.headers (stdin -H @-), curl.bodies.
+printf '%s\n' "$*" >> "$FAKE_DIR/curl.argv"
+m=""; out=/dev/null; data=""; url=""; hdr=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        -X) m=$2; shift ;;
+        -o) out=$2; shift ;;
+        -w) shift ;;
+        -H) [ "$2" = @- ] && hdr=1; shift ;;
+        --data) data=${2#@}; shift ;;
+        http*) url=$1 ;;
+    esac
+    shift
+done
+[ -n "$m" ] || { [ -n "$data" ] && m=POST || m=GET; }
+[ "$hdr" = 1 ] && cat >> "$FAKE_DIR/curl.headers"
+[ -n "$data" ] && { cat "$data"; echo; } >> "$FAKE_DIR/curl.bodies"
+path=${url#*/api}
+echo "$m $path" >> "$FAKE_DIR/curl.req"
+n=$(awk -v m="$m" -v p="$path" '$1 == m && $2 == p { print NR; exit }' "$FAKE_DIR/routes")
+[ -n "$n" ] || { printf 404; exit 0; }
+# shellcheck disable=SC2046 # строка маршрута — слова через пробел
+set -- $(sed -n "${n}p" "$FAKE_DIR/routes")
+cat "$FAKE_DIR/$4" > "$out"
+[ "${5:-}" = once ] && { sed "${n}d" "$FAKE_DIR/routes" > "$FAKE_DIR/routes.new"; mv "$FAKE_DIR/routes.new" "$FAKE_DIR/routes"; }
+printf '%s' "$3"

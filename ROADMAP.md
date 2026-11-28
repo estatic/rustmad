@@ -1,0 +1,47 @@
+# Roadmap
+
+✅ done · 🚧 in progress · 📋 planned
+
+## Core and library
+
+- ✅ ZIM reading (pure Rust), clean text extraction, chunking, ingestion with resume after a restart
+- ✅ Hybrid search: embeddings + BM25 (Russian/English stemming), RRF
+- ✅ Reader for ZIM articles, wiki pages, uploaded files and translations
+- ✅ Uploads: Markdown, HTML, PDF, audio/video (ffmpeg + whisper.cpp), auto-indexing, deletion with index cleanup
+- ✅ Disk index (IVF int8 + tantivy): low memory, no idle work; `migrate-index` from Qdrant with a recall gate
+- 📋 Live migration of the reference installation from Qdrant to the disk index
+- 📋 OCR for scanned PDFs and images (tesseract)
+
+## Assistant
+
+- ✅ Chat through ZeroClaw over MCP; sessions with memory; sources per answer
+- ✅ Operations assistant: every change waits for a human confirmation
+- ✅ Wiki curation from library articles; topic catalog
+- ✅ Machine translation of articles, cached and searchable
+- ✅ Web search (SearXNG), page summaries, import with de-duplication
+- 📋 MCP tool descriptions in English; prompts per language
+
+## Interface and languages
+
+- ✅ Keyboard-first UI, themes, split chat/sources screen, Markdown answers
+- ✅ Application language setting (`[ui] lang`): Russian, English; change through the assistant
+- 📋 Polish and German translations (the mechanism is ready)
+- 📋 FreeBSD installer messages in English
+
+## Deployment
+
+- ✅ FreeBSD jails: Sylve API and native backends, provisioning templates, nginx with TLS
+- ✅ `rustmad-install`: one installer for Docker Compose, local services and FreeBSD
+- 🚧 Docker Compose: core, Kiwix, Sausagewiki, ZeroClaw (images built locally; files written and unit-tested, not yet run end to end)
+- 🚧 Local services: systemd user units, launchd agents, PowerShell scripts (unit-tested, not yet run end to end)
+- 🚧 CI on GitHub Actions: Linux tests, macOS and Windows builds (`.github/workflows/ci.yml`; not run yet)
+- 📋 Prebuilt images on GHCR (amd64/arm64) and release binaries
+- 📋 Transcription (whisper.cpp) in the core Docker image
+- 📋 User data on separate NFS storage
+
+## Components
+
+- ✅ Component contract v1: menu, pages through the core, MCP tools, MQTT presence and events
+- 📋 Navigation: offline maps (Martin vector tiles)
+- 📋 Radio: work with RTL-SDR receivers
+- 📋 Learning (Kolibri)

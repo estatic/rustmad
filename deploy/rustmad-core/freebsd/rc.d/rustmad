@@ -1,0 +1,46 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Служба rustmad-core (REST API rustmad).
+#
+# rc.conf:
+#   rustmad_enable="YES"
+#   rustmad_user="rustmad"                              # по умолчанию
+#   rustmad_config="/usr/local/etc/rustmad/rustmad.toml" # по умолчанию
+#
+# Конфиг содержит api_token: владелец root, группа rustmad, права 640.
+# Вывод службы (stdout/stderr) идёт в syslog с тегом rustmad.
+
+. /etc/rc.subr
+
+name=rustmad
+rcvar=rustmad_enable
+
+load_rc_config $name
+
+: ${rustmad_enable:="NO"}
+: ${rustmad_user:="rustmad"}
+: ${rustmad_config:="/usr/local/etc/rustmad/rustmad.toml"}
+
+pidfile="/var/run/${name}.pid"
+rustmad_bin="/usr/local/bin/rustmad-core"
+command="/usr/sbin/daemon"
+# Пользователя задаёт rc.subr (${name}_user → su); daemon -u с -r ломает перезапуск.
+# В pidfile — pid надзирающего daemon(8) (-P), поэтому procname не задаём.
+command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_bin} ${rustmad_config}"
+
+start_precmd="${name}_precmd"
+
+rustmad_precmd()
+{
+    install -o "${rustmad_user}" -m 644 /dev/null "${pidfile}"
+    if [ ! -r "${rustmad_config}" ]; then
+        echo "${name}: config ${rustmad_config} not found"
+        return 1
+    fi
+}
+
+run_rc_command "$1"

@@ -1,0 +1,16 @@
+# rustmad-core в джейле. Скопируй в /usr/local/etc/rustmad/rustmad.toml
+# (владелец root, группа rustmad, права 640) и поправь адреса.
+
+listen = "<IP джейла>:8090"           # наружу — только с api_token
+allowed_hosts = ["<IP джейла>", "rustmad.home"] # Host, который принимает ядро; proxy передаёт rustmad.home
+api_token = "<openssl rand -hex 32>"   # без токена API открыт всем в LAN
+library_dir = "/var/db/rustmad/library"
+
+qdrant_url = "http://<IP qdrant>:6333"
+kiwix_url = "http://<IP kiwix>:8080"
+wiki_url = "http://<IP sausagewiki>:8080"
+embed_model = "nomic-embed-text"
+
+[provider]
+base_url = "http://<IP провайдера>:11434"
+model = "llama3.1"

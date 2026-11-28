@@ -1,0 +1,40 @@
+# rustmad — пример конфигурации. Скопируй в rustmad.toml и поправь адреса.
+# Любое поле можно переопределить переменной окружения RUSTMAD_<ИМЯ>:
+#   RUSTMAD_LISTEN, RUSTMAD_API_TOKEN, RUSTMAD_ALLOWED_HOSTS (через запятую), RUSTMAD_LIBRARY_DIR,
+#   RUSTMAD_QDRANT_URL, RUSTMAD_KIWIX_URL, RUSTMAD_WIKI_URL, RUSTMAD_EMBED_MODEL,
+#   RUSTMAD_PROVIDER_BASE_URL, RUSTMAD_PROVIDER_MODEL, RUSTMAD_PROVIDER_API_KEY
+
+# listen = "127.0.0.1:8090"   # адрес HTTP API (по умолчанию только localhost;
+#                              # в джейле за proxy укажи IP джейла явно)
+# api_token = "..."         # если задан — API требует Authorization: Bearer <api_token>
+# ops_token = "..."         # токен операций (/ops/*, /mcp/ops); нет — создаётся в ops.token рядом с конфигом. Токен API операции НЕ открывает.
+# allowed_hosts = ["rustmad.home"]  # без api_token сервер принимает только Host localhost/127.0.0.1/[::1] и эти имена (защита от DNS rebinding)
+# library_dir = "library"   # каталог ZIM; POST /ingest берёт файлы только отсюда
+qdrant_url = "http://10.10.0.119:6333"
+kiwix_url = "http://kiwix.home:8080"   # пусто или нет строки — не настроено
+wiki_url = "http://wiki.home:8081"
+embed_model = "nomic-embed-text"
+# Размерность векторов модели (nomic-embed-text — 768, bge-m3 — 1024). Смена модели — новая коллекция.
+embed_dim = 768
+
+# Чат: шлюз ZeroClaw (`POST /webhook`). Пусто — чат отвечает 503.
+# Токен шлюза остаётся на сервере и не уходит в браузер. Права файла — 640.
+zeroclaw_url = ""
+# zeroclaw_token = "<pairing-токен>"
+zeroclaw_agent = "assistant"
+
+[provider]
+# Любой OpenAI-совместимый сервер: Ollama, llama.cpp, LM Studio, DeepSeek.
+base_url = "http://10.10.0.143:11434"
+model = "llama3.1"
+# api_key = "sk-..."   # не нужен для локальных провайдеров
+
+# Индекс: Qdrant (по умолчанию) или файлы на диске. Переезд и откат: docs/disk-index.md.
+# [index]
+# backend = "qdrant"            # "qdrant" | "disk"
+# dir = "/var/db/rustmad/index"
+# nprobe = 16                   # групп IVF на запрос
+
+# Поиск в сети (SearXNG) и импорт страниц: docs/web-import.md. Нет раздела — выключено.
+# [web]
+# searxng_url = "http://searx.home:8888"

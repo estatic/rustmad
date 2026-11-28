@@ -1,0 +1,94 @@
+/* Sausagewiki (wiki.home) в оформлении rustmad.
+ * nginx вставляет перед </head>: /_rustmad/theme.css (цвета и шрифт темы), затем этот файл.
+ * Перед блоком поиска nginx вставляет шапку rustmad (.rustmad-bar).
+ * Переменные Sausagewiki (--theme-*) берут цвета темы; белые фоны и колонка 616px сняты. */
+
+body[class*="theme-"] {
+  --theme-main: var(--bg);
+  --theme-text: var(--fg);
+  --theme-input: var(--bg);
+  --theme-link: var(--accent);
+  --button-alt: var(--bg);
+}
+
+html, body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+}
+
+body { margin: 0 auto; padding: 0 16px; max-width: var(--maxw); box-sizing: border-box; }
+
+h1, h2, h3, h4, h5, h6, article, .notice, footer, .button, input, textarea, .editor {
+  font-family: var(--font-mono);
+}
+
+/* Одна ширина со страницами rustmad. */
+.container, .hero, header, article, article > *, .search, footer,
+.search-container, .edit .editor, .edit .rendered {
+  max-width: var(--maxw);
+}
+
+a, a:visited { color: var(--fg); }
+a:visited { color: var(--dim); }
+a:hover { color: var(--accent); background: transparent; }
+a[href^="http"]::after { color: var(--dim); }
+
+/* Шапка статьи Sausagewiki: без цветной плашки. */
+.hero { background: var(--bg); color: var(--fg); border-bottom: 1px solid var(--border); }
+.hero h1, .hero input { color: var(--fg); background: transparent; }
+.hero header h1::before { content: none; }
+.hero header h1 { text-transform: none; letter-spacing: normal; }
+.hero header { display: block; }
+
+input, textarea, .editor textarea[name="body"], input[type="search"] {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+}
+input:focus, textarea:focus { outline: 1px solid var(--accent); }
+input[type="search"]::placeholder, .hero input::placeholder { color: var(--dim); }
+
+.button, .button-default, .button-cancel, .btn-row > * {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+}
+.button:not([disabled]):hover, .btn-row > *:hover { background: var(--fg); color: var(--bg); }
+
+.live-results .search-result, .live-results .search-result a,
+.editor, .edit .rendered {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--border);
+}
+.live-results .search-result a:focus, .live-results .search-result a:hover {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+code, pre { background: transparent; border: 1px solid var(--border); color: var(--fg); }
+blockquote, article > blockquote { border-left: 1px solid var(--border); color: var(--dim); }
+article > hr { border-color: var(--border); }
+table, th, td { border-color: var(--border); }
+footer, footer a { color: var(--dim); background: var(--bg); border-top: 1px solid var(--border); }
+.diff .added, .added { background: transparent; color: var(--accent); }
+.diff .removed, .removed { background: transparent; color: var(--dim); text-decoration: line-through; }
+
+/* Панель кнопок редактора: в Sausagewiki она стоит справа от колонки 616px.
+ * Колонка теперь шире — панель у правого края экрана, тёмная. */
+.editor-controls, .edit .editor-controls {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+}
+@media (min-width: 960px) {
+  .edit .editor-controls { left: auto; right: 2ch; }
+  .edit .editor, .edit .rendered { margin-right: 160px; }
+}
+.button-cancel:active, .button-cancel:hover { background: var(--fg); color: var(--bg); }
+.popup, .modal-block { background: var(--bg); color: var(--fg); border: 1px solid var(--border); }
+
+/* Шапка rustmad над страницей вики. */
+.rustmad-bar header { padding-top: 1ch; }
+.rustmad-bar h1 { font-size: 1em; }

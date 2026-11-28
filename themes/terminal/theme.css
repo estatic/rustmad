@@ -1,0 +1,290 @@
+/* rustmad — тема "terminal". Стиль терминалов IBM: чёрный фон, зелёный фосфор.
+   Без логотипов и товарных знаков IBM. Токены вынесены в :root для смены темы. */
+
+:root {
+  --bg: #000000;
+  --fg: #4aff7a;          /* зелёный фосфор; контраст на чёрном > 10:1 (WCAG AA/AAA) */
+  --dim: #2fae53;         /* приглушённый зелёный; контраст > 4.5:1 */
+  --accent: #b6ffcb;      /* фокус/подсветка */
+  --border: #1f7a3d;
+  --sel-bg: var(--fg);
+  --sel-fg: #000000;
+  --font-mono: "IBM Plex Mono", "DejaVu Sans Mono", "Courier New", monospace;
+  --maxw: min(160ch, 100%);
+}
+
+* { box-sizing: border-box; }
+
+html { background: var(--bg); }
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  line-height: 1.5;
+  margin: 0;
+  padding: 2ch 2ch 6ch;
+  max-width: var(--maxw);
+  margin-inline: auto;
+}
+
+::selection { background: var(--sel-bg); color: var(--sel-fg); }
+
+a { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+a:hover { background: var(--fg); color: var(--bg); text-decoration: none; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header h1 {
+  margin: 0 0 1ch;
+  font-weight: 700;
+  letter-spacing: 0.1ch;
+  text-transform: uppercase;
+}
+header h1::before { content: "> "; color: var(--dim); }
+
+form[role="search"] { display: flex; gap: 1ch; margin-bottom: 1.5ch; }
+
+input[type="search"],
+button {
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--border);
+  padding: 0.5ch 1ch;
+  caret-color: var(--fg);          /* блочный курсор ввода */
+}
+input[type="search"] { flex: 1; }
+input[type="search"]::placeholder { color: var(--dim); }
+
+button { cursor: pointer; }
+button:hover, button:focus-visible { background: var(--fg); color: var(--bg); }
+
+nav { color: var(--dim); margin-bottom: 1.5ch; }
+
+main { border-top: 1px solid var(--border); padding-top: 1ch; }
+
+ol.results { list-style: none; margin: 0; padding: 0; }
+ol.results > li {
+  border: 1px solid var(--border);
+  padding: 1ch;
+  margin-bottom: 1ch;
+}
+ol.results h2 { margin: 0 0 0.5ch; font-size: 1em; }
+.source { color: var(--dim); margin: 0 0 0.5ch; }
+.snippet { margin: 0; }
+.error { color: var(--accent); border: 1px solid var(--border); padding: 1ch; }
+
+/* Строка подсказок клавиш — закреплена внизу. */
+.hints {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  color: var(--dim);
+  padding: 0.5ch 2ch;
+  font-size: 0.85em;
+  text-align: center;
+}
+.hints kbd {
+  color: var(--fg);
+  border: 1px solid var(--border);
+  padding: 0 0.5ch;
+  border-radius: 2px;
+}
+
+/* --- Эффекты ЭЛТ (свечение, строки развёртки). Отключаемо и уважает reduced-motion. --- */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-no-crt]) body { text-shadow: 0 0 2px var(--dim); }
+  :root:not([data-no-crt]) body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(0, 0, 0, 0.25) 3px
+    );
+    mix-blend-mode: multiply;
+  }
+}
+
+/* --- Модальная читалка (reader.js). Без JS не показывается. --- */
+.modal[hidden] { display: none; }
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgba(0, 0, 0, 0.85);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 2ch;
+}
+.modal-box {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  width: 80vw;
+  max-width: 100%;
+  max-height: calc(100vh - 4ch);
+  display: flex;
+  flex-direction: column;
+}
+.modal-close {
+  align-self: flex-end;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  font: inherit;
+  margin: 0.5ch;
+  padding: 0 1ch;
+  cursor: pointer;
+}
+.modal-close:focus { outline: 2px solid var(--accent); }
+.modal-body { overflow-y: auto; padding: 0 2ch 2ch; }
+.modal-body:focus { outline: none; }
+body.modal-open { overflow: hidden; }
+.reader-source { color: var(--dim); }
+.chat { margin: 1em 0; }
+.chat-log { max-height: 60vh; overflow-y: auto; }
+.chat-msg { margin: .5em 0; white-space: pre-wrap; }
+.chat-who { color: var(--accent); }
+.chat-user .chat-who { color: var(--dim); }
+.chat-error { color: var(--accent); }
+.chat-wait, .chat-model { color: var(--dim); }
+.chat-form { display: flex; gap: 1ch; }
+.chat-form input { flex: 1; }
+.search-tool { margin: 1em 0; }
+.search-tool > summary { cursor: pointer; color: var(--dim); }
+.search-tool[open] > summary { color: var(--accent); }
+
+/* --- B.4: строка ввода как в терминале --- */
+:root { --prompt: "> "; }
+.chat-form { align-items: baseline; gap: 0; }
+.prompt::before, .chat-prompt::before { content: var(--prompt); color: var(--accent); white-space: pre; }
+.term-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--fg);
+  font: inherit;
+  padding: 0;
+  caret-color: var(--accent);
+  caret-shape: block;
+}
+.chat-form:focus-within { outline: 1px dashed var(--border); outline-offset: 2px; }
+/* Кнопка — для мыши и читалок экрана; Enter работает и без неё. */
+.term-submit { margin-left: 1ch; }
+.term-cursor {
+  display: inline-block;
+  width: 1ch;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: term-blink 1s steps(1) infinite;
+}
+@keyframes term-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .term-cursor { animation: none; }
+}
+.chat-sources { margin: 0 0 1em 2ch; color: var(--dim); }
+.chat-sources ol { margin: .25em 0 0; padding-left: 3ch; }
+
+/* --- B.5: экран из двух половин (чат | результаты), обе ленты как `tail` --- */
+/* Страницы управления: таблицы и формы — шире текста. */
+table.files { width: 100%; border-collapse: collapse; }
+table.files th, table.files td { text-align: left; padding: 0.25ch 1ch; vertical-align: top; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 3ch; align-items: start; }
+.split > * { min-width: 0; }
+.chat, .results-pane { margin: 0; }
+.results-pane { border-left: 1px solid var(--border); padding-left: 3ch; }
+.chat-log, .sources-log { height: 65vh; max-height: none; overflow-y: auto; }
+.results-pane .search-tool { margin: 0 0 1em; }
+.sessions { color: var(--dim); margin-bottom: 1em; }
+.session-list { list-style: none; margin: .25em 0 0; padding: 0; max-height: 6.5em; overflow-y: auto; }
+.session-list button {
+  background: transparent; border: none; color: var(--dim); font: inherit;
+  padding: 0; cursor: pointer; text-align: left;
+}
+.session-list button:hover { color: var(--fg); }
+.session-list button[aria-current="true"] { color: var(--accent); }
+.session-list button[aria-current="true"]::before { content: var(--prompt); }
+.sources-log .chat-sources { margin: 0 0 1em; }
+@media (max-width: 80ch) {
+  .split { grid-template-columns: 1fr; }
+  .results-pane { border-left: none; padding-left: 0; border-top: 1px solid var(--border); padding-top: 1em; }
+  .chat-log, .sources-log { height: auto; max-height: 50vh; }
+}
+
+/* --- Markdown в ответах ассистента --- */
+.chat-msg .md { display: block; white-space: normal; }
+.md p { margin: 0 0 .5em; }
+.md ul, .md ol { margin: 0 0 .5em; padding-left: 3ch; }
+.md .md-h, .md strong { color: var(--accent); font-weight: bold; }
+.md em { font-style: italic; }
+.md code { color: var(--accent); }
+.md pre { margin: 0 0 .5em; padding: .5em 1ch; border: 1px solid var(--border); overflow-x: auto; white-space: pre; }
+/* Полные аргументы ожидающего действия: всё видно, длинное — с прокруткой. */
+.pending-details { margin: .25em 0; padding: .25em 1ch; border: 1px solid var(--border); max-height: 20em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Меню управления (C.2): пункты в строку, как меню терминальной программы. */
+.menu ul { list-style: none; padding: 0; margin: 1ch 0; display: flex; flex-wrap: wrap; gap: 0 2ch; }
+/* v3 F.1: меню в шапке — видно без прокрутки. */
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 3ch; }
+header .menu ul { margin: 0.5ch 0; }
+.menu a[accesskey]::after { content: " [" attr(accesskey) "]"; color: var(--dim); }
+.ops section { border-top: 1px dashed var(--border); padding: 1ch 0; }
+.ops form { display: flex; flex-wrap: wrap; gap: 1ch 2ch; align-items: center; margin: 1ch 0; }
+.ops-note { color: var(--dim); }
+.status-list, .library-list { padding-left: 2ch; }
+.svc-up::before { content: "[ok] "; }
+.svc-down::before { content: "[!!] "; color: var(--accent); }
+.job { white-space: pre-wrap; min-height: 3em; }
+.chat-sources-weak { margin-top: .25em; }
+.chat-sources-weak > summary { cursor: pointer; color: var(--dim); }
+
+/* Каталог курированных тем (D.2) */
+.catalog section { margin: 1em 0; }
+.catalog-topics { list-style: none; padding-left: 0; }
+.catalog-topics > li { margin: .5em 0; }
+.catalog-refs, .reader-refs ol { margin: .2em 0 0 1.5em; font-size: .9em; color: var(--dim); }
+.reader-refs { margin-top: 1em; border-top: 1px dashed var(--dim); }
+
+/* v3 F.1b: скрытые разделы оболочки не показывать никогда. */
+[hidden] { display: none !important; }
+
+/* v3 F.2: группы настроек и пояснения. */
+fieldset { border: 1px solid var(--dim); margin: 1ch 0; padding: 0.5ch 2ch 1ch; }
+legend { padding: 0 1ch; }
+.hint { color: var(--dim); margin: 0.5ch 0; }
+
+/* Индикатор прогресса индексации. */
+progress { width: 100%; max-width: 40ch; }
+.progress-text { color: var(--dim); }
+
+/* Текущая страница в меню. */
+.menu a[aria-current="page"] { background: var(--fg); color: var(--bg); text-decoration: none; }
+/* Пункт компонента, который сейчас недоступен (offline или статус неизвестен). */
+.menu a.menu-off { color: var(--dim); text-decoration: line-through; }
+
+/* Импорт из сети: ссылка под ответом и окно выбора страниц. */
+.chat-web { margin: 0 0 1em 2ch; }
+.chat-web-link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.chat-web-status { color: var(--dim); white-space: pre-wrap; }
+.web-import .modal-box { display: flex; flex-direction: column; }
+.wi-title { margin: 1em 2ch .5em; font-size: 1em; }
+.wi-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 2ch; padding: 0 2ch; min-height: 12em; overflow: hidden; }
+.wi-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+.wi-row { display: block; width: 100%; text-align: left; background: none; border: 0; padding: .2em 0; color: inherit; font: inherit; cursor: pointer; }
+.wi-row:focus { outline: 1px dashed var(--accent); }
+.wi-row[aria-checked="true"] .wi-box { color: var(--accent); }
+.wi-row:disabled { color: var(--dim); cursor: not-allowed; }
+.wi-box { white-space: pre; }
+.wi-summary { color: var(--dim); white-space: pre-wrap; overflow-y: auto; border-left: 1px solid var(--border); padding-left: 2ch; }
+.wi-hint { margin: .5em 2ch 0; color: var(--dim); }
+.wi-actions { display: flex; gap: 2ch; justify-content: flex-end; padding: 1em 2ch; }
+@media (max-width: 40em) { .wi-cols { grid-template-columns: 1fr; } .wi-summary { border-left: 0; padding-left: 0; } }

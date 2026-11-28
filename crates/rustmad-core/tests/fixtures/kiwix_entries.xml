@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:dc="http://purl.org/dc/terms/"
+      xmlns:opds="https://specs.opds.io/opds-1.2"
+      xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <id>934558a6-d6e8-fb94-2964-819211c79aef</id>
+
+  <link rel="self"
+        href="/catalog/v2/entries?count=-1"
+        type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+  <link rel="start"
+        href="/catalog/v2/root.xml"
+        type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
+  <link rel="up"
+        href="/catalog/v2/root.xml"
+        type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
+
+  <title>Filtered Entries (count=-1)</title>
+  <updated>2026-11-16T09:19:01Z</updated>
+  <totalResults>1</totalResults>
+  <startIndex>0</startIndex>
+  <itemsPerPage>1</itemsPerPage>
+  <entry>
+    <id>urn:uuid:e05d7de7-41cd-85d0-c38e-f79cff8f78d6</id>
+    <title>Wikibooks</title>
+    <updated>2017-02-13T00:00:00Z</updated>
+    <summary>З пляцоўкі Wikibooks</summary>
+    <language>bel</language>
+    <name>kiwix.wikibooks_be_all</name>
+    <flavour></flavour>
+    <category></category>
+    <tags>_pictures:no;_ftindex:no;_videos:yes;_details:yes</tags>
+    <articleCount>66</articleCount>
+    <mediaCount>34</mediaCount>
+    <link rel="http://opds-spec.org/image/thumbnail"
+          href="/catalog/v2/illustration/e05d7de7-41cd-85d0-c38e-f79cff8f78d6/?size=48"
+          type="image/png;width=48;height=48;scale=1"/>
+    <link type="text/html" href="/content/wikibooks_be_all_nopic_2017-02" />
+    <author>
+      <name>Wikibooks</name>
+    </author>
+    <publisher>
+      <name>Kiwix</name>
+    </publisher>
+    <dc:issued>2017-02-13T00:00:00Z</dc:issued>
+    
+  </entry>
+</feed>

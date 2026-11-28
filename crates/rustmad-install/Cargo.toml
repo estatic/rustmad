@@ -1,0 +1,13 @@
+[package]
+name = "rustmad-install"
+version = "0.1.0"
+edition = "2021"
+description = "rustmad installer: Docker Compose, local services or FreeBSD jails"
+license = "MIT"
+
+[dependencies]
+toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+rustmad-core = { path = "../rustmad-core" }

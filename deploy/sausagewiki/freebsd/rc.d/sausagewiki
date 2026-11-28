@@ -1,0 +1,53 @@
+#!/bin/sh
+#
+# PROVIDE: sausagewiki
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Служба Sausagewiki для rustmad (сборка из исходников, см. README.md).
+#
+# rc.conf:
+#   sausagewiki_enable="YES"
+#   sausagewiki_user="sausagewiki"                  # по умолчанию
+#   sausagewiki_address="127.0.0.1"                 # по умолчанию; IP джейла — явно
+#
+# У Sausagewiki нет аутентификации. Порт должен быть доступен только rustmad-core
+# (pf в джейле или на хосте): иначе любой узел сети правит вики мимо токена.
+#   sausagewiki_port="8080"                         # по умолчанию
+#   sausagewiki_db="/var/db/sausagewiki/wiki.db"    # по умолчанию
+#
+# Флаг --trust-identity не включать: rustmad-core не пересылает X-Identity.
+
+. /etc/rc.subr
+
+name=sausagewiki
+rcvar=sausagewiki_enable
+
+load_rc_config $name
+
+: ${sausagewiki_enable:="NO"}
+: ${sausagewiki_user:="sausagewiki"}
+: ${sausagewiki_address:="127.0.0.1"}
+: ${sausagewiki_port:="8080"}
+: ${sausagewiki_db:="/var/db/sausagewiki/wiki.db"}
+
+pidfile="/var/run/${name}.pid"
+sausagewiki_bin="/usr/local/bin/sausagewiki"
+command="/usr/sbin/daemon"
+# Пользователя задаёт rc.subr (${name}_user → su); daemon -u с -r ломает перезапуск.
+command_args="-f -r -P ${pidfile} -t ${name} \
+    ${sausagewiki_bin} --address ${sausagewiki_address} --port ${sausagewiki_port} \
+    ${sausagewiki_db}"
+
+start_precmd="${name}_precmd"
+
+sausagewiki_precmd()
+{
+    install -o "${sausagewiki_user}" -m 644 /dev/null "${pidfile}"
+    # Только новый каталог: install -d меняет владельца и права и у существующего
+    # (например, /var/db), а precmd работает от root.
+    _dir="$(dirname "${sausagewiki_db}")"
+    [ -d "${_dir}" ] || install -d -o "${sausagewiki_user}" -m 750 "${_dir}"
+}
+
+run_rc_command "$1"

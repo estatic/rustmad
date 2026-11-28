@@ -1,0 +1,317 @@
+use rustmad_core::cli::Command;
+use rustmad_core::config::Config;
+use rustmad_core::embed::Embedder;
+use rustmad_core::http::{router, AppState};
+use rustmad_core::ingest::IngestOptions;
+use rustmad_core::jobs::IngestService;
+use rustmad_core::library::LibraryService;
+use rustmad_core::search::SearchService;
+use rustmad_core::services::targets_from_config;
+use rustmad_core::wiki::{WikiProxy, WikiReader};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let path = match rustmad_core::cli::parse(&args) {
+        Ok(Command::Serve(path)) => path,
+        Ok(Command::RebuildIndex { collection, config }) => {
+            return rebuild_index(collection.as_deref(), &config).await
+        }
+        Ok(Command::MigrateIndex { collection, config }) => {
+            return migrate_index(collection.as_deref(), &config).await
+        }
+        Err(e) => {
+            eprintln!("rustmad-core: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let cfg = match Config::load(&path) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("rustmad-core: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // Токен для API/MCP: из конфига, иначе автогенерация в файл рядом с конфигом.
+    let token_file = path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("api.token");
+    let api_token =
+        match rustmad_core::token::ensure_api_token(cfg.api_token.as_deref(), &token_file) {
+            Ok(t) => t,
+            Err(err) => {
+                eprintln!(
+                    "rustmad-core: cannot prepare api token at {}: {err}",
+                    token_file.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+
+    // Токен операций — отдельный файл `ops.token`: токен API лежит в конфиге ZeroClaw.
+    let ops_file = token_file.with_file_name("ops.token");
+    let ops_token = match rustmad_core::token::ensure_api_token(cfg.ops_token.as_deref(), &ops_file)
+    {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!(
+                "rustmad-core: cannot prepare ops token at {}: {err}",
+                ops_file.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // Токен агента для `/mcp/ops` — третий файл: агент предлагает, человек подтверждает.
+    let agent_file = token_file.with_file_name("agent-ops.token");
+    let agent_ops_token =
+        match rustmad_core::token::ensure_api_token(cfg.agent_ops_token.as_deref(), &agent_file) {
+            Ok(t) => t,
+            Err(err) => {
+                eprintln!(
+                    "rustmad-core: cannot prepare agent ops token at {}: {err}",
+                    agent_file.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+    if agent_ops_token == ops_token || agent_ops_token == api_token {
+        eprintln!("rustmad-core: agent_ops_token must differ from ops_token and api_token");
+        return ExitCode::FAILURE;
+    }
+
+    // Один `Store` для поиска и индексации: у дискового индекса один писатель.
+    let store = match rustmad_core::store::store_from_config(&cfg) {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("rustmad-core: index {}: {e}", cfg.index.dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let search = SearchService::new(
+        store.clone(),
+        Embedder::new(&cfg.provider, &cfg.embed_model),
+    );
+    let ingest = IngestService::new(
+        store,
+        Arc::new(Embedder::new(&cfg.provider, &cfg.embed_model)),
+        cfg.library_dir.clone(),
+        IngestOptions {
+            dim: cfg.embed_dim,
+            ..IngestOptions::default()
+        },
+    )
+    .with_transcribe(cfg.transcribe.clone());
+    let translator = Arc::new(rustmad_core::translate::Translator::new(
+        &cfg.provider,
+        cfg.translations_dir.clone(),
+    ));
+    let ingest = ingest.with_translator(translator.clone());
+    let mut state = AppState::new(Arc::new(search))
+        .with_ingest(Arc::new(ingest))
+        .with_api_token(Some(api_token.clone()))
+        .with_ops_token(Some(ops_token))
+        .with_open_ops(cfg.ui.open_ops)
+        .with_agent_ops_token(Some(agent_ops_token))
+        .with_allowed_hosts(cfg.allowed_hosts.clone())
+        .with_services(targets_from_config(&cfg))
+        .with_config_path(path.clone())
+        .with_lang(cfg.ui.lang);
+    if !cfg.wiki_url.is_empty() {
+        state = state
+            .with_wiki(Arc::new(WikiProxy::new(&cfg.wiki_url)))
+            .with_wiki_reader(Arc::new(WikiReader::new(&cfg.wiki_url)))
+            .with_curator(Arc::new(rustmad_core::curate::Curator::new(
+                &cfg.provider,
+                &cfg.wiki_url,
+                cfg.curate_manifest.clone(),
+            )));
+    }
+    let files =
+        rustmad_core::files::FileStore::new(cfg.library_dir.clone(), cfg.files_manifest.clone())
+            .with_max_bytes(cfg.upload_max_bytes);
+    match files.sweep_partial_uploads() {
+        Ok(n) if n > 0 => eprintln!("rustmad-core: removed {n} unfinished upload(s)"),
+        Ok(_) => {}
+        Err(e) => eprintln!("rustmad-core: sweep uploads: {e}"),
+    }
+    // Временные файлы расшифровки после сбоя службы; моложе часа — может идти другой экземпляр.
+    let n = rustmad_core::transcribe::sweep_temp(
+        &std::env::temp_dir(),
+        std::time::Duration::from_secs(3600),
+    );
+    if n > 0 {
+        eprintln!("rustmad-core: removed {n} stale transcription temp file(s)");
+    }
+    match files.reset_indexing() {
+        Ok(n) if n > 0 => eprintln!("rustmad-core: {n} file(s) were indexing at stop; back to new"),
+        Ok(_) => {}
+        Err(e) => eprintln!("rustmad-core: files manifest: {e}"),
+    }
+    state = state.with_files(Arc::new(files));
+    if rustmad_core::web::enabled(&cfg.web) {
+        state = state.with_web(Arc::new(rustmad_core::web::Web::new(
+            cfg.web.clone(),
+            &cfg.provider,
+            rustmad_core::web::fetch::Net::Public,
+        )));
+    }
+    // Компоненты: реестр всегда (меню из кэша), шина MQTT — если задан `[mqtt]`.
+    // Неверный `components.toml` не останавливает ядро: компонентов нет, запись в журнал.
+    match rustmad_core::components::registry::Registry::load(
+        &cfg.components_file,
+        &cfg.components_cache,
+    ) {
+        Ok(registry) => {
+            let components = Arc::new(rustmad_core::components::bus::Components::new(registry));
+            // Манифесты из кэша: инструменты MCP — сразу, не дожидаясь MQTT.
+            components.spawn_refresh_all();
+            if let Some(mqtt) = cfg.mqtt.clone() {
+                {
+                    let st = state.clone();
+                    rustmad_core::components::bus::spawn_bus_with_lang(
+                        components.clone(),
+                        mqtt,
+                        Arc::new(move || st.lang()),
+                        std::time::Duration::from_secs(10),
+                    )
+                };
+            }
+            state = state.with_components(components);
+        }
+        Err(err) => eprintln!("rustmad-core: components disabled: {err}"),
+    }
+    state = state.with_translator(translator);
+    if !cfg.kiwix_url.is_empty() {
+        state = state.with_library(Arc::new(LibraryService::new(&cfg.kiwix_url)));
+    }
+    if !cfg.zeroclaw_url.is_empty() {
+        state = state.with_chat(Arc::new(rustmad_core::chat::ChatClient::new(
+            &cfg.zeroclaw_url,
+            cfg.zeroclaw_token.clone(),
+            &cfg.zeroclaw_agent,
+        )));
+        state = state.with_ops_chat(Arc::new(rustmad_core::chat::ChatClient::new(
+            &cfg.zeroclaw_url,
+            cfg.zeroclaw_token.clone(),
+            &cfg.zeroclaw_ops_agent,
+        )));
+    }
+    state = state.with_ui(cfg.ui.themes_dir.clone(), cfg.ui.theme.clone());
+    // Очередь автоиндексирования (v3 G.3): шаг раз в 10 с, флаг читается из конфига.
+    let queue_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(rustmad_core::autoindex::TICK).await;
+            rustmad_core::autoindex::tick(&queue_state).await;
+        }
+    });
+    let app = router(state);
+
+    let listener = match tokio::net::TcpListener::bind(&cfg.listen).await {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("rustmad-core: cannot listen on {}: {err}", cfg.listen);
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "rustmad-core: listening on {} (index={}, provider={}, embed_model={}, api=token, ui=public, token_file={})",
+        cfg.listen,
+        match cfg.index.backend {
+            rustmad_core::config::Backend::Qdrant => format!("qdrant {}", cfg.qdrant_url),
+            rustmad_core::config::Backend::Disk => format!("disk {}", cfg.index.dir.display()),
+        },
+        cfg.provider.base_url,
+        cfg.embed_model,
+        token_file.display()
+    );
+    if let Err(err) = axum::serve(listener, app).await {
+        eprintln!("rustmad-core: server error: {err}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// `rebuild-index`: обучение центров заново для коллекций дискового индекса.
+async fn rebuild_index(only: Option<&str>, config: &std::path::Path) -> ExitCode {
+    let cfg = match Config::load(config) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("rustmad-core: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let idx = match rustmad_core::index::DiskIndex::open(cfg.index.dir.clone(), cfg.index.nprobe) {
+        Ok(idx) => idx,
+        Err(e) => {
+            eprintln!("rustmad-core: index {}: {e}", cfg.index.dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let names = match only {
+        Some(n) => vec![n.to_string()],
+        None => match idx.list_collections() {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("rustmad-core: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    for name in names {
+        println!("rebuild-index: {name}…");
+        if let Err(e) = idx.rebuild(&name).await {
+            eprintln!("rustmad-core: rebuild {name}: {e}");
+            return ExitCode::FAILURE;
+        }
+        println!("rebuild-index: {name} done");
+    }
+    ExitCode::SUCCESS
+}
+
+/// `migrate-index --from-qdrant`: перенос коллекций из Qdrant и проверка качества.
+/// Выход 0 — все коллекции прошли порог; 1 — нет или ошибка.
+async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode {
+    use rustmad_core::index::migrate::{check_queries, migrate, MigrateOptions};
+    let cfg = match Config::load(config) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("rustmad-core: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let idx = match rustmad_core::index::DiskIndex::open(cfg.index.dir.clone(), cfg.index.nprobe) {
+        Ok(idx) => idx,
+        Err(e) => {
+            eprintln!("rustmad-core: index {}: {e}", cfg.index.dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let qdrant = rustmad_core::qdrant::QdrantClient::new(&cfg.qdrant_url);
+    let embedder = Embedder::new(&cfg.provider, &cfg.embed_model);
+    let mut out = std::io::stdout();
+    match migrate(
+        &qdrant,
+        &idx,
+        &embedder,
+        &check_queries(),
+        only,
+        &MigrateOptions::default(),
+        &mut out,
+    )
+    .await
+    {
+        Ok(reports) if reports.iter().all(|r| r.passed) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("rustmad-core: migrate-index: {e} (повторный запуск продолжит с места сбоя)");
+            ExitCode::FAILURE
+        }
+    }
+}

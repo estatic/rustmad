@@ -1,0 +1,102 @@
+//! `compose.yaml` and `.env` for Docker Compose.
+//! Secrets go only to `.env` (mode 600); `compose.yaml` holds none.
+
+use crate::answers::Answers;
+
+/// Kiwix image (official, with kiwix-serve and kiwix-manage).
+pub const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-tools:3.7.0";
+
+fn token(cfg: &toml::Value, key: &str) -> String {
+    cfg.get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Returns `(compose.yaml, .env)`. `config` — the rendered `rustmad.toml`.
+pub fn render_compose(a: &Answers, config: &str) -> (String, String) {
+    let cfg: toml::Value = toml::from_str(config).unwrap_or(toml::Value::Table(Default::default()));
+    let repo = a.repo.display();
+    let mut c = String::new();
+    c.push_str("# rustmad — written by rustmad-install. Start: docker compose up -d --build\n");
+    c.push_str("name: rustmad\n\nservices:\n");
+    c.push_str(&format!(
+        "  core:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/core.Dockerfile
+    restart: unless-stopped
+    ports:
+      - \"127.0.0.1:8090:8090\"
+    volumes:
+      - ./rustmad.toml:/usr/local/etc/rustmad/rustmad.toml:ro
+      - core-data:/var/db/rustmad
+    extra_hosts:
+      - \"host.docker.internal:host-gateway\"
+
+  kiwix:
+    image: {KIWIX_IMAGE}
+    restart: unless-stopped
+    entrypoint: [\"/bin/sh\", \"/rustmad/kiwix-entrypoint.sh\"]
+    ports:
+      - \"127.0.0.1:8080:8080\"
+    volumes:
+      - core-data:/rustmad-data:ro
+      - kiwix-data:/kiwix
+      - {repo}/deploy/docker/kiwix-entrypoint.sh:/rustmad/kiwix-entrypoint.sh:ro
+      - {repo}/deploy/kiwix/freebsd/kiwix-sync.sh:/rustmad/kiwix-sync.sh:ro
+"
+    ));
+    if a.wiki {
+        c.push_str(&format!(
+            "
+  wiki:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/sausagewiki.Dockerfile
+    restart: unless-stopped
+    ports:
+      - \"127.0.0.1:8081:8081\"
+    volumes:
+      - wiki-data:/data
+"
+        ));
+    }
+    if a.assistant {
+        c.push_str(&format!(
+            "
+  assistant:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/zeroclaw.Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - assistant-data:/home/zeroclaw/.zeroclaw
+    extra_hosts:
+      - \"host.docker.internal:host-gateway\"
+"
+        ));
+    }
+    c.push_str("\nvolumes:\n  core-data:\n  kiwix-data:\n");
+    if a.wiki {
+        c.push_str("  wiki-data:\n");
+    }
+    if a.assistant {
+        c.push_str("  assistant-data:\n");
+    }
+
+    let mut env =
+        String::from("# rustmad — secrets for containers (written by rustmad-install).\n");
+    env.push_str(&format!("PROVIDER_URL={}\n", a.provider_url));
+    env.push_str(&format!("CHAT_MODEL={}\n", a.chat_model));
+    if a.assistant {
+        env.push_str(&format!("ZC_API_TOKEN={}\n", token(&cfg, "api_token")));
+        env.push_str(&format!(
+            "ZC_OPS_TOKEN={}\n",
+            token(&cfg, "agent_ops_token")
+        ));
+        env.push_str("ZC_MCP_URL=http://core:8090\n");
+    }
+    (c, env)
+}

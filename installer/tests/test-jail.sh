@@ -1,0 +1,96 @@
+#!/bin/sh
+# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
+# Драйвер jail: ZFS + base.txz + /etc/jail.conf.d + vnet/epair. Системные программы — поддельные.
+. "$(dirname "$0")/lib.sh"
+. "$INSTALLER_LIB/common.sh"
+. "$INSTALLER_LIB/backend.sh"
+
+export RUSTMAD_POLL_SECS=0 RUSTMAD_JAIL_MNT="$TMP/mnt" RUSTMAD_JAIL_CONF_DIR="$TMP/jail.conf.d"
+CALLS=$TMP/calls
+log_fake() { fake "$1" "echo \"$1 \$*\" >> $CALLS; $2"; }
+log_fake freebsd-version 'echo 15.1-RELEASE-p2'
+log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }; exit 0'
+# fetch: первый вызов — сбой сети (разовый сбой DNS на живом хосте), дальше — успех.
+log_fake fetch 'if [ ! -f "$TMPDIR/fetch.once" ]; then : > "$TMPDIR/fetch.once"; exit 1; fi; while [ $# -gt 0 ]; do [ "$1" = -o ] && { mkdir -p "$(dirname "$2")"; echo base > "$2"; }; shift; done'
+log_fake tar 'exit 0'
+log_fake rmdir 'exit 0'
+# sysrc: значения хоста — файл $TMP/hostrc (jail_enable, jail_list); -f — файл джейла.
+printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
+cat > "$TMP/bin/sysrc" <<SYSRC
+#!/bin/sh
+echo "sysrc \$*" >> $CALLS
+[ "\$1" = -f ] && exit 0
+if [ "\$1" = -n ]; then sed -n "s/^\$2=//p" $TMP/hostrc; exit 0; fi
+for a; do
+    case \$a in
+        *+=*) k=\${a%%+=*}; v=\${a#*+=}; old=\$(sed -n "s/^\$k=//p" $TMP/hostrc); new=\$(echo "\$old \$v" | xargs) ;;
+        *-=*) k=\${a%%-=*}; v=\${a#*-=}; old=\$(sed -n "s/^\$k=//p" $TMP/hostrc); new=\$(echo " \$old " | sed "s/ \$v / /" | xargs) ;;
+        *=*) k=\${a%%=*}; new=\${a#*=} ;;
+    esac
+    grep -v "^\$k=" $TMP/hostrc > $TMP/hostrc.new; echo "\$k=\$new" >> $TMP/hostrc.new; mv $TMP/hostrc.new $TMP/hostrc
+done
+SYSRC
+chmod +x "$TMP/bin/sysrc"
+log_fake service 'exit 0'
+log_fake jexec 'exit 0'
+log_fake ifconfig 'case "$1" in -l) echo "lo0 em0 epair0a epair50a 8LX1Hkbb" ;; -g) echo 8LX1Hkbb ;; esac'
+log_fake jls 'exit 1'
+mkdir -p "$TMP/etc"
+backend_select jail
+
+backend_create rustmad-qdrant
+conf=$RUSTMAD_JAIL_CONF_DIR/rustmad-qdrant.conf
+c=$(cat "$conf" 2>/dev/null)
+has() { case "$c" in *"$1"*) echo yes ;; *) echo "no: $1" ;; esac; }
+check "conf_vnet" "$(has 'vnet;')" "yes"
+check "conf_epair_free_unit" "$(has 'vnet.interface = "epair51b";')" "yes"
+check "conf_path" "$(has "path = \"$RUSTMAD_JAIL_MNT/qdrant\";")" "yes"
+check "conf_bpf_for_dhcp" "$(has "exec.created = \"/sbin/devfs -m $RUSTMAD_JAIL_MNT/qdrant/dev rule apply path bpf* unhide\";")" "yes"
+check "conf_rc" "$(has 'exec.start = "/bin/sh /etc/rc";')" "yes"
+check "conf_bridge" "$(has 'addm epair51a')" "yes"
+check "conf_bridge_name" "$(has '8LX1Hkbb')" "yes"
+check "base_matches_host_version" "$(grep -c 'fetch .*15.1-RELEASE/base.txz' "$CALLS")" "2"
+check "fetch_retried" "$(grep -c '^fetch ' "$CALLS")" "2"
+first_zfs=$(grep -n '^zfs create' "$CALLS" | head -1 | cut -d: -f1)
+first_fetch=$(grep -n '^fetch ' "$CALLS" | head -1 | cut -d: -f1)
+check "parent_dataset_before_base_cache" "$([ "$first_zfs" -lt "$first_fetch" ] && echo yes || echo no)" "yes"
+check "parent_dataset" "$(grep -c "^zfs create -p -o mountpoint=$RUSTMAD_JAIL_MNT zroot/rustmad\$" "$CALLS")" "1"
+check "dataset_created" "$(grep -c 'zfs create -p -o mountpoint=.* zroot/rustmad/qdrant' "$CALLS")" "1"
+check "jail_list_added" "$(grep -c 'sysrc jail_list+=rustmad-qdrant' "$CALLS")" "1"
+check "dhcp_inside" "$(grep -c 'sysrc -f .*/etc/rc.conf ifconfig_epair51b=SYNCDHCP' "$CALLS")" "1"
+check "recorded" "$(cat "$RUSTMAD_STATE_DIR/created")" "rustmad-qdrant"
+check "status_stopped" "$(backend_status rustmad-qdrant)" "stopped"
+check "status_absent" "$(backend_status rustmad-nope)" "absent"
+
+backend_create rustmad-kiwix
+check "base_cached" "$(grep -c '^fetch ' "$CALLS")" "2"
+check "second_epair_unit" "$(grep -c 'epair52b' "$RUSTMAD_JAIL_CONF_DIR/rustmad-kiwix.conf")" "1"
+check "list" "$(backend_list | tr '\n' ' ')" "rustmad-kiwix rustmad-qdrant "
+
+backend_start rustmad-qdrant
+check "start_via_service" "$(grep -c 'service jail start rustmad-qdrant' "$CALLS")" "1"
+log_fake jls '[ "$2" = rustmad-qdrant ] && exit 0; exit 1'
+check "status_running" "$(backend_status rustmad-qdrant)" "running"
+log_fake jexec 'printf "lo0: flags=8049<UP>\n\tinet 127.0.0.1 netmask 0xff000000\nepair51b: flags=8863<UP>\n\tinet 10.10.0.77 netmask 0xffffff00\n"'
+check "addr" "$(backend_addr rustmad-qdrant)" "10.10.0.77"
+check "jail_name" "$(backend_jail rustmad-qdrant)" "rustmad-qdrant"
+check "root" "$(backend_root rustmad-qdrant)" "$RUSTMAD_JAIL_MNT/qdrant"
+
+backend_destroy rustmad-qdrant
+check "destroy_stops" "$(grep -c 'service jail stop rustmad-qdrant' "$CALLS")" "1"
+check "destroy_removes_dataset" "$(grep -c 'zfs destroy -r zroot/rustmad/qdrant' "$CALLS")" "1"
+check "destroy_removes_mountpoint_dir" "$(grep -c "^rmdir $RUSTMAD_JAIL_MNT/qdrant" "$CALLS")" "1"
+check "destroy_removes_conf" "$([ -f "$conf" ] && echo kept || echo removed)" "removed"
+check "destroy_jail_list" "$(grep -c 'sysrc jail_list-=rustmad-qdrant' "$CALLS")" "1"
+check "jail_enable_kept_while_one_left" "$(sed -n 's/^jail_enable=//p' "$TMP/hostrc")" "YES"
+log_fake jls 'exit 1'
+backend_destroy rustmad-kiwix
+check "jail_list_empty" "$(sed -n 's/^jail_list=//p' "$TMP/hostrc")" ""
+check "jail_enable_restored" "$(sed -n 's/^jail_enable=//p' "$TMP/hostrc")" "NO"
+# Ревью I7: jail_enable=YES и пустой jail_list (хост запускает все джейлы) — отказ.
+printf 'jail_enable=YES\njail_list=\n' > "$TMP/hostrc"
+check "refuses_when_all_jails_autostart" "$( (backend_create rustmad-x) >/dev/null 2>&1; echo $?)" "1"
+check "refused_kept_rcconf" "$(sed -n 's/^jail_list=//p' "$TMP/hostrc")" ""
+check "destroy_refuses_foreign" "$( (backend_destroy qdrant) 2>/dev/null; echo $?)" "3"
+check "destroy_never_touches_pool_root" "$(grep -c 'zfs destroy -r zroot/rustmad$' "$CALLS")" "0"
+finish

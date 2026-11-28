@@ -1,0 +1,96 @@
+# Конфиг ZeroClaw для rustmad (Задача 3.2).
+# Копируется в ~/.zeroclaw/config.toml сервисного пользователя ZeroClaw.
+# Плейсхолдеры (@@...@@) заполняются при развёртывании. Секреты в файл НЕ класть.
+schema_version = 4
+
+# --- Провайдер LLM: внешняя Ollama на ПК пользователя (10.10.0.143) ---
+# Модель чата подставить из `curl http://10.10.0.143:11434/api/tags`.
+[providers.models.ollama.home]
+model = "@@CHAT_MODEL@@"
+uri = "http://10.10.0.143:11434"
+
+# --- MCP-сервер rustmad-core (http-транспорт) ---
+# БЕЗОПАСНОСТЬ: `http` шлёт Bearer-токен открытым текстом. Это допустимо ТОЛЬКО
+# для bring-up на доверенном сегменте. В проде токен не должен ходить по сети без TLS:
+# поднять https через джейл-proxy (nginx/caddy + домен OPNsense, Фаза 4) и указать
+# `transport = "sse"`/`http` c `url = "https://.../mcp"`; либо туннель loopback/SSH.
+# См. docs/security-tls.md (блокер Фазы 4).
+# Токен — в секреты (НЕ в этот файл):
+#   zeroclaw config set mcp.servers.rustmad.headers.Authorization
+#   (ввести `Bearer <api_token rustmad-core>` в маскированном приглашении)
+[[mcp.servers]]
+name = "rustmad"
+transport = "http"
+url = "https://rustmad.home/mcp" # TLS через proxy (deploy/proxy/freebsd)
+
+[mcp_bundles.library]
+servers = ["rustmad"]
+
+# --- Агент-ассистент ---
+[agents.assistant]
+model_provider = "ollama.home"
+risk_profile = "assistant"
+mcp_bundles = ["library"]
+
+# Инструменты оффлайн-библиотеки (только чтение) — без подтверждения.
+# library_ingest (запись/индексация) намеренно НЕ в auto_approve: потребует подтверждения.
+[risk_profiles.assistant]
+auto_approve = [
+  "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_list",
+]
+# Ограничиваем агента инструментами библиотеки: встроенные (shell, glob, file и т.п.)
+# не нужны и в неинтерактиве только мешают (запрос подтверждения → отказ).
+allowed_tools = [
+  "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_list",
+]
+
+# --- Агент операций (Задача C.3) ---
+# Вызывается только через rustmad `POST /ops/chat` (токен операций) → `/webhook?agent=operator`.
+# MCP `/mcp/ops` требует ОТДЕЛЬНЫЙ токен операций (не токен API). Токен — в секреты:
+#   headers = { Authorization = "Bearer <agent_ops_token rustmad-core>" }  (файл agent-ops.token рядом с rustmad.toml; НЕ в репозиторий; ops_token — только человеку)
+[[mcp.servers]]
+name = "rustmad_ops"
+transport = "http"
+url = "https://rustmad.home/mcp/ops" # TLS через proxy
+
+[mcp_bundles.ops]
+servers = ["rustmad_ops"]
+
+[agents.operator]
+model_provider = "ollama.home"
+risk_profile = "operator"
+mcp_bundles = ["library", "ops"]
+# Скил rustmad-ops (agent/skills/ops.md) — в наборе `ops`:
+#   zeroclaw skills bundle add ops; копировать ops.md → <bundle>/rustmad-ops/SKILL.md
+skill_bundles = ["ops"]
+
+# Шлюз не интерактивен: запрос подтверждения инструментом = отказ. Поэтому
+# инструменты записи rustmad ничего не выполняют сами: они создают ожидающее
+# действие, а выполняет его человек кнопкой в /ui/ops (токен операций).
+[risk_profiles.operator]
+auto_approve = [
+  "rustmad__library_list",
+  "rustmad__library_search",
+  "rustmad_ops__ops_services",
+  "rustmad_ops__ops_job_status",
+  "rustmad_ops__ops_index",
+  "rustmad_ops__ops_reindex",
+  "rustmad_ops__ops_curate",
+  "rustmad_ops__ops_translate",
+  "rustmad_ops__ops_set_setting",
+]
+allowed_tools = [
+  "rustmad__library_list",
+  "rustmad__library_search",
+  "rustmad_ops__ops_services",
+  "rustmad_ops__ops_job_status",
+  "rustmad_ops__ops_index",
+  "rustmad_ops__ops_reindex",
+  "rustmad_ops__ops_curate",
+  "rustmad_ops__ops_translate",
+  "rustmad_ops__ops_set_setting",
+]

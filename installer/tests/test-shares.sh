@@ -1,0 +1,25 @@
+#!/bin/sh
+# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
+# deploy/host/rustmad-shares.sh: монтирование общей библиотеки при загрузке хоста.
+# Перед каждым mount — realpath источника и назначения: ссылка из джейла — отказ.
+. "$(dirname "$0")/lib.sh"
+REPO=$(cd "$INSTALLER/.." && pwd)
+J=$TMP/shares
+cat > "$J" <<J
+rustmad-core rustmad-kiwix /j/core/var/db/rustmad/library /j/kiwix/var/db/kiwix/shared nullfs ro,late 0 0
+rustmad-core rustmad-k2 /j/core/var/db/rustmad/library /j/k2/var/db/kiwix/shared nullfs ro,late 0 0
+rustmad-core rustmad-k3 /j/evil/var/db/rustmad/library /j/k3/var/db/kiwix/shared nullfs ro,late 0 0
+rustmad-core rustmad-k4 /j/core/var/db/rustmad/library /j/k4/var/db/kiwix/shared nullfs ro,late 0 0
+J
+# k2: назначение — ссылка; k3: источник — ссылка; k4: уже смонтировано.
+fake realpath 'case "$1" in /j/k2/*) echo /etc ;; /j/evil/*) echo /root ;; *) echo "$1" ;; esac'
+fake mount 'if [ "$1" = -p ]; then echo "/j/core/var/db/rustmad/library /j/k4/var/db/kiwix/shared nullfs ro 0 0"; else echo "mount $*" >> '"$TMP"'/mount.log; fi'
+fake logger 'echo "logger $*" >> '"$TMP"'/logger.log'
+RUSTMAD_SHARES_NOCHECK_DIR=1 sh "$REPO/deploy/host/rustmad-shares.sh" "$J"
+check "mounts_good" "$(cat "$TMP/mount.log")" "mount -t nullfs -o ro /j/core/var/db/rustmad/library /j/kiwix/var/db/kiwix/shared"
+check "refuses_symlinked_dst" "$(grep -c 'k2' "$TMP/logger.log")" "1"
+check "refuses_symlinked_src" "$(grep -c 'evil' "$TMP/logger.log")" "1"
+check "skips_mounted" "$(grep -c 'k4' "$TMP/mount.log")" "0"
+sh "$REPO/deploy/host/rustmad-shares.sh" "$TMP/nope"
+check "missing_journal_ok" "$?" "0"
+finish

@@ -1,0 +1,38 @@
+[package]
+name = "rustmad-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+tokio = { version = "1", features = ["time", "net", "macros", "rt-multi-thread", "fs", "io-util", "process"] }
+zim = "0.5"
+scraper = "0.29.0"
+ego-tree = "0.11.1"
+uuid = { version = "1", features = ["v4", "v5"] }
+sha2 = "0.10"
+roxmltree = "0.20"
+percent-encoding = "2"
+axum = "0.8"
+rust-stemmers = "1.2"
+toml_edit = "0.22"
+futures-util = { version = "0.3", default-features = false }
+pdf-extract = "0.12.1"
+rustmad-component = { path = "../rustmad-component" }
+rumqttc = "0.25"
+tokio-tungstenite = "0.29"
+libc = "0.2"
+redb = "5"
+tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+wiremock = "0.6"
+axum = { version = "0.8", features = ["ws"] }
+rumqttd = "0.20"
+rustmad-component = { path = "../rustmad-component", features = ["example"] }
