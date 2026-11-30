@@ -68,3 +68,27 @@ fn zeroclaw_entrypoint_writes_valid_config() {
     assert!(text.contains("model = \"qwen3:8b\""));
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn zeroclaw_build_fits_a_small_vm() {
+    // ZeroClaw's release profile (fat LTO, one codegen unit) needs more than 6 GB.
+    let d = std::fs::read_to_string(repo().join("deploy/docker/zeroclaw.Dockerfile")).unwrap();
+    for v in [
+        "CARGO_PROFILE_RELEASE_LTO=false",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16",
+        "CARGO_BUILD_JOBS=2",
+    ] {
+        assert!(d.contains(v), "{v}");
+    }
+}
+
+#[test]
+fn zeroclaw_home_is_owned_by_the_service_user() {
+    // A new named volume copies owner and mode from the image folder; without it the
+    // volume is root-owned and the entrypoint cannot write config.toml.
+    let d = std::fs::read_to_string(repo().join("deploy/docker/zeroclaw.Dockerfile")).unwrap();
+    assert!(
+        d.contains("install -d -o zeroclaw -g zeroclaw /home/zeroclaw/.zeroclaw"),
+        "{d}"
+    );
+}

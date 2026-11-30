@@ -135,7 +135,13 @@ fn write_config(ctx: &Ctx) -> std::io::Result<String> {
 
 fn docker(ctx: &Ctx) -> std::io::Result<bool> {
     let cfg = write_config(ctx)?;
-    let (compose, env) = rustmad_install::compose::render_compose(ctx.a, &cfg);
+    let info = Command::new("docker")
+        .args(["info", "--format", "{{.Name}}|{{.OperatingSystem}}"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let gateway = rustmad_install::compose::needs_host_gateway(&info);
+    let (compose, env) = rustmad_install::compose::render_compose_for(ctx.a, &cfg, gateway);
     ctx.write(&ctx.a.dir.join("compose.yaml"), &compose, false)?;
     ctx.write(&ctx.a.dir.join(".env"), &env, true)?;
     let ok = Command::new("docker")
@@ -146,11 +152,22 @@ fn docker(ctx: &Ctx) -> std::io::Result<bool> {
         println!("{}", t(ctx.l(), "hint_docker"));
         return Ok(false);
     }
-    let up = ctx.run(
-        Command::new("docker")
-            .args(["compose", "up", "-d", "--build"])
-            .current_dir(&ctx.a.dir),
-    );
+    // Images one by one: parallel Rust builds run out of memory in a small Docker VM.
+    let built = rustmad_install::compose::build_services(ctx.a)
+        .into_iter()
+        .all(|svc| {
+            ctx.run(
+                Command::new("docker")
+                    .args(["compose", "build", svc])
+                    .current_dir(&ctx.a.dir),
+            )
+        });
+    let up = built
+        && ctx.run(
+            Command::new("docker")
+                .args(["compose", "up", "-d"])
+                .current_dir(&ctx.a.dir),
+        );
     if up {
         println!("{} http://localhost:8090/", t(ctx.l(), "done"));
     }

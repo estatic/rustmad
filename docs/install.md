@@ -39,11 +39,17 @@ The installer writes into the install folder:
 - `compose.yaml` — services `core`, `kiwix`, and optionally `wiki`, `assistant`; images are built from this repository;
 - `.env` — tokens for the assistant (mode 600; not in `compose.yaml`).
 
-Then it runs `docker compose up -d --build` (after a yes). The first build takes a while (Rust builds of the core, Sausagewiki and ZeroClaw).
+Then it builds the images one by one (`docker compose build <service>`) and runs `docker compose up -d` (each after a yes). The first build takes a while (Rust builds of the core, Sausagewiki and ZeroClaw); give the Docker VM (Docker Desktop, Rancher Desktop) at least 6 GB of memory.
+
+Docker Desktop and Rancher Desktop share only some host folders with their VM (by default your home folder). Keep the install folder there (the default `~/rustmad` is fine): for a folder outside, Docker silently mounts an empty directory instead of `rustmad.toml`, and the core does not start.
+
+Reaching Ollama on the host: containers use `http://host.docker.internal:11434`.
+- Docker Desktop and Rancher Desktop provide this name themselves; the installer detects them (`docker info`) and leaves it alone.
+- A native engine (Docker Engine on Linux) gets `host.docker.internal:host-gateway` in `compose.yaml`. Ollama must then listen on more than `127.0.0.1`: set `OLLAMA_HOST=0.0.0.0:11434` for the Ollama service (for example `systemctl edit ollama`), and keep port 11434 closed to the outside with your firewall.
 
 Ports are published on `127.0.0.1` only: core `8090`, Kiwix `8080`, wiki `8081`. The assistant gateway stays inside the compose network.
 
-Manage: `docker compose ps`, `docker compose logs -f core`, `docker compose down` (data stays in volumes), `docker compose up -d --build` after `git pull`.
+Manage: `docker compose ps`, `docker compose logs -f core`, `docker compose down` (data stays in volumes), after `git pull`: `docker compose build core` (and `wiki`, `assistant` if their versions changed), then `docker compose up -d`.
 
 Known limits: audio/video transcription is not in the core image yet (no `whisper-cli`); uploads of audio/video stay unindexed.
 

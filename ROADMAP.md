@@ -32,9 +32,10 @@
 
 - ✅ FreeBSD jails: Sylve API and native backends, provisioning templates, nginx with TLS
 - ✅ `rustmad-install`: one installer for Docker Compose, local services and FreeBSD
-- 🚧 Docker Compose: core, Kiwix, Sausagewiki, ZeroClaw (images built locally; files written and unit-tested, not yet run end to end)
+- ✅ Docker Compose: core, Kiwix, Sausagewiki, ZeroClaw (images built locally; checked end to end on Linux with Rancher Desktop: upload → index → search → chat with sources)
+- 📋 Docker Compose check on macOS/Windows (Docker Desktop) and on a native Linux engine
 - 🚧 Local services: systemd user units, launchd agents, PowerShell scripts (unit-tested, not yet run end to end)
-- 🚧 CI on GitHub Actions: Linux tests, macOS and Windows builds (`.github/workflows/ci.yml`; not run yet)
+- ✅ CI on GitHub Actions: formatting, clippy, Linux tests, macOS and Windows builds
 - 📋 Prebuilt images on GHCR (amd64/arm64) and release binaries
 - 📋 Transcription (whisper.cpp) in the core Docker image
 - 📋 User data on separate NFS storage

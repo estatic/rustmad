@@ -57,3 +57,41 @@ fn compose_without_optional_services() {
     assert!(!compose.contains("  assistant:"));
     assert!(!env.contains("ZC_API_TOKEN"));
 }
+
+#[test]
+fn desktop_engine_keeps_its_own_host_name() {
+    // Rancher Desktop and Docker Desktop map host.docker.internal to the host themselves;
+    // `host-gateway` would point to their VM instead.
+    let a = sample();
+    let cfg = render_config(&a, None);
+    let (compose, _) = rustmad_install::compose::render_compose_for(&a, &cfg, false);
+    assert!(!compose.contains("extra_hosts"), "{compose}");
+    let (compose, _) = rustmad_install::compose::render_compose_for(&a, &cfg, true);
+    assert_eq!(
+        compose.matches("host.docker.internal:host-gateway").count(),
+        2
+    );
+}
+
+#[test]
+fn detects_desktop_engines_from_docker_info() {
+    use rustmad_install::compose::needs_host_gateway;
+    assert!(!needs_host_gateway(
+        "lima-rancher-desktop|Alpine Linux v3.23"
+    ));
+    assert!(!needs_host_gateway("docker-desktop|Docker Desktop"));
+    assert!(needs_host_gateway("myhost|Arch Linux"));
+    assert!(needs_host_gateway(""));
+}
+
+#[test]
+fn images_are_built_one_by_one() {
+    let mut a = sample();
+    assert_eq!(
+        rustmad_install::compose::build_services(&a),
+        vec!["core", "wiki", "assistant"]
+    );
+    a.wiki = false;
+    a.assistant = false;
+    assert_eq!(rustmad_install::compose::build_services(&a), vec!["core"]);
+}

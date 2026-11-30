@@ -5,7 +5,7 @@
 rustmad is written in Rust, runs as a few small services, and needs no cloud account. The LLM runs locally (Ollama or any OpenAI-compatible server).
 
 > [!WARNING]
-> **Very early stage.** rustmad is tested only on FreeBSD (jails). The Docker Compose and local-service modes for Linux, macOS and Windows are written but not yet tested end to end. Expect rough edges and breaking changes.
+> **Very early stage.** rustmad is tested mainly on FreeBSD (jails). Docker Compose is checked end to end on Linux (Rancher Desktop); the local-service modes and Docker on macOS and Windows are not yet tested end to end. Expect rough edges and breaking changes.
 >
 > **AI-generated.** The code and the documentation were generated with the help of AI.
 

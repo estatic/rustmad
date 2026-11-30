@@ -13,8 +13,41 @@ fn token(cfg: &toml::Value, key: &str) -> String {
         .to_string()
 }
 
-/// Returns `(compose.yaml, .env)`. `config` — the rendered `rustmad.toml`.
+/// `docker info --format '{{.Name}}|{{.OperatingSystem}}'` → whether containers need
+/// `host.docker.internal:host-gateway`. Docker Desktop and Rancher Desktop map the name
+/// to the host themselves (their `host-gateway` is the VM, not the host); a native
+/// engine (or unknown) needs it.
+pub fn needs_host_gateway(docker_info: &str) -> bool {
+    let i = docker_info.to_ascii_lowercase();
+    !(i.contains("rancher-desktop") || i.contains("docker-desktop") || i.contains("docker desktop"))
+}
+
+/// Services with an image to build, in build order. The installer builds them one by
+/// one: parallel Rust builds do not fit into the memory of a small Docker VM.
+pub fn build_services(a: &Answers) -> Vec<&'static str> {
+    let mut v = vec!["core"];
+    if a.wiki {
+        v.push("wiki");
+    }
+    if a.assistant {
+        v.push("assistant");
+    }
+    v
+}
+
+/// Returns `(compose.yaml, .env)` for a native engine (with `host-gateway`).
 pub fn render_compose(a: &Answers, config: &str) -> (String, String) {
+    render_compose_for(a, config, true)
+}
+
+/// Returns `(compose.yaml, .env)`. `config` — the rendered `rustmad.toml`;
+/// `host_gateway` — see [`needs_host_gateway`].
+pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (String, String) {
+    let hosts = if host_gateway {
+        "    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n"
+    } else {
+        ""
+    };
     let cfg: toml::Value = toml::from_str(config).unwrap_or(toml::Value::Table(Default::default()));
     let repo = a.repo.display();
     let mut c = String::new();
@@ -31,9 +64,7 @@ pub fn render_compose(a: &Answers, config: &str) -> (String, String) {
     volumes:
       - ./rustmad.toml:/usr/local/etc/rustmad/rustmad.toml:ro
       - core-data:/var/db/rustmad
-    extra_hosts:
-      - \"host.docker.internal:host-gateway\"
-
+{hosts}
   kiwix:
     image: {KIWIX_IMAGE}
     restart: unless-stopped
@@ -73,9 +104,7 @@ pub fn render_compose(a: &Answers, config: &str) -> (String, String) {
     env_file: .env
     volumes:
       - assistant-data:/home/zeroclaw/.zeroclaw
-    extra_hosts:
-      - \"host.docker.internal:host-gateway\"
-"
+{hosts}"
         ));
     }
     c.push_str("\nvolumes:\n  core-data:\n  kiwix-data:\n");
