@@ -45,6 +45,8 @@ pub struct AppState {
     pub catalog: RwLock<Vec<Region>>,
     pub refresh: RwLock<Refresh>,
     lang: RwLock<String>,
+    /// At most two routes are computed at once (CPU).
+    route_slots: tokio::sync::Semaphore,
 }
 
 /// A route request: `[lon, lat]` points in order and the settings.
@@ -93,6 +95,7 @@ impl AppState {
             catalog: RwLock::new(catalog),
             refresh: RwLock::new(Refresh::Idle),
             lang: RwLock::new("en".into()),
+            route_slots: tokio::sync::Semaphore::new(2),
         }
     }
 
@@ -108,6 +111,14 @@ impl AppState {
     /// Route on a blocking thread (customizing a new metric takes up to a second).
     pub async fn route(&self, req: RouteRequest) -> Result<route::Route, route::RouteError> {
         let r = self.router().ok_or(route::RouteError::NotReady)?;
+        if req.points.len() > route::MAX_POINTS {
+            return Err(route::RouteError::TooManyPoints);
+        }
+        let _slot = self
+            .route_slots
+            .acquire()
+            .await
+            .map_err(|_| route::RouteError::NotReady)?;
         tokio::task::spawn_blocking(move || r.route(&req.points, &req.settings))
             .await
             .unwrap_or(Err(route::RouteError::NoRoute))

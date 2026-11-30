@@ -82,7 +82,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "route",
             "Car route through points given as [lon, lat] (start, optional via points, finish). Settings per road kind: allow, little, strong or forbid for motorway, trunk, primary, ferry, tunnel, bridge, track.",
             json!({"type": "object", "required": ["points"], "properties": {
-                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2},
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "maxItems": crate::route::MAX_POINTS},
                 "settings": {"type": "object"}}}),
             true,
             move |args| {

@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 
 /// A point farther than this from every road node is refused.
 pub const MAX_SNAP_M: f64 = 5_000.0;
+/// Most points in one request (each leg is a CCH query).
+pub const MAX_POINTS: usize = 25;
 /// Cached metrics (customization ≈ 0.1 s per country).
 const CACHE: usize = 4;
 
@@ -70,6 +72,8 @@ pub enum RouteError {
     NotReady,
     #[error("at least two points are needed")]
     TooFewPoints,
+    #[error("at most 25 points")]
+    TooManyPoints,
 }
 
 type NodePoint = GeomWithData<[f64; 2], u32>;
@@ -292,6 +296,9 @@ impl Router {
     pub fn route(&self, points: &[[f64; 2]], s: &Settings) -> Result<Route, RouteError> {
         if points.len() < 2 {
             return Err(RouteError::TooFewPoints);
+        }
+        if points.len() > MAX_POINTS {
+            return Err(RouteError::TooManyPoints);
         }
         let ids = points
             .iter()

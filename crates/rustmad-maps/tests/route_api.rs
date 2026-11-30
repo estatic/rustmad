@@ -153,3 +153,24 @@ async fn mcp_route_is_read_only_and_short() {
         .await;
     assert_eq!(r["result"]["isError"], json!(true));
 }
+
+#[tokio::test]
+async fn route_api_caps_points() {
+    let s = serve(false).await;
+    with_router(&s);
+    let pts: Vec<[f64; 2]> = vec![[15.0, 45.0]; 26];
+    let r = s.send("POST", "/api/route", json!({ "points": pts })).await;
+    assert_eq!(r.status(), 400);
+    let list = s.mcp("tools/list", json!({})).await;
+    let t = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "route")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        t["inputSchema"]["properties"]["points"]["maxItems"],
+        json!(25)
+    );
+}

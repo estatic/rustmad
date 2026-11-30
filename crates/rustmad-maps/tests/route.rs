@@ -221,3 +221,12 @@ fn snap_avoids_one_way_traps() {
         .unwrap();
     assert!(r.length_m > 2000);
 }
+
+#[test]
+fn too_many_points_rejected() {
+    let pts = vec![A; rustmad_maps::route::MAX_POINTS + 1];
+    assert_eq!(
+        router().route(&pts, &Settings::default()).unwrap_err(),
+        RouteError::TooManyPoints
+    );
+}
