@@ -11,7 +11,7 @@
   `/usr/local/etc/rustmad/maps.token`, 600 `rustmad`), запускает `rustmad_maps` и
   перезапускает ядро.
 - Данные: `/var/db/rustmad-maps` (`catalog.json`, `selection.json`, `state.json`,
-  `tiles/<регион>.pmtiles`, `assets/`). Порт 8096 (к нему ходит ядро; браузер — через
+  `tiles/<регион>.pmtiles`, `pbf/` и `graph/` со слоем «Маршруты», `assets/`). Порт 8096 (к нему ходит ядро; браузер — через
   ядро по `/c/maps/…`).
 
 Управление: `service rustmad_maps status|restart`; журнал — syslog (тег `rustmad_maps`).

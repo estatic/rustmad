@@ -28,7 +28,7 @@ rustmad is written in Rust, runs as a few small services, and needs no cloud acc
 | Wiki | Topic pages curated by the assistant from library articles, editable by people (Sausagewiki); a catalog of topics. |
 | Translation | Machine translation of articles into another language, cached and searchable. |
 | Web (optional) | Web search through SearXNG, page summaries, import of pages into the library with de-duplication. |
-| Maps (component) | Offline maps: pick regions in a tree, see the size, download with a progress bar; the map works without the internet. Routing is planned. |
+| Maps (component) | Offline maps: pick regions in a tree, see the size, download with a progress bar; the map works without the internet. Car routes with settings (avoid motorways, ferries, tunnels, bridges, tracks — four levels each). |
 | Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. |
 | Interface | Keyboard-first, themeable (default: green terminal theme); languages: English (default), Russian (Polish and German prepared). |
 
@@ -82,7 +82,7 @@ ollama pull nomic-embed-text
 3. **Read.** Links open in the reader (Esc closes it). Library shows all books; Wiki shows curated topics.
 4. **Operate.** Operations: ask the operations assistant (“index the book …”, “switch the interface to English”); it proposes an action, you confirm it. Settings and Status are next to it.
 5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status, `m` Maps (with the maps component); `/` search; F1 help.
-6. **Maps.** With the maps component: Maps → "Update catalog" → tick regions → choose the max zoom → see the size → Download. The progress bar shows the time left.
+6. **Maps.** With the maps component: Maps → "Update catalog" → tick regions → choose the max zoom (tick "Routing" for routes) → see the size → Download. The progress bar shows the time left. Then click the map to add route points; the settings re-route at once.
 
 ### Example prompts
 
@@ -106,6 +106,7 @@ Both assistants run in ZeroClaw. Write in any language; the assistant answers in
 | Chat model | `Use the model qwen3:14b for answers.` |
 | Auto-indexing | `Turn on auto-indexing of uploaded files.` |
 | Map regions (maps component) | `Which map regions are downloaded?` / `Download maps of Monaco up to zoom 14.` |
+| Route (maps component) | `Route from [15.98, 45.81] to [16.44, 43.51] without motorways.` |
 
 Secrets (tokens, provider addresses) are never changed through the assistant: edit `rustmad.toml` by hand.
 

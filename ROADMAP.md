@@ -49,7 +49,8 @@
   - ✅ Part 1a: end-to-end check in Docker on Linux (Rancher Desktop) with an external MQTT broker
   - 📋 Part 1a: check on FreeBSD (jail install)
   - 📋 Part 1b: relief, population, satellite layers
-  - 📋 Part 2: routing "away from people" with blockages and a print-out
+  - ✅ Part 2a: car routes — road graph from Geofabrik PBF (chain compression, CCH), settings per road kind, route on the map, `maps_route` for the assistant; checked in the browser on Croatia
+  - 📋 Part 2b: blockages and re-routing, chokepoint report, "avoid people", print-out
   - 📋 Part 3: Wikipedia articles along the route, assistant skill
   - 📋 Sea charts, dead reckoning
 - 📋 Radio: work with RTL-SDR receivers

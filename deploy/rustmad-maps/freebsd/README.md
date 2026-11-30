@@ -13,7 +13,7 @@ The maps component in its own jail. Installed by `installer/install.sh --service
   token goes into `/usr/local/etc/rustmad/maps.token`, 600 `rustmad`), starts `rustmad_maps`
   and restarts the core.
 - Data: `/var/db/rustmad-maps` (`catalog.json`, `selection.json`, `state.json`,
-  `tiles/<region>.pmtiles`, `assets/`). Port 8096 (the core reaches it; browsers go through
+  `tiles/<region>.pmtiles`, `pbf/` and `graph/` with the "Routing" layer, `assets/`). Port 8096 (the core reaches it; browsers go through
   the core at `/c/maps/…`).
 
 Manage: `service rustmad_maps status|restart`; logs in syslog (tag `rustmad_maps`).
