@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
-fn write_pmtiles(path: &Path, tiles: &[((u8, u32, u32), &[u8])]) {
+type TileSpec<'a> = ((u8, u32, u32), &'a [u8]);
+
+fn write_pmtiles(path: &Path, tiles: &[TileSpec]) {
     let f = std::fs::File::create(path).unwrap();
     let mut w = PmTilesWriter::new(TileType::Mvt)
         .tile_compression(Compression::None)
