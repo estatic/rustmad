@@ -1,6 +1,7 @@
 //! rustmad maps component: region catalog, VersaTiles extracts, PMTiles serving.
 //! Spec: `docs/superpowers/specs/2026-11-30-maps-design.md`.
 
+pub mod assets;
 pub mod catalog;
 pub mod config;
 pub mod error;
@@ -12,6 +13,7 @@ pub mod mcp;
 pub mod progress;
 pub mod selection;
 pub mod tiles;
+pub mod ui;
 
 use catalog::Region;
 use config::Config;
@@ -39,6 +41,7 @@ pub struct AppState {
     pub jobs: Arc<Jobs>,
     pub catalog: RwLock<Vec<Region>>,
     pub refresh: RwLock<Refresh>,
+    lang: RwLock<String>,
 }
 
 /// Size estimate of a selection.
@@ -69,7 +72,17 @@ impl AppState {
             jobs,
             catalog: RwLock::new(catalog),
             refresh: RwLock::new(Refresh::Idle),
+            lang: RwLock::new("en".into()),
         }
+    }
+
+    /// Application language (from the core over MQTT); `en` without a broker.
+    pub fn lang(&self) -> String {
+        self.lang.read().unwrap().clone()
+    }
+
+    pub fn set_lang(&self, lang: &str) {
+        *self.lang.write().unwrap() = lang.to_string();
     }
 
     pub fn catalog(&self) -> Vec<Region> {

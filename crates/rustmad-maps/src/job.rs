@@ -31,6 +31,21 @@ impl EventSink for NoEvents {
     fn publish(&self, _: &str, _: Value) {}
 }
 
+/// Job events → MQTT `rustmad/maps/events/<name>` (QoS 0, never blocks the job).
+pub struct PresenceSink(pub Arc<rustmad_component::presence::Presence>);
+
+impl EventSink for PresenceSink {
+    fn publish(&self, name: &str, data: Value) {
+        let p = self.0.clone();
+        let name = name.to_string();
+        tokio::spawn(async move {
+            if let Err(e) = p.publish_event(&name, data).await {
+                eprintln!("rustmad-maps: event {name}: {e}");
+            }
+        });
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", tag = "state", content = "reason")]
 pub enum JobState {

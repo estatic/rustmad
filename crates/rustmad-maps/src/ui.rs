@@ -1,0 +1,100 @@
+//! Maps page: a fragment for the core page, its script and style, and map styles.
+
+use crate::AppState;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+const EN: &str = include_str!("../locales/en.toml");
+const RU: &str = include_str!("../locales/ru.toml");
+const MAPS_JS: &str = include_str!("../static/maps.js");
+const MAPS_CSS: &str = include_str!("../static/maps.css");
+
+/// UI texts for a language (`en` for anything without a catalog).
+pub fn texts(lang: &str) -> BTreeMap<String, String> {
+    let mut t: BTreeMap<String, String> = toml::from_str(EN).expect("en.toml");
+    if lang == "ru" {
+        let ru: BTreeMap<String, String> = toml::from_str(RU).expect("ru.toml");
+        t.extend(ru);
+    }
+    t
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
+    let lang = s.lang();
+    let t = texts(&lang);
+    let data = esc(&serde_json::to_string(&t).unwrap_or_default());
+    let zooms: String = (crate::selection::MIN_ZOOM..=crate::selection::MAX_ZOOM)
+        .map(|z| {
+            format!(
+                "<option value=\"{z}\"{}>{z}</option>",
+                if z == 14 { " selected" } else { "" }
+            )
+        })
+        .collect();
+    Html(format!(
+        r#"<link rel="stylesheet" href="/c/maps/public/assets/maplibre/maplibre-gl.css">
+<link rel="stylesheet" href="/c/maps/static/maps.css">
+<section id="maps" data-lang="{lang}" data-texts="{data}">
+  <aside class="maps-side">
+    <h2>{regions}</h2>
+    <button id="maps-refresh" type="button">{refresh}</button>
+    <p id="maps-note"></p>
+    <div id="maps-tree"></div>
+    <label>{zoom} <select id="maps-zoom">{zooms}</select></label>
+    <p id="maps-estimate"></p>
+    <button id="maps-download" type="button">{download}</button>
+    <button id="maps-resume" type="button" hidden>{resume}</button>
+    <div id="maps-progress"><progress max="100" value="0"></progress> <span></span></div>
+  </aside>
+  <div id="map"></div>
+</section>
+<script type="module" src="/c/maps/static/maps.js"></script>"#,
+        lang = esc(&lang),
+        regions = esc(&t["regions"]),
+        refresh = esc(&t["refresh"]),
+        zoom = esc(&t["zoom"]),
+        download = esc(&t["download"]),
+        resume = esc(&t["resume"]),
+    ))
+}
+
+pub async fn static_file(UrlPath(name): UrlPath<String>) -> Response {
+    let (body, ct) = match name.as_str() {
+        "maps.js" => (MAPS_JS, "text/javascript; charset=utf-8"),
+        "maps.css" => (MAPS_CSS, "text/css; charset=utf-8"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, ct)], body).into_response()
+}
+
+/// `light` → VersaTiles `colorful`, `dark` → `colorful-dark`; local URLs, labels in `lang`.
+pub async fn style(
+    State(s): State<Arc<AppState>>,
+    UrlPath(name): UrlPath<String>,
+    Query(q): Query<BTreeMap<String, String>>,
+) -> Response {
+    let dir = match name.as_str() {
+        "light" => "colorful",
+        "dark" => "colorful-dark",
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let path = s.cfg.dir.join("assets/styles").join(dir).join("en.json");
+    let Ok(raw) = tokio::fs::read(&path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(v) = serde_json::from_slice(&raw) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let lang = q.get("lang").map(String::as_str).unwrap_or("en");
+    axum::Json(crate::assets::rewrite_style(v, lang)).into_response()
+}

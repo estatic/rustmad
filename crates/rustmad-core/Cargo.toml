@@ -37,3 +37,4 @@ axum = { version = "0.8", features = ["ws"] }
 rumqttd = "0.20"
 rustmad-component = { path = "../rustmad-component", features = ["example"] }
 libc = "0.2"
+rustmad-maps = { path = "../rustmad-maps" }

@@ -1,15 +1,20 @@
 //! `rustmad-maps [config]` — the maps component service.
+//! `rustmad-maps fetch-assets [config]` — download the map client assets (needs internet).
 
-use rustmad_component::presence::Presence;
-use rustmad_maps::job::{EventSink, NoEvents};
+use rustmad_maps::job::{EventSink, NoEvents, PresenceSink};
 use rustmad_maps::{config, http, manifest, AppState};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() {
-    let path = std::env::args_os()
-        .nth(1)
+    let mut args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let fetch = args.first().is_some_and(|a| a == "fetch-assets");
+    if fetch {
+        args.remove(0);
+    }
+    let path = args
+        .first()
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("RUSTMAD_MAPS_CONFIG").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from(config::DEFAULT_CONFIG));
@@ -20,6 +25,21 @@ async fn main() {
             std::process::exit(2);
         }
     };
+    if fetch {
+        match rustmad_maps::assets::fetch_assets(&cfg.dir).await {
+            Ok(()) => {
+                eprintln!(
+                    "rustmad-maps: assets ready in {}",
+                    cfg.dir.join("assets").display()
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("rustmad-maps: fetch-assets: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     let presence = match cfg.mqtt.clone() {
         Some(m) => match rustmad_component::presence::start(
             m.to_presence(),
@@ -52,6 +72,16 @@ async fn main() {
     };
     let state = Arc::new(AppState::with_sink(cfg, sink));
     state.tiles.reload(&state.cfg.dir).await;
+    if let Some(p) = presence.clone() {
+        // The core publishes the application language; follow it.
+        let st = state.clone();
+        tokio::spawn(async move {
+            loop {
+                st.set_lang(&p.lang());
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+    }
     let state_guard = state.clone();
     let app = http::router(state);
     let served = axum::serve(listener, app)
@@ -79,19 +109,4 @@ async fn shutdown_signal() {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
-}
-
-/// Job events → MQTT `rustmad/maps/events/<name>` (QoS 0, never blocks the job).
-struct PresenceSink(Arc<Presence>);
-
-impl EventSink for PresenceSink {
-    fn publish(&self, name: &str, data: serde_json::Value) {
-        let p = self.0.clone();
-        let name = name.to_string();
-        tokio::spawn(async move {
-            if let Err(e) = p.publish_event(&name, data).await {
-                eprintln!("rustmad-maps: event {name}: {e}");
-            }
-        });
-    }
 }

@@ -26,6 +26,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/estimate", post(api_estimate))
         .route("/api/download", post(api_download))
         .route("/api/resume", post(api_resume))
+        .route("/ui/", get(crate::ui::page))
+        .route("/static/{name}", get(crate::ui::static_file))
+        .route("/public/style/{name}", get(crate::ui::style))
         .route("/public/tiles/{z}/{x}/{y}", get(tile))
         .route("/public/assets/{*path}", get(asset))
         .with_state(state.clone())
@@ -153,7 +156,7 @@ fn content_type(path: &str) -> &'static str {
         "json" => "application/json",
         "pbf" => "application/x-protobuf",
         "png" => "image/png",
-        "js" => "text/javascript; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
