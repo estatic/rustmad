@@ -77,6 +77,40 @@ pub fn from_job(j: &JobStatus, now: u64) -> Task {
     }
 }
 
+/// A component job from its last event. Fields of `data`: `percent`, `eta_secs`,
+/// `done`/`total` (or `bytes_done`/`bytes_total`), `title` (or `region`).
+pub fn from_component(id: &str, event: &str, data: &serde_json::Value, updated: u64) -> Task {
+    let num = |a: &str, b: &str| data[a].as_u64().or_else(|| data[b].as_u64()).unwrap_or(0);
+    let (done, total) = (num("done", "bytes_done"), num("total", "bytes_total"));
+    let state = match event {
+        "progress" => "running",
+        "done" => "done",
+        _ => "failed",
+    };
+    let detail = data["title"].as_str().or_else(|| data["region"].as_str());
+    Task {
+        id: format!("component:{id}"),
+        kind: "component".into(),
+        title: match detail {
+            Some(d) => format!("{id}: {d}"),
+            None => id.to_string(),
+        },
+        state: state.into(),
+        done,
+        total,
+        percent: data["percent"]
+            .as_f64()
+            .map(|p| p.clamp(0.0, 100.0) as f32)
+            .unwrap_or_else(|| percent(done, total)),
+        eta_secs: if state == "running" {
+            data["eta_secs"].as_u64()
+        } else {
+            None
+        },
+        updated,
+    }
+}
+
 /// Running tasks first, then the newest; finished ones older than a day are dropped.
 pub fn collect(mut tasks: Vec<Task>, now: u64) -> Vec<Task> {
     tasks.retain(|t| t.state == "running" || now.saturating_sub(t.updated) <= KEEP_FINISHED_SECS);

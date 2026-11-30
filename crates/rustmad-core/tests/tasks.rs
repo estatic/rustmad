@@ -81,3 +81,83 @@ fn running_first_old_finished_dropped() {
     let ids: Vec<&str> = got.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["run", "newer", "recent"]);
 }
+
+mod component {
+    use rustmad_core::components::bus::{handle_publish, Components};
+    use rustmad_core::components::registry::Registry;
+
+    fn components() -> Components {
+        let d = std::env::temp_dir().join(format!(
+            "rustmad-tasks-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("components.toml");
+        std::fs::write(
+            &f,
+            format!(
+                "[[component]]\nid = \"maps\"\nbase_url = \"http://127.0.0.1:1\"\ntoken = \"{}\"\n",
+                "t".repeat(40)
+            ),
+        )
+        .unwrap();
+        Components::new(Registry::load(&f, &d.join("components.json")).unwrap())
+    }
+
+    const PROGRESS: &str = r#"{"ts":"2026-11-30T10:00:00Z","data":{"regions_done":0,"regions_total":1,"bytes_done":500,"bytes_total":1000,"percent":50.0,"eta_secs":30,"region":"monaco"}}"#;
+
+    #[test]
+    fn component_progress_becomes_task() {
+        let c = components();
+        handle_publish(&c, "rustmad/maps/events/progress", PROGRESS.as_bytes());
+        let t = c.component_tasks(1000);
+        assert_eq!(t.len(), 1, "{t:?}");
+        let t = &t[0];
+        assert_eq!(
+            (t.id.as_str(), t.kind.as_str(), t.state.as_str()),
+            ("component:maps", "component", "running")
+        );
+        assert_eq!(
+            (t.done, t.total, t.percent, t.eta_secs),
+            (500, 1000, 50.0, Some(30))
+        );
+        assert_eq!(t.title, "maps: monaco");
+    }
+
+    #[test]
+    fn done_event_ends_task() {
+        let c = components();
+        handle_publish(&c, "rustmad/maps/events/progress", PROGRESS.as_bytes());
+        handle_publish(
+            &c,
+            "rustmad/maps/events/done",
+            br#"{"ts":"x","data":{"percent":100.0,"bytes_done":1000,"bytes_total":1000}}"#,
+        );
+        let t = &c.component_tasks(1000)[0];
+        assert_eq!(
+            (t.state.as_str(), t.percent, t.eta_secs),
+            ("done", 100.0, None)
+        );
+        handle_publish(
+            &c,
+            "rustmad/maps/events/failed",
+            br#"{"ts":"x","data":{"reason":"boom"}}"#,
+        );
+        assert_eq!(c.component_tasks(1000)[0].state, "failed");
+    }
+
+    #[test]
+    fn other_events_and_bad_payloads_ignored() {
+        let c = components();
+        handle_publish(&c, "rustmad/maps/events/tick", br#"{"ts":"x","data":{}}"#);
+        handle_publish(&c, "rustmad/maps/events/progress", b"not json");
+        handle_publish(
+            &c,
+            "rustmad/maps/events/progress",
+            br#"{"ts":"x","data":"text"}"#,
+        );
+        assert!(c.component_tasks(1000).is_empty());
+    }
+}
