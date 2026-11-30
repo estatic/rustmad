@@ -73,6 +73,10 @@ pub struct RegionState {
     pub bytes: u64,
     pub expected: u64,
     pub bbox: [f64; 4],
+    #[serde(default)]
+    pub pbf_url: String,
+    #[serde(default)]
+    pub pbf_done: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -82,14 +86,24 @@ pub struct Snapshot {
     pub max_zoom: u8,
     pub regions: Vec<RegionState>,
     pub progress: Progress,
+    #[serde(default)]
+    pub routing: bool,
+    /// `tiles`, `pbf`, `graph` while running.
+    #[serde(default)]
+    pub phase: String,
 }
+
+/// The current router, swapped after a graph build.
+pub type SharedRouter = Arc<std::sync::RwLock<Option<Arc<crate::route::Router>>>>;
 
 pub struct Jobs {
     dir: PathBuf,
     versatiles: PathBuf,
     planet_url: String,
+    geofabrik_url: String,
     ratio: BTreeMap<u8, f64>,
     tick: Duration,
+    router: SharedRouter,
     tiles: Arc<TileStore>,
     sink: Arc<dyn EventSink>,
     snap: Mutex<Snapshot>,
@@ -102,7 +116,9 @@ impl Jobs {
             dir: cfg.dir.clone(),
             versatiles: cfg.versatiles.clone(),
             planet_url: cfg.planet_url.clone(),
+            geofabrik_url: cfg.geofabrik_url.clone(),
             ratio: cfg.ratio.clone(),
+            router: Default::default(),
             tick: Duration::from_secs(2),
             tiles,
             sink,
@@ -116,6 +132,17 @@ impl Jobs {
         let mut j = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("with_tick before use"));
         j.tick = tick;
         Arc::new(j)
+    }
+
+    /// The router slot (shared with the HTTP and MCP handlers).
+    pub fn router(&self) -> SharedRouter {
+        self.router.clone()
+    }
+
+    fn pbf_path(&self, id: &str) -> PathBuf {
+        self.dir
+            .join("pbf")
+            .join(format!("{}.osm.pbf", file_stem(id)))
     }
 
     fn tiles_dir(&self) -> PathBuf {
@@ -205,6 +232,12 @@ impl Jobs {
                 bytes: if have { file_len(&file) } else { 0 },
                 expected: estimate(&[r], sel.max_zoom, &self.ratio),
                 bbox: r.bbox,
+                pbf_url: r.pbf_url.replacen(
+                    "https://download.geofabrik.de/",
+                    &self.geofabrik_url,
+                    1,
+                ),
+                pbf_done: false,
             });
         }
         let need: u64 = regions
@@ -225,6 +258,8 @@ impl Jobs {
                 max_zoom: sel.max_zoom,
                 regions,
                 progress: Progress::default(),
+                routing: sel.routing,
+                phase: "tiles".into(),
             };
         }
         self.save();
@@ -286,16 +321,13 @@ impl Jobs {
             self.save();
             let Some(region) = next else { break };
             if let Err(reason) = self.cut(&region, max_zoom, started).await {
-                {
-                    let mut s = self.snap.lock().unwrap();
-                    if let Some(r) = s.regions.iter_mut().find(|r| r.id == region.id) {
-                        r.status = RegionStatus::Failed;
-                    }
-                    s.state = JobState::Failed(reason.clone());
-                }
-                self.save();
-                self.sink
-                    .publish("failed", json!({ "region": region.id, "reason": reason }));
+                self.fail(&region.id, reason);
+                return;
+            }
+        }
+        if self.snapshot().routing {
+            if let Err((region, reason)) = self.routing_phases().await {
+                self.fail(&region, reason);
                 return;
             }
         }
@@ -304,6 +336,7 @@ impl Jobs {
         {
             let mut s = self.snap.lock().unwrap();
             s.state = JobState::Done;
+            s.phase.clear();
             let total: u64 = s.regions.iter().map(|r| r.bytes).sum();
             let n = s.regions.len();
             s.progress = progress(started.elapsed(), n, n, total, total);
@@ -311,6 +344,95 @@ impl Jobs {
         self.save();
         let p = self.snapshot().progress;
         self.sink.publish("done", json!(p));
+    }
+
+    fn fail(&self, region: &str, reason: String) {
+        {
+            let mut s = self.snap.lock().unwrap();
+            if let Some(r) = s.regions.iter_mut().find(|r| r.id == region) {
+                r.status = RegionStatus::Failed;
+            }
+            s.state = JobState::Failed(reason.clone());
+        }
+        self.save();
+        self.sink
+            .publish("failed", json!({ "region": region, "reason": reason }));
+    }
+
+    fn set_phase(&self, phase: &str) {
+        self.snap.lock().unwrap().phase = phase.into();
+        self.save();
+    }
+
+    /// Progress of a routing phase: `done`/`total` in phase units (bytes, per mille).
+    fn report_phase(&self, region: &str, done: u64, total: u64, started: Instant) {
+        let p = {
+            let mut s = self.snap.lock().unwrap();
+            let n = s.regions.len();
+            let k = s.regions.iter().filter(|r| r.pbf_done).count();
+            s.progress = progress(started.elapsed(), k, n, done, total);
+            s.progress.clone()
+        };
+        self.save();
+        let mut data = json!(p);
+        data["region"] = region.into();
+        data["phase"] = self.snapshot().phase.into();
+        self.sink.publish("progress", data);
+    }
+
+    /// PBF downloads, then the graph build and the router swap. Error: (region, reason).
+    async fn routing_phases(self: &Arc<Self>) -> Result<(), (String, String)> {
+        self.set_phase("pbf");
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .user_agent("rustmad-maps")
+            .build()
+            .map_err(|e| (String::new(), e.to_string()))?;
+        let regions = self.snapshot().regions;
+        for r in regions.iter().filter(|r| !r.pbf_done) {
+            let started = Instant::now();
+            let me = self.clone();
+            let id = r.id.clone();
+            let last = Mutex::new(Instant::now() - self.tick);
+            let progress = move |done: u64, total: u64| {
+                let mut l = last.lock().unwrap();
+                if l.elapsed() >= me.tick || done == total {
+                    *l = Instant::now();
+                    me.report_phase(&id, done, total, started);
+                }
+            };
+            crate::pbf::download(&http, &r.pbf_url, &self.pbf_path(&r.id), &progress)
+                .await
+                .map_err(|e| (r.id.clone(), e))?;
+            if let Some(x) = self
+                .snap
+                .lock()
+                .unwrap()
+                .regions
+                .iter_mut()
+                .find(|x| x.id == r.id)
+            {
+                x.pbf_done = true;
+            }
+            self.save();
+        }
+        self.set_phase("graph");
+        let paths: Vec<PathBuf> = regions.iter().map(|r| self.pbf_path(&r.id)).collect();
+        let me = self.clone();
+        let started = Instant::now();
+        let built = tokio::task::spawn_blocking(move || {
+            let report = |f: f32| me.report_phase("graph", (f * 500.0) as u64, 1000, started);
+            let g = crate::pbf::read_pbf(&paths, &report)?;
+            let (router, order) = crate::route::Router::new(g, None);
+            report(1.0 * 2.0);
+            crate::graph::save(router.graph(), &order, &me.dir).map_err(|e| e.to_string())?;
+            Ok::<_, String>(router)
+        })
+        .await
+        .map_err(|e| ("graph".to_string(), e.to_string()))?
+        .map_err(|e| ("graph".to_string(), e))?;
+        *self.router.write().unwrap() = Some(Arc::new(built));
+        Ok(())
     }
 
     /// One region: run the CLI, poll the size of its temp file for progress.
@@ -395,6 +517,20 @@ impl Jobs {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().into_owned();
                 if n.ends_with(".pmtiles") && !n.starts_with('.') && !keep.contains(&n) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        let keep_pbf: BTreeSet<PathBuf> = self
+            .snapshot()
+            .regions
+            .iter()
+            .filter(|r| r.pbf_done)
+            .map(|r| self.pbf_path(&r.id))
+            .collect();
+        if let Ok(rd) = std::fs::read_dir(self.dir.join("pbf")) {
+            for e in rd.flatten() {
+                if !keep_pbf.contains(&e.path()) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }

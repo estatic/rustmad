@@ -13,6 +13,9 @@ pub struct Selection {
     /// Picked ids; a parent stands for all its leaves (`catalog::expand`).
     pub regions: Vec<String>,
     pub max_zoom: u8,
+    /// Also download the PBF and build the road graph.
+    #[serde(default)]
+    pub routing: bool,
 }
 
 impl Default for Selection {
@@ -20,6 +23,7 @@ impl Default for Selection {
         Selection {
             regions: Vec::new(),
             max_zoom: MAX_ZOOM,
+            routing: false,
         }
     }
 }

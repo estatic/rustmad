@@ -65,6 +65,15 @@ impl AppState {
         let tiles = Arc::new(TileStore::default());
         let jobs = Jobs::new(&cfg, tiles.clone(), sink);
         jobs.recover();
+        // A stored graph: build the CCH in the background (about a second per country).
+        let slot = jobs.router();
+        let dir = cfg.dir.clone();
+        std::thread::spawn(move || {
+            if let Ok((g, order)) = graph::load(&dir) {
+                let (r, _) = route::Router::new(g, Some(order));
+                *slot.write().unwrap() = Some(Arc::new(r));
+            }
+        });
         let catalog = catalog::load(&cfg).unwrap_or_else(|e| {
             eprintln!("rustmad-maps: {e}; update the catalog");
             Vec::new()
@@ -86,6 +95,11 @@ impl AppState {
 
     pub fn set_lang(&self, lang: &str) {
         *self.lang.write().unwrap() = lang.to_string();
+    }
+
+    /// The router, once a graph is built or loaded.
+    pub fn router(&self) -> Option<Arc<route::Router>> {
+        self.jobs.router().read().unwrap().clone()
     }
 
     pub fn catalog(&self) -> Vec<Region> {

@@ -206,6 +206,10 @@ impl Router {
         (r, order)
     }
 
+    pub fn graph(&self) -> &RoadGraph {
+        &self.g
+    }
+
     /// Number of customizations so far (cache check).
     pub fn customizations(&self) -> usize {
         *self.customized.lock().unwrap()

@@ -33,6 +33,9 @@ pub struct Config {
     pub versatiles: PathBuf,
     #[serde(default = "default_planet")]
     pub planet_url: String,
+    /// Base of the PBF downloads (catalog links are rewritten onto it).
+    #[serde(default = "default_geofabrik")]
+    pub geofabrik_url: String,
     /// Bytes per km² of bounding box for each max zoom (from the spike).
     #[serde(default = "default_ratio")]
     pub ratio: BTreeMap<u8, f64>,
@@ -81,6 +84,7 @@ impl std::fmt::Debug for Config {
             .field("catalog_url", &self.catalog_url)
             .field("versatiles", &self.versatiles)
             .field("planet_url", &self.planet_url)
+            .field("geofabrik_url", &self.geofabrik_url)
             .field("ratio", &self.ratio)
             .field(
                 "mqtt",
@@ -101,6 +105,9 @@ fn default_catalog() -> String {
 }
 fn default_versatiles() -> PathBuf {
     PathBuf::from("versatiles")
+}
+fn default_geofabrik() -> String {
+    "https://download.geofabrik.de/".into()
 }
 fn default_planet() -> String {
     PLANET_URL.into()

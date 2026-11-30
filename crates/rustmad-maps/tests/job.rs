@@ -76,6 +76,7 @@ fn sel(ids: &[&str]) -> Selection {
     Selection {
         regions: ids.iter().map(|s| s.to_string()).collect(),
         max_zoom: 12,
+        routing: false,
     }
 }
 
@@ -267,4 +268,48 @@ async fn no_space_refused_before_cut() {
     let r = j.start(sel(&["monaco"]), &e.catalog, true);
     assert!(matches!(r, Err(MapsError::NoSpace { .. })), "{r:?}");
     assert!(calls(&e.dir).is_empty());
+}
+
+/// A Geofabrik stand-in: serves a PBF and a wrong `.md5`.
+async fn geofabrik_bad_md5() -> String {
+    let app = axum::Router::new()
+        .route(
+            "/europe/monaco-latest.osm.pbf",
+            axum::routing::get(|| async { vec![1u8; 1000] }),
+        )
+        .route(
+            "/europe/monaco-latest.osm.pbf.md5",
+            axum::routing::get(|| async { format!("{}  monaco-latest.osm.pbf", "0".repeat(32)) }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    format!("http://{a}/")
+}
+
+#[tokio::test]
+async fn routing_off_skips_pbf() {
+    let e = env("");
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert!(!e.dir.join("pbf").exists());
+}
+
+#[tokio::test]
+async fn pbf_md5_mismatch_fails_job_after_tiles() {
+    let mut e = env("");
+    e.cfg.geofabrik_url = geofabrik_bad_md5().await;
+    let j = jobs(&e);
+    let mut s = sel(&["monaco"]);
+    s.routing = true;
+    j.start(s, &e.catalog, true).unwrap();
+    match wait_idle(&j).await {
+        JobState::Failed(r) => assert!(r.contains("md5"), "{r}"),
+        other => panic!("{other:?}"),
+    }
+    let snap = j.snapshot();
+    assert_eq!(snap.phase, "pbf");
+    assert!(e.dir.join("tiles/monaco.pmtiles").exists(), "tiles kept");
+    assert!(!e.dir.join("pbf/monaco.osm.pbf").exists());
 }
