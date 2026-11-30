@@ -6,7 +6,9 @@ pub mod config;
 pub mod error;
 pub mod estimate;
 pub mod http;
+pub mod job;
 pub mod manifest;
+pub mod progress;
 pub mod selection;
 pub mod tiles;
 
