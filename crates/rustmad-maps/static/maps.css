@@ -29,3 +29,18 @@
     grid-template-columns: 1fr;
   }
 }
+#maps-route-settings label {
+  display: block;
+  margin: 0.2rem 0;
+}
+.maps-marker {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: #33ff66;
+  color: #000;
+  font-weight: bold;
+  text-align: center;
+  line-height: 1.4rem;
+  cursor: default;
+}

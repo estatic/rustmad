@@ -51,21 +51,60 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
     <p id="maps-note"></p>
     <div id="maps-tree"></div>
     <label>{zoom} <select id="maps-zoom">{zooms}</select></label>
+    <label><input type="checkbox" id="maps-routing"> {routing_layer}</label>
     <p id="maps-estimate"></p>
     <button id="maps-download" type="button">{download}</button>
     <button id="maps-resume" type="button" hidden>{resume}</button>
     <div id="maps-progress"><progress max="100" value="0"></progress> <span></span></div>
+    <section id="maps-route-settings">
+      <h3>{route}</h3>
+      <p class="maps-hint">{route_hint}</p>
+      {settings}
+      <button id="maps-route-clear" type="button">{route_clear}</button>
+      <p id="maps-route-info" aria-live="polite"></p>
+    </section>
   </aside>
   <div id="map"></div>
 </section>
 <script type="module" src="/c/maps/static/maps.js"></script>"#,
         lang = esc(&lang),
+        routing_layer = esc(&t["routing_layer"]),
+        route = esc(&t["route"]),
+        route_hint = esc(&t["route_hint"]),
+        route_clear = esc(&t["route_clear"]),
+        settings = route_settings(&t),
         regions = esc(&t["regions"]),
         refresh = esc(&t["refresh"]),
         zoom = esc(&t["zoom"]),
         download = esc(&t["download"]),
         resume = esc(&t["resume"]),
     ))
+}
+
+/// One select per road kind with the four levels.
+fn route_settings(t: &BTreeMap<String, String>) -> String {
+    let levels = ["allow", "little", "strong", "forbid"];
+    [
+        "motorway", "trunk", "primary", "ferry", "tunnel", "bridge", "track",
+    ]
+    .iter()
+    .map(|k| {
+        let opts: String = levels
+            .iter()
+            .map(|l| {
+                format!(
+                    "<option value=\"{l}\">{}</option>",
+                    esc(&t[&format!("level_{l}")])
+                )
+            })
+            .collect();
+        format!(
+            "<label>{} <select id=\"route-{k}\" data-key=\"{k}\">{opts}</select></label>",
+            esc(&t[&format!("set_{k}")])
+        )
+    })
+    .collect::<Vec<_>>()
+    .join("\n      ")
 }
 
 pub async fn static_file(UrlPath(name): UrlPath<String>) -> Response {

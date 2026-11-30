@@ -71,6 +71,7 @@ async function loadCatalog() {
   const [cat, sel] = await Promise.all([api("GET", "/catalog"), api("GET", "/selection")]);
   selected = new Set(sel.regions);
   $("maps-zoom").value = String(sel.max_zoom);
+  $("maps-routing").checked = !!sel.routing;
   const tree = $("maps-tree");
   tree.textContent = "";
   if (cat.refresh && cat.refresh.state === "running") {
@@ -88,7 +89,11 @@ async function loadCatalog() {
 }
 
 function selection() {
-  return { regions: [...selected], max_zoom: Number($("maps-zoom").value) };
+  return {
+    regions: [...selected],
+    max_zoom: Number($("maps-zoom").value),
+    routing: $("maps-routing").checked,
+  };
 }
 
 async function estimate() {
@@ -142,6 +147,8 @@ $("maps-resume").addEventListener("click", async () => {
 
 // --- Progress ---
 
+let phase = "";
+
 function showProgress(state, p, reason) {
   const bar = $("maps-progress").querySelector("progress");
   const text = $("maps-progress").querySelector("span");
@@ -150,7 +157,8 @@ function showProgress(state, p, reason) {
   $("maps-download").disabled = state === "running";
   if (state === "running" && p) {
     const eta = p.eta_secs != null ? `, ${duration(p.eta_secs)} ${T.left}` : "";
-    text.textContent = `${T.state_running}: ${p.regions_done}/${p.regions_total}, ${Math.floor(p.percent)} %${eta}`;
+    const ph = phase ? ` (${T["phase_" + phase] || phase})` : "";
+    text.textContent = `${T.state_running}${ph}: ${p.regions_done}/${p.regions_total}, ${Math.floor(p.percent)} %${eta}`;
   } else if (state === "failed") {
     text.textContent = `${T.state_failed} ${reason || ""}`;
   } else {
@@ -161,6 +169,7 @@ function showProgress(state, p, reason) {
 async function pollState() {
   try {
     const s = await api("GET", "/state");
+    phase = s.phase || "";
     showProgress(s.state, s.progress, s.reason);
     if (s.state === "done") reloadTiles();
     if (s.state === "running") setTimeout(pollState, 5000);
@@ -171,7 +180,11 @@ async function pollState() {
 
 try {
   const ev = new EventSource("/c/maps/events");
-  ev.addEventListener("progress", (m) => showProgress("running", JSON.parse(m.data).data));
+  ev.addEventListener("progress", (m) => {
+    const d = JSON.parse(m.data).data;
+    phase = d.phase || phase;
+    showProgress("running", d);
+  });
   ev.addEventListener("done", () => pollState());
   ev.addEventListener("failed", () => pollState());
 } catch (_) {
@@ -202,6 +215,7 @@ async function startMap() {
   let maplibregl;
   try {
     maplibregl = await import("/c/maps/public/assets/maplibre/maplibre-gl.mjs");
+    maplib = maplibregl;
     maplibregl.setWorkerUrl(location.origin + "/c/maps/public/assets/maplibre/maplibre-gl-worker.mjs");
     const r = await fetch(`/c/maps/public/style/dark?lang=${encodeURIComponent(LANG)}`);
     if (!r.ok) throw new Error("style");
@@ -215,6 +229,76 @@ async function startMap() {
   }
 }
 
+// --- Route: click the map to add points; settings re-route.
+
+let points = [];
+let markers = [];
+let maplib = null;
+
+function settings() {
+  const s = {};
+  document.querySelectorAll("#maps-route-settings select").forEach((x) => (s[x.dataset.key] = x.value));
+  return s;
+}
+
+function drawRoute(coords) {
+  const data = { type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} };
+  if (map.getSource("route")) {
+    map.getSource("route").setData(data);
+    return;
+  }
+  map.addSource("route", { type: "geojson", data });
+  map.addLayer({
+    id: "route",
+    type: "line",
+    source: "route",
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": "#33ff66", "line-width": 5, "line-opacity": 0.85 },
+  });
+}
+
+async function route() {
+  const info = $("maps-route-info");
+  if (points.length < 2) {
+    info.textContent = "";
+    drawRoute([]);
+    return;
+  }
+  const r = await fetch(API + "/route", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ points, settings: settings() }),
+  });
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    drawRoute([]);
+    info.textContent = r.status === 503 ? T.route_not_ready : r.status === 404 ? T.route_none : v.error || r.status;
+    return;
+  }
+  drawRoute(v.geometry.coordinates);
+  const km = (v.length_m / 1000).toFixed(v.length_m < 10000 ? 1 : 0);
+  info.textContent = `${km} km, ${duration(v.time_s)}; ${T.bridges} ${v.bridges}, ${T.tunnels} ${v.tunnels}, ${T.ferries} ${v.ferries}`;
+}
+
+function addPoint(lngLat) {
+  points.push([lngLat.lng, lngLat.lat]);
+  const el = document.createElement("div");
+  el.className = "maps-marker";
+  el.textContent = String(points.length);
+  markers.push(new maplib.Marker({ element: el }).setLngLat(lngLat).addTo(map));
+  route();
+}
+
+$("maps-route-clear").addEventListener("click", () => {
+  markers.forEach((m) => m.remove());
+  markers = [];
+  points = [];
+  route();
+});
+document.querySelectorAll("#maps-route-settings select").forEach((x) => x.addEventListener("change", route));
+
 loadCatalog();
 pollState();
-startMap();
+startMap().then(() => {
+  if (map) map.on("click", (e) => addPoint(e.lngLat));
+});

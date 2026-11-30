@@ -88,3 +88,23 @@ async fn style_served_with_local_urls_and_lang() {
         "name_en"
     );
 }
+
+#[tokio::test]
+async fn fragment_has_routing_controls() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    for id in [
+        "maps-routing",
+        "maps-route-settings",
+        "maps-route-clear",
+        "maps-route-info",
+        "route-motorway",
+        "route-track",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "no {id}");
+    }
+    assert!(html.contains("value=\"forbid\""), "levels in selects");
+    s.state.set_lang("ru");
+    let ru = s.get("/ui/").await.text().await.unwrap();
+    assert!(ru.contains("Маршрут"), "{ru}");
+}
