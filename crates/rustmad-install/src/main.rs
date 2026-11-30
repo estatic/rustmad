@@ -4,7 +4,8 @@
 //!   [--no-assistant] [--no-wiki] [--repo=PATH] [--yes]
 
 use rustmad_install::answers::{parse_args, Answers, Mode};
-use rustmad_install::config::{data_dir, render_config};
+use rustmad_install::components;
+use rustmad_install::config::{data_dir, render_config_with};
 use rustmad_install::i18n::t;
 use rustmad_install::local::{self, Os};
 use rustmad_install::prompt::{ask_answers, Prompter};
@@ -89,6 +90,10 @@ fn main() -> ExitCode {
             }
         }
     };
+    if let Err(e) = a.check() {
+        eprintln!("rustmad-install: {e}");
+        return ExitCode::from(2);
+    }
     let ctx = Ctx {
         a: &a,
         yes: flags.yes,
@@ -118,12 +123,54 @@ fn freebsd(ctx: &Ctx) -> std::io::Result<bool> {
     Ok(ctx.run(&mut cmd))
 }
 
-/// Writes `rustmad.toml` (tokens kept from the old file) and the data folders.
+/// MQTT password: env `MQTT_PASSWORD`, else the one already in `rustmad.toml`
+/// (none returned — keep it), else a hidden question. Never a flag, never printed.
+fn mqtt_password(ctx: &Ctx, previous: Option<&str>) -> std::io::Result<Option<String>> {
+    if ctx.a.mqtt.is_none() {
+        return Ok(None);
+    }
+    if let Ok(p) = std::env::var("MQTT_PASSWORD") {
+        return Ok(Some(p));
+    }
+    let kept = previous
+        .and_then(|p| toml::from_str::<toml::Value>(p).ok())
+        .and_then(|d| d.get("mqtt")?.get("password")?.as_str().map(str::to_string))
+        .is_some_and(|p| !p.is_empty());
+    if kept {
+        return Ok(None);
+    }
+    if ctx.yes {
+        return Err(std::io::Error::other(
+            "set MQTT_PASSWORD in the environment for --yes",
+        ));
+    }
+    rpassword::prompt_password(format!("{}: ", t(ctx.l(), "mqtt_password"))).map(Some)
+}
+
+/// Writes `rustmad.toml` (tokens kept from the old file), the component files and the
+/// data folders.
 fn write_config(ctx: &Ctx) -> std::io::Result<String> {
     let path = ctx.a.dir.join("rustmad.toml");
     let previous = std::fs::read_to_string(&path).ok();
-    let cfg = render_config(ctx.a, previous.as_deref());
+    let pw = mqtt_password(ctx, previous.as_deref())?;
+    let cfg = render_config_with(ctx.a, previous.as_deref(), pw.as_deref());
     ctx.write(&path, &cfg, true)?;
+    if !ctx.a.components.is_empty() {
+        let reg_path = ctx.a.dir.join("components.toml");
+        let prev_reg = std::fs::read_to_string(&reg_path).ok();
+        let registry = components::render_registry(ctx.a, prev_reg.as_deref());
+        ctx.write(&reg_path, &registry, true)?;
+        if ctx.a.has("maps") {
+            let token = components::maps_token(&registry).unwrap_or_default();
+            let password = toml::from_str::<toml::Value>(&cfg)
+                .ok()
+                .and_then(|d| d.get("mqtt")?.get("password")?.as_str().map(str::to_string))
+                .unwrap_or_default();
+            let maps = components::render_maps_toml(ctx.a, &token, &password);
+            ctx.write(&ctx.a.dir.join("maps.toml"), &maps, true)?;
+            std::fs::create_dir_all(ctx.a.dir.join("data").join("maps"))?;
+        }
+    }
     if ctx.a.mode == Mode::Local {
         let data = data_dir(ctx.a);
         for d in ["library", "index", "kiwix", "logs"] {
@@ -196,6 +243,30 @@ fn local_services(ctx: &Ctx) -> std::io::Result<bool> {
         );
     }
     let root = a.dir.display().to_string();
+    if a.has("maps") {
+        ctx.run(
+            Command::new("cargo")
+                .args(["build", "--release", "-p", "rustmad-maps"])
+                .current_dir(&a.repo),
+        );
+        ctx.run(Command::new("cargo").args([
+            "install",
+            "--locked",
+            "versatiles@5.16.0",
+            "--root",
+            &root,
+        ]));
+        let maps_bin = a.repo.join("target/release").join(if os == Os::Windows {
+            "rustmad-maps.exe"
+        } else {
+            "rustmad-maps"
+        });
+        ctx.run(
+            Command::new(maps_bin)
+                .arg("fetch-assets")
+                .arg(a.dir.join("maps.toml")),
+        );
+    }
     if a.wiki {
         ctx.run(Command::new("cargo").args([
             "install",

@@ -1,8 +1,8 @@
 //! Questions in the terminal: numbered choices, text with a default, yes/no.
 
 use crate::answers::{
-    default_dir, default_provider_url, default_repo, Answers, Flags, Mode, DEFAULT_CHAT_MODEL,
-    DEFAULT_EMBED_MODEL, LANGS,
+    default_dir, default_provider_url, default_repo, mqtt_from_flags, Answers, Flags, Mode,
+    MqttAnswer, DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, LANGS,
 };
 use crate::i18n::t;
 use std::io::{self, BufRead, Write};
@@ -119,6 +119,8 @@ pub fn ask_answers<R: BufRead, W: Write>(f: &Flags, p: &mut Prompter<R, W>) -> i
         assistant: true,
         wiki: true,
         repo: f.repo.clone().unwrap_or_else(default_repo),
+        mqtt: mqtt_from_flags(f),
+        components: f.components.clone().unwrap_or_default(),
     };
     if mode == Mode::FreeBsd {
         return Ok(a);
@@ -147,5 +149,23 @@ pub fn ask_answers<R: BufRead, W: Write>(f: &Flags, p: &mut Prompter<R, W>) -> i
         Some(v) => v,
         None => p.yes_no(&t(l, "wiki"), true, &t(l, "yes_no"))?,
     };
+    // Components need the user's existing MQTT broker; an empty host skips them.
+    if a.mqtt.is_none() && f.components.as_ref().is_none_or(|c| !c.is_empty()) {
+        let host = p.text(&t(l, "mqtt_host"), "")?;
+        if !host.trim().is_empty() {
+            let port = p.text(&t(l, "mqtt_port"), "1883")?;
+            a.mqtt = Some(MqttAnswer {
+                host: host.trim().to_string(),
+                port: port.trim().parse().unwrap_or(1883),
+                user: p.text(&t(l, "mqtt_user"), "rustmad")?,
+            });
+        }
+    }
+    if a.mqtt.is_some()
+        && f.components.is_none()
+        && p.yes_no(&t(l, "maps"), true, &t(l, "yes_no"))?
+    {
+        a.components = vec!["maps".into()];
+    }
     Ok(a)
 }

@@ -13,6 +13,8 @@ fn sample() -> Answers {
         assistant: true,
         wiki: true,
         repo: "/src/rustmad".into(),
+        mqtt: None,
+        components: vec![],
     }
 }
 

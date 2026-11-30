@@ -32,6 +32,9 @@ pub fn build_services(a: &Answers) -> Vec<&'static str> {
     if a.assistant {
         v.push("assistant");
     }
+    if a.has("maps") {
+        v.push("maps");
+    }
     v
 }
 
@@ -50,6 +53,11 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     };
     let cfg: toml::Value = toml::from_str(config).unwrap_or(toml::Value::Table(Default::default()));
     let repo = a.repo.display();
+    let registry = if a.components.is_empty() {
+        ""
+    } else {
+        "      - ./components.toml:/usr/local/etc/rustmad/components.toml:ro\n"
+    };
     let mut c = String::new();
     c.push_str("# rustmad — written by rustmad-install. Start: docker compose up -d --build\n");
     c.push_str("name: rustmad\n\nservices:\n");
@@ -64,7 +72,7 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     volumes:
       - ./rustmad.toml:/usr/local/etc/rustmad/rustmad.toml:ro
       - core-data:/var/db/rustmad
-{hosts}
+{registry}{hosts}
   kiwix:
     image: {KIWIX_IMAGE}
     restart: unless-stopped
@@ -104,6 +112,22 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     env_file: .env
     volumes:
       - assistant-data:/home/zeroclaw/.zeroclaw
+{hosts}"
+        ));
+    }
+    if a.has("maps") {
+        // Maps grow to tens of GB: a bind mount in the install folder, not a volume
+        // inside the Docker Desktop VM disk.
+        c.push_str(&format!(
+            "
+  maps:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/maps.Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./maps.toml:/usr/local/etc/rustmad/maps.toml:ro
+      - ./data/maps:/var/db/rustmad-maps
 {hosts}"
         ));
     }

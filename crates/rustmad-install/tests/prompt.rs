@@ -14,8 +14,10 @@ fn run(input: &str, flags: &[&str]) -> (rustmad_install::answers::Answers, Strin
 
 #[test]
 fn asks_language_first_then_uses_it() {
-    // 1 = English; 2 = local; then Enter for every default; n = no wiki.
-    let (a, out) = run("1\n2\n\n\n\n\nn\n", &["--dir=/tmp/rm"]);
+    // 1 = English; 2 = local; then Enter for every default; n = no wiki;
+    // Enter = no MQTT broker (no components).
+    let (a, out) = run("1\n2\n\n\n\n\nn\n\n", &["--dir=/tmp/rm"]);
+    assert!(a.mqtt.is_none() && a.components.is_empty());
     assert_eq!(a.lang, "en");
     assert_eq!(a.mode, Mode::Local);
     assert_eq!(a.provider_url, "http://localhost:11434");
@@ -43,6 +45,7 @@ fn flags_skip_questions() {
             "--embed-model=e",
             "--no-wiki",
             "--no-assistant",
+            "--no-components",
         ],
     );
     assert_eq!(
@@ -64,10 +67,39 @@ fn bad_choice_is_asked_again() {
             "--embed-model=e",
             "--no-wiki",
             "--no-assistant",
+            "--no-components",
         ],
     );
     assert_eq!(a.lang, "en");
     assert_eq!(out.matches("Language").count(), 3, "{out}");
+}
+
+#[test]
+fn asks_broker_then_maps() {
+    let (a, out) = run(
+        "10.10.0.5\n\nbob\n\n",
+        &[
+            "--lang=en",
+            "--mode=docker",
+            "--dir=/x",
+            "--provider-url=u",
+            "--chat-model=m",
+            "--embed-model=e",
+            "--no-wiki",
+            "--no-assistant",
+        ],
+    );
+    let m = a.mqtt.expect("broker");
+    assert_eq!(
+        (m.host.as_str(), m.port, m.user.as_str()),
+        ("10.10.0.5", 1883, "bob")
+    );
+    assert_eq!(a.components, ["maps"]);
+    assert!(out.contains("MQTT broker host"), "{out}");
+    assert!(
+        !out.to_lowercase().contains("password"),
+        "password is not asked here: {out}"
+    );
 }
 
 #[test]

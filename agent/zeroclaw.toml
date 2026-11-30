@@ -39,6 +39,9 @@ auto_approve = [
   "rustmad__library_search",
   "rustmad__library_get",
   "rustmad__library_list",
+  # Maps component (read only; present when the maps component is installed).
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
 ]
 # Limit the agent to the library tools: the built-in ones (shell, glob, file and so on)
 # are not needed and only get in the way when non-interactive (a confirmation request → refusal).
@@ -46,6 +49,8 @@ allowed_tools = [
   "rustmad__library_search",
   "rustmad__library_get",
   "rustmad__library_list",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
 ]
 
 # --- Operations agent ---
@@ -82,6 +87,11 @@ auto_approve = [
   "rustmad_ops__ops_curate",
   "rustmad_ops__ops_translate",
   "rustmad_ops__ops_set_setting",
+  # Maps component: the core turns maps_select/maps_download into pending actions.
+  "rustmad_ops__maps_regions",
+  "rustmad_ops__maps_job",
+  "rustmad_ops__maps_select",
+  "rustmad_ops__maps_download",
 ]
 allowed_tools = [
   "rustmad__library_list",
@@ -93,4 +103,9 @@ allowed_tools = [
   "rustmad_ops__ops_curate",
   "rustmad_ops__ops_translate",
   "rustmad_ops__ops_set_setting",
+  # Maps component: the core turns maps_select/maps_download into pending actions.
+  "rustmad_ops__maps_regions",
+  "rustmad_ops__maps_job",
+  "rustmad_ops__maps_select",
+  "rustmad_ops__maps_download",
 ]

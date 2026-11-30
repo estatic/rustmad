@@ -35,6 +35,15 @@ pub fn data_dir(a: &Answers) -> String {
 
 /// Renders `rustmad.toml`. `previous` — the current file: its tokens are kept.
 pub fn render_config(a: &Answers, previous: Option<&str>) -> String {
+    render_config_with(a, previous, None)
+}
+
+/// Like [`render_config`], with the MQTT password (none — keep the previous one).
+pub fn render_config_with(
+    a: &Answers,
+    previous: Option<&str>,
+    mqtt_password: Option<&str>,
+) -> String {
     let prev: Option<toml::Value> = previous.and_then(|p| toml::from_str(p).ok());
     let prev = prev.as_ref();
     let (host, listen, hosts) = match a.mode {
@@ -78,7 +87,18 @@ pub fn render_config(a: &Answers, previous: Option<&str>) -> String {
     if a.assistant {
         out.push_str(&format!("zeroclaw_url = {}\n", q(host[2])));
     }
-    out.push_str(&format!("embed_model = {}\n\n", q(&a.embed_model)));
+    out.push_str(&format!("embed_model = {}\n", q(&a.embed_model)));
+    if a.mode == Mode::Local && !a.components.is_empty() {
+        out.push_str(&format!(
+            "components_file = {}\n",
+            q(&a.dir.join("components.toml").display().to_string())
+        ));
+        out.push_str(&format!(
+            "components_cache = {}\n",
+            q(&format!("{data}/components.json"))
+        ));
+    }
+    out.push('\n');
     out.push_str("[provider]\n");
     out.push_str(&format!("base_url = {}\n", q(&a.provider_url)));
     out.push_str(&format!("model = {}\n\n", q(&a.chat_model)));
@@ -91,5 +111,22 @@ pub fn render_config(a: &Answers, previous: Option<&str>) -> String {
     out.push_str(&format!("themes_dir = {}\n\n", q(&themes)));
     out.push_str("[index]\nbackend = \"disk\"\n");
     out.push_str(&format!("dir = {}\n", q(&format!("{data}/index"))));
+    if let Some(m) = &a.mqtt {
+        let password = mqtt_password.map(str::to_string).unwrap_or_else(|| {
+            prev.and_then(|p| p.get("mqtt"))
+                .and_then(|m| m.get("password"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        });
+        out.push_str("\n[mqtt]\n");
+        out.push_str(&format!(
+            "host = {}\n",
+            q(&crate::components::broker_host(a, &m.host))
+        ));
+        out.push_str(&format!("port = {}\n", m.port));
+        out.push_str(&format!("user = {}\n", q(&m.user)));
+        out.push_str(&format!("password = {}\n", q(&password)));
+    }
     out
 }

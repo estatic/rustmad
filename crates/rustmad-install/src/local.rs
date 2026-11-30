@@ -118,6 +118,18 @@ pub fn specs(a: &Answers, os: Os) -> Vec<Spec> {
             ],
         }
     });
+    if a.has("maps") {
+        out.push(Spec {
+            name: "maps".into(),
+            program: join(
+                os,
+                &a.repo,
+                &["target", "release", &exe(os, "rustmad-maps")],
+            ),
+            args: vec![d(&["maps.toml"])],
+            env: vec![],
+        });
+    }
     if a.wiki {
         out.push(Spec {
             name: "wiki".into(),
