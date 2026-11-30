@@ -82,6 +82,36 @@ ollama pull nomic-embed-text
 4. **Operate.** Operations: ask the operations assistant (“index the book …”, “switch the interface to English”); it proposes an action, you confirm it. Settings and Status are next to it.
 5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status; `/` search; F1 help.
 
+### Example prompts
+
+Both assistants run in ZeroClaw. Write in any language; the assistant answers in the interface language.
+
+**Operations assistant** (Operations page, key `o`). Reads run at once; every change becomes a pending action that you confirm under "Awaiting confirmation".
+
+| Goal | Prompt |
+|---|---|
+| Service status | `Are all services up?` |
+| Books in the library | `Which books are in the library?` |
+| Index one book | `Index the physics book.` / `Index wikipedia_en_100_mini.` |
+| Re-index everything | `Re-index all books in the library.` (slow: hours on large libraries) |
+| Job progress | `What is the status of job 7f013788-…?` |
+| Curate wiki topics | `Write wiki pages for the topics: electric current, Ohm's law, capacitor.` |
+| Rebuild existing topics | `Rebuild the wiki page "Ohm's law" from the library.` |
+| Translate an article | `Translate the article "Nuclear reactor" into German.` |
+| Interface language | `Switch the interface to English.` / `Переключи интерфейс на русский.` |
+| Theme | `Switch to the terminal theme.` |
+| Chat model | `Use the model qwen3:14b for answers.` |
+| Auto-indexing | `Turn on auto-indexing of uploaded files.` |
+
+Secrets (tokens, provider addresses) are never changed through the assistant: edit `rustmad.toml` by hand.
+
+**Chat assistant** (home page). It searches the library first and names its sources.
+
+- `What is Ohm's law? Answer briefly.`
+- `Compare a fission and a fusion reactor. Use only the library.`
+- `What do my notes say about the boat engine?` (searches the wiki collection)
+- `Find articles about water purification in the field.`
+
 Documentation in Russian: [docs/ru/](docs/ru/README.md).
 
 More: [application language](docs/i18n.md), [disk index and migration from Qdrant](docs/disk-index.md), [web import](docs/web-import.md), [component contract](docs/component-contract.md), [security and TLS](docs/security-tls.md), [search quality](docs/search-quality.md), [FreeBSD installer](installer/README.md).
