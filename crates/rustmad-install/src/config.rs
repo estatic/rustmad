@@ -127,6 +127,15 @@ pub fn render_config_with(
         out.push_str(&format!("port = {}\n", m.port));
         out.push_str(&format!("user = {}\n", q(&m.user)));
         out.push_str(&format!("password = {}\n", q(&password)));
+        // A unique client id per install: the broker drops an older session with the same id.
+        let client_id = prev
+            .and_then(|p| p.get("mqtt"))
+            .and_then(|m| m.get("client_id"))
+            .and_then(|v| v.as_str())
+            .filter(|c| c.starts_with("rustmad-core-"))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("rustmad-core-{}", &new_token()[..12]));
+        out.push_str(&format!("client_id = {}\n", q(&client_id)));
     }
     out
 }

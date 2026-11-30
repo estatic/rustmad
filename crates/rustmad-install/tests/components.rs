@@ -203,3 +203,21 @@ fn maps_dockerfile_installs_versatiles() {
     assert!(d.contains("-p rustmad-maps"), "{d}");
     assert!(d.contains("fetch-assets"), "{d}");
 }
+
+#[test]
+fn core_client_id_is_unique_and_kept() {
+    // The broker is shared with other rustmad installs: the same client id would make
+    // the broker drop one core every time the other connects.
+    let a = sample(Mode::Docker);
+    let first = render_config_with(&a, None, Some("pw"));
+    let doc: toml::Value = toml::from_str(&first).unwrap();
+    let id = doc["mqtt"]["client_id"].as_str().unwrap().to_string();
+    assert!(
+        id.starts_with("rustmad-core-") && id.len() > "rustmad-core-".len() + 6,
+        "{id}"
+    );
+    let other: toml::Value = toml::from_str(&render_config_with(&a, None, Some("pw"))).unwrap();
+    assert_ne!(other["mqtt"]["client_id"].as_str().unwrap(), id);
+    let again: toml::Value = toml::from_str(&render_config_with(&a, Some(&first), None)).unwrap();
+    assert_eq!(again["mqtt"]["client_id"].as_str().unwrap(), id);
+}
