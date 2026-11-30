@@ -111,6 +111,34 @@ pub fn from_component(id: &str, event: &str, data: &serde_json::Value, updated: 
     }
 }
 
+/// Stalled: a running migration that has not written progress for this long.
+pub const STALLED_SECS: u64 = 600;
+
+/// The index migration from `<index dir>/migrate.progress.json`; none if absent or broken.
+pub fn from_migration(index_dir: &std::path::Path, now: u64) -> Option<Task> {
+    use crate::index::migrate::{MigrateProgress, PROGRESS_FILE};
+    let raw = std::fs::read(index_dir.join(PROGRESS_FILE)).ok()?;
+    let p: MigrateProgress = serde_json::from_slice(&raw).ok()?;
+    let state = if p.finished {
+        "done"
+    } else if now.saturating_sub(p.updated) > STALLED_SECS {
+        "stalled"
+    } else {
+        "running"
+    };
+    Some(Task {
+        id: "migrate".into(),
+        kind: "migrate".into(),
+        title: p.collection,
+        state: state.into(),
+        done: p.done,
+        total: p.total,
+        percent: percent(p.done, p.total),
+        eta_secs: if state == "running" { p.eta_secs } else { None },
+        updated: p.updated,
+    })
+}
+
 /// Running tasks first, then the newest; finished ones older than a day are dropped.
 pub fn collect(mut tasks: Vec<Task>, now: u64) -> Vec<Task> {
     tasks.retain(|t| t.state == "running" || now.saturating_sub(t.updated) <= KEEP_FINISHED_SECS);

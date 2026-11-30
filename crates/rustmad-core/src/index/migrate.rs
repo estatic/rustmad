@@ -68,6 +68,41 @@ struct State {
     done: bool,
     /// Для каждого запроса — топ-10 (id, косинус) по полным векторам.
     truth: Vec<Vec<(PointId, f32)>>,
+    /// Points moved so far (progress across restarts).
+    #[serde(default)]
+    moved: u64,
+}
+
+/// Progress of the running migration, for the Status page: `<index dir>/migrate.progress.json`.
+pub const PROGRESS_FILE: &str = "migrate.progress.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MigrateProgress {
+    pub collection: String,
+    pub done: u64,
+    pub total: u64,
+    pub eta_secs: Option<u64>,
+    /// Unix time (s) of the last write.
+    pub updated: u64,
+    pub finished: bool,
+}
+
+fn write_progress(dir: &std::path::Path, p: &MigrateProgress) {
+    let tmp = dir.join(format!("{PROGRESS_FILE}.tmp"));
+    if let Ok(body) = serde_json::to_vec(p) {
+        if std::fs::write(&tmp, body).is_ok() {
+            let _ = std::fs::rename(&tmp, dir.join(PROGRESS_FILE));
+        }
+    }
+}
+
+/// `2 h 05 min`, `15 min`, `40 s`.
+pub fn human_secs(s: u64) -> String {
+    match s {
+        s if s >= 3600 => format!("{} h {:02} min", s / 3600, (s % 3600) / 60),
+        s if s >= 60 => format!("{} min", s / 60),
+        s => format!("{s} s"),
+    }
 }
 
 /// Запросы из `CHECK_QUERIES`: непустые строки без `#`.
@@ -220,6 +255,14 @@ async fn migrate_one(
     let mut state = saved.unwrap_or_default();
     state.truth.resize_with(qvecs.len(), Vec::new);
     let mut batches = 0usize;
+    let started = std::time::Instant::now();
+    let start_moved = state.moved;
+    let pct = |m: u64| {
+        (m.min(count) * 100)
+            .checked_div(count)
+            .map_or(100, |p| p as u32)
+    };
+    let mut last_pct = pct(state.moved);
     while !state.done {
         let (page, next) = qdrant
             .scroll_vectors(name, opts.batch, state.next.clone())
@@ -238,14 +281,43 @@ async fn migrate_one(
                 sparse: None,
             });
         }
+        let n = pts.len() as u64;
         disk.upsert(name, pts).await?;
         state.done = next.is_none();
         state.next = next;
+        state.moved += n;
         let bytes = serde_json::to_vec(&state).map_err(io)?;
         let c = col.clone();
         tokio::task::spawn_blocking(move || c.set_meta(&[(STATE_KEY, &bytes)]))
             .await
             .map_err(io)??;
+        let fresh = state.moved.saturating_sub(start_moved);
+        let left = count.saturating_sub(state.moved);
+        let eta = (fresh > 0).then(|| started.elapsed().as_secs() * left / fresh);
+        write_progress(
+            disk.dir(),
+            &MigrateProgress {
+                collection: name.to_string(),
+                done: state.moved.min(count),
+                total: count,
+                eta_secs: eta,
+                updated: crate::jobs::unix_now(),
+                finished: false,
+            },
+        );
+        let p = pct(state.moved);
+        if p > last_pct {
+            last_pct = p;
+            let tail = match eta {
+                Some(e) if p < 100 => format!(", about {} left", human_secs(e)),
+                _ => String::new(),
+            };
+            let _ = writeln!(
+                report,
+                "migrate-index: {name}: {p}% ({}/{count}){tail}",
+                state.moved.min(count)
+            );
+        }
         batches += 1;
         if opts.fail_after_batches.is_some_and(|n| batches >= n) && !state.done {
             return Err(QdrantError::Io(format!(
@@ -298,6 +370,17 @@ async fn migrate_one(
     let overlap = overlap_sum / nq;
     let points = disk.count(name).await?;
     let passed = recall >= RECALL_GATE;
+    write_progress(
+        disk.dir(),
+        &MigrateProgress {
+            collection: name.to_string(),
+            done: points,
+            total: count.max(points),
+            eta_secs: Some(0),
+            updated: crate::jobs::unix_now(),
+            finished: true,
+        },
+    );
     let _ = writeln!(
         report,
         "migrate-index: {name}: точек {points}, recall@10 {recall:.3} (порог {RECALL_GATE}), \

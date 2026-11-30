@@ -288,3 +288,44 @@ async fn migrate_default_moves_only_core_collections() -> Result<(), QdrantError
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
 }
+
+#[tokio::test]
+async fn migrate_writes_progress_file_and_percent_lines() -> Result<(), QdrantError> {
+    let e = env().await;
+    let d = tmp("progress");
+    let disk = DiskIndex::open(d.clone(), 16)?;
+    let opts = MigrateOptions {
+        batch: 10,
+        ..MigrateOptions::default()
+    };
+    let mut out = Vec::new();
+    migrate(
+        &QdrantClient::new(&e.q.uri()),
+        &disk,
+        &e.embedder,
+        &e.queries,
+        Some("library"),
+        &opts,
+        &mut out,
+    )
+    .await?;
+    let p: Value =
+        serde_json::from_slice(&std::fs::read(d.join("migrate.progress.json")).unwrap()).unwrap();
+    assert_eq!(p["collection"], "library");
+    assert_eq!(p["done"], N);
+    assert_eq!(p["total"], N);
+    assert_eq!(p["finished"], true);
+    let text = String::from_utf8(out).unwrap();
+    // 500 points in batches of 10: a line at every whole percent step of at least 1 %.
+    let lines = text
+        .lines()
+        .filter(|l| l.contains("% (") && l.contains("library"))
+        .count();
+    assert!(
+        (40..=101).contains(&lines),
+        "{lines} progress lines:\n{text}"
+    );
+    assert!(text.contains("100% ("), "{text}");
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}

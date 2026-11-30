@@ -161,3 +161,58 @@ mod component {
         assert!(c.component_tasks(1000).is_empty());
     }
 }
+
+mod migration {
+    use rustmad_core::tasks::from_migration;
+
+    fn dir(name: &str, body: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rustmad-mtask-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("migrate.progress.json"), body).unwrap();
+        d
+    }
+
+    #[test]
+    fn running_migration_is_a_task() {
+        let d = dir(
+            "run",
+            r#"{"collection":"library","done":250,"total":1000,"eta_secs":60,"updated":1000,"finished":false}"#,
+        );
+        let t = from_migration(&d, 1100).unwrap();
+        assert_eq!(
+            (t.kind.as_str(), t.state.as_str(), t.title.as_str()),
+            ("migrate", "running", "library")
+        );
+        assert_eq!(
+            (t.done, t.total, t.percent, t.eta_secs),
+            (250, 1000, 25.0, Some(60))
+        );
+    }
+
+    #[test]
+    fn stale_migration_is_stalled() {
+        let d = dir(
+            "stale",
+            r#"{"collection":"library","done":250,"total":1000,"eta_secs":60,"updated":1000,"finished":false}"#,
+        );
+        let t = from_migration(&d, 1000 + 601).unwrap();
+        assert_eq!((t.state.as_str(), t.eta_secs), ("stalled", None));
+    }
+
+    #[test]
+    fn finished_migration_is_done() {
+        let d = dir(
+            "done",
+            r#"{"collection":"wiki","done":5,"total":5,"eta_secs":0,"updated":1000,"finished":true}"#,
+        );
+        assert_eq!(from_migration(&d, 5000).unwrap().state, "done");
+    }
+
+    #[test]
+    fn broken_or_missing_file_ignored() {
+        let d = dir("broken", "{\"collection\": \"lib");
+        assert!(from_migration(&d, 0).is_none());
+        assert!(from_migration(std::path::Path::new("/nonexistent"), 0).is_none());
+    }
+}
