@@ -149,3 +149,24 @@ pub fn collect(mut tasks: Vec<Task>, now: u64) -> Vec<Task> {
     });
     tasks
 }
+
+/// Short text for the assistant: one line per task.
+pub fn summary(tasks: &[Task]) -> String {
+    if tasks.is_empty() {
+        return "No background tasks.".into();
+    }
+    tasks
+        .iter()
+        .map(|t| {
+            let left = t
+                .eta_secs
+                .map(|e| format!(", about {} left", crate::index::migrate::human_secs(e)))
+                .unwrap_or_default();
+            format!(
+                "{} {}: {}, {:.0} % ({}/{}){left}",
+                t.kind, t.title, t.state, t.percent, t.done, t.total
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

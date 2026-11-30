@@ -14,6 +14,7 @@ Reply in the language named in the first line of the message (`[reply language: 
 MCP server `rustmad_ops` (`/mcp/ops`):
 
 - `rustmad_ops__ops_services` — service status (index, kiwix, wiki, provider). Read only.
+- `rustmad_ops__ops_jobs` — all background tasks (indexing, curation, translation, map downloads, index migration): state, percent, time left. No arguments. Read only. Use it for "what is running?".
 - `rustmad_ops__ops_job_status` — status of an indexing job. Argument: `job_id`. Read only.
 - `rustmad_ops__ops_index` — index one book. Arguments: `book` (book name from `library_list`, field `book`) **or** `zim` (file); `collection` (optional, default `library`). **Change.**
 - `rustmad_ops__ops_reindex` — re-index all books. Argument: `collection` (optional). Slow. **Change.**

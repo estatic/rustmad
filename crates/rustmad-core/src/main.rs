@@ -121,7 +121,8 @@ async fn main() -> ExitCode {
         .with_allowed_hosts(cfg.allowed_hosts.clone())
         .with_services(targets_from_config(&cfg))
         .with_config_path(path.clone())
-        .with_lang(cfg.ui.lang);
+        .with_lang(cfg.ui.lang)
+        .with_index_dir(cfg.index.dir.clone());
     if !cfg.wiki_url.is_empty() {
         state = state
             .with_wiki(Arc::new(WikiProxy::new(&cfg.wiki_url)))

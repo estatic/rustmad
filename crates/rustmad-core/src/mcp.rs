@@ -365,6 +365,11 @@ fn ops_tool_specs() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
+            "name": "ops_jobs",
+            "description": "Background tasks: indexing, curation, translation, component downloads, index migration — state, percent, time left.",
+            "inputSchema": {"type": "object", "properties": {}}
+        }),
+        json!({
             "name": "ops_job_status",
             "description": "Статус задачи индексации по job_id.",
             "inputSchema": {"type": "object", "properties": {
@@ -412,6 +417,7 @@ async fn call_ops_tool(state: &AppState, name: &str, args: &Value) -> Value {
             let statuses = state.service_statuses().await;
             tool_ok(serde_json::to_string(&statuses).unwrap_or_default())
         }
+        "ops_jobs" => tool_ok(crate::tasks::summary(&state.background_tasks())),
         "ops_job_status" => {
             let id = s("job_id").unwrap_or("");
             match state.ingest().and_then(|i| i.status(id)) {

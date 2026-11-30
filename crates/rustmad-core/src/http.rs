@@ -54,6 +54,8 @@ pub struct AppState {
     components: Option<Arc<crate::components::bus::Components>>,
     /// Поиск в сети и импорт. `None` — выключено (нет `[web] searxng_url`).
     web: Option<Arc<crate::web::Web>>,
+    /// Disk index folder: the migration progress file lives there.
+    index_dir: Option<Arc<std::path::PathBuf>>,
     http: reqwest::Client,
 }
 
@@ -84,6 +86,7 @@ impl AppState {
             config_path: None,
             components: None,
             web: None,
+            index_dir: None,
             http: reqwest::Client::new(),
         }
     }
@@ -227,6 +230,37 @@ impl AppState {
     }
 
     /// Компоненты: реестр из `components.toml` и шина MQTT.
+    pub fn with_index_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.index_dir = Some(Arc::new(dir));
+        self
+    }
+
+    /// Background tasks: core jobs, component jobs, the index migration.
+    pub fn background_tasks(&self) -> Vec<crate::tasks::Task> {
+        let now = crate::jobs::unix_now();
+        let mut v: Vec<crate::tasks::Task> = self
+            .ingest
+            .as_ref()
+            .map(|i| {
+                i.list()
+                    .iter()
+                    .map(|j| crate::tasks::from_job(j, now))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(c) = &self.components {
+            v.extend(c.component_tasks(now));
+        }
+        if let Some(t) = self
+            .index_dir
+            .as_ref()
+            .and_then(|d| crate::tasks::from_migration(d, now))
+        {
+            v.push(t);
+        }
+        crate::tasks::collect(v, now)
+    }
+
     pub fn with_components(mut self, c: Arc<crate::components::bus::Components>) -> Self {
         self.components = Some(c);
         self
@@ -324,6 +358,7 @@ pub fn router(state: AppState) -> Router {
         .route("/ops/pending", get(ops_pending))
         .route("/ops/pending/{id}/confirm", post(ops_confirm))
         .route("/ops/pending/{id}/cancel", post(ops_cancel))
+        .route("/ops/jobs", get(ops_jobs))
         .route("/ops/jobs/{id}", get(ingest_status))
         .route("/chat", post(chat))
         .route("/web/summary", get(web_summary))
@@ -988,6 +1023,10 @@ async fn start_ingest(
         Err(e @ StartError::Invalid(_)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
         Err(e @ StartError::Busy) => error(StatusCode::CONFLICT, &e.to_string()),
     }
+}
+
+async fn ops_jobs(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "jobs": state.background_tasks() }))
 }
 
 async fn ingest_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
