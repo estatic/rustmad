@@ -4,8 +4,10 @@
 pub mod catalog;
 pub mod config;
 pub mod error;
+pub mod estimate;
 pub mod http;
 pub mod manifest;
+pub mod selection;
 
 use config::Config;
 
