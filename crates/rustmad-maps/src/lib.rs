@@ -46,7 +46,7 @@ pub struct AppState {
     pub refresh: RwLock<Refresh>,
     lang: RwLock<String>,
     /// At most two routes are computed at once (CPU).
-    route_slots: tokio::sync::Semaphore,
+    route_slots: Arc<tokio::sync::Semaphore>,
 }
 
 /// A route request: `[lon, lat]` points in order and the settings.
@@ -95,7 +95,7 @@ impl AppState {
             catalog: RwLock::new(catalog),
             refresh: RwLock::new(Refresh::Idle),
             lang: RwLock::new("en".into()),
-            route_slots: tokio::sync::Semaphore::new(2),
+            route_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         }
     }
 
@@ -114,14 +114,19 @@ impl AppState {
         if req.points.len() > route::MAX_POINTS {
             return Err(route::RouteError::TooManyPoints);
         }
-        let _slot = self
+        // The permit lives inside the blocking task: a dropped request does not free it early.
+        let permit = self
             .route_slots
-            .acquire()
+            .clone()
+            .acquire_owned()
             .await
             .map_err(|_| route::RouteError::NotReady)?;
-        tokio::task::spawn_blocking(move || r.route(&req.points, &req.settings))
-            .await
-            .unwrap_or(Err(route::RouteError::NoRoute))
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            r.route(&req.points, &req.settings)
+        })
+        .await
+        .unwrap_or(Err(route::RouteError::NoRoute))
     }
 
     /// The router, once a graph is built or loaded.
