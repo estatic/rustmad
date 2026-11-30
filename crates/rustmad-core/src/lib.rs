@@ -24,6 +24,7 @@ pub mod reader;
 pub mod search;
 pub mod services;
 pub mod store;
+pub mod tasks;
 pub mod themes;
 pub mod token;
 pub mod transcribe;

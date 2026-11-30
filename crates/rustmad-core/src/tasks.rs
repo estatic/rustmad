@@ -1,0 +1,89 @@
+//! Background tasks for the Status page and the assistant: core jobs, component jobs
+//! (last MQTT event per component) and the index migration (progress file).
+
+use crate::jobs::{JobState, JobStatus};
+use serde::Serialize;
+
+/// Finished tasks stay in the list this long.
+pub const KEEP_FINISHED_SECS: u64 = 24 * 3600;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Task {
+    pub id: String,
+    /// `index`, `reindex`, `curate`, `translate`, `component`, `migrate`.
+    pub kind: String,
+    pub title: String,
+    /// `running`, `done`, `failed`, `stalled`.
+    pub state: String,
+    pub done: u64,
+    pub total: u64,
+    pub percent: f32,
+    pub eta_secs: Option<u64>,
+    /// Unix time (s) of the last change.
+    pub updated: u64,
+}
+
+/// 0…100; zero total → 0.
+pub fn percent(done: u64, total: u64) -> f32 {
+    if total == 0 {
+        return 0.0;
+    }
+    ((done as f64 / total as f64) * 100.0).min(100.0) as f32
+}
+
+/// A core job as a task. Re-index counts files; other jobs count articles.
+pub fn from_job(j: &JobStatus, now: u64) -> Task {
+    let kind = match j.path.as_str() {
+        "*" => "reindex",
+        "curate" => "curate",
+        "translate" => "translate",
+        _ => "index",
+    };
+    let title = match kind {
+        "index" => j
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&j.path)
+            .to_string(),
+        _ => j.collection.clone(),
+    };
+    let (done, total) = match (j.files_done, j.files_total) {
+        (Some(d), Some(t)) => (d as u64, t as u64),
+        _ => (
+            j.progress.articles_done as u64,
+            j.progress.articles_total as u64,
+        ),
+    };
+    let state = match j.state {
+        JobState::Running => "running",
+        JobState::Done => "done",
+        JobState::Failed => "failed",
+    };
+    Task {
+        id: j.id.clone(),
+        kind: kind.into(),
+        title,
+        state: state.into(),
+        done,
+        total,
+        percent: percent(done, total),
+        eta_secs: if j.state == JobState::Running {
+            j.eta_secs
+        } else {
+            None
+        },
+        updated: j.finished_at.unwrap_or(now),
+    }
+}
+
+/// Running tasks first, then the newest; finished ones older than a day are dropped.
+pub fn collect(mut tasks: Vec<Task>, now: u64) -> Vec<Task> {
+    tasks.retain(|t| t.state == "running" || now.saturating_sub(t.updated) <= KEEP_FINISHED_SECS);
+    tasks.sort_by(|a, b| {
+        (b.state == "running")
+            .cmp(&(a.state == "running"))
+            .then(b.updated.cmp(&a.updated))
+    });
+    tasks
+}
