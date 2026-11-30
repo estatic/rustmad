@@ -22,6 +22,11 @@ pub const CHECK_QUERIES: &str = include_str!("../../data/index-check-queries.txt
 pub const RECALL_GATE: f32 = 0.9;
 
 const STATE_KEY: &str = "migrate_state";
+
+/// Collections the core uses. Without `--collection` only these move, under these
+/// names: Qdrant may be shared with other programs, and an alias (`library` →
+/// `library_h`) resolves on read, so the disk collection gets the name the core asks for.
+pub const CORE_COLLECTIONS: [&str; 2] = [crate::search::DEFAULT_COLLECTION, "wiki"];
 const TOP: usize = 10;
 
 #[derive(Debug, Clone)]
@@ -113,7 +118,17 @@ pub async fn migrate(
     std::fs::write(&flag, b"").map_err(io)?;
     let names = match only {
         Some(n) => vec![n.to_string()],
-        None => qdrant.list_collections().await?,
+        None => {
+            let mut v = Vec::new();
+            for n in CORE_COLLECTIONS {
+                match qdrant.collection_info(n).await {
+                    Ok(_) => v.push(n.to_string()),
+                    Err(QdrantError::Status { status: 404, .. }) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            v
+        }
     };
     let mut qvecs = Vec::with_capacity(queries.len());
     for q in queries {

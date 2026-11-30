@@ -246,3 +246,45 @@ async fn migrate_gate_fails_below_threshold() -> Result<(), QdrantError> {
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
 }
+
+/// Qdrant may be shared with other programs; without `--collection` only the
+/// core's own collections move, under the names the core uses (a Qdrant alias
+/// such as `library` → `library_h` resolves on read).
+#[tokio::test]
+async fn migrate_default_moves_only_core_collections() -> Result<(), QdrantError> {
+    let e = env().await;
+    let client = QdrantClient::new(&e.q.uri());
+    client.ensure_collection("other-app", DIM as u64).await?;
+    client
+        .upsert(
+            "other-app",
+            vec![Point {
+                id: PointId::Num(1),
+                vector: rand_vec(99),
+                payload: json!({"text": "foreign"}),
+                sparse: Some(lexical::doc_vector("foreign", &[])),
+            }],
+        )
+        .await?;
+    let d = tmp("own");
+    let disk = DiskIndex::open(d.clone(), 16)?;
+    let opts = MigrateOptions {
+        batch: 100,
+        ..MigrateOptions::default()
+    };
+    let reports = migrate(
+        &client,
+        &disk,
+        &e.embedder,
+        &e.queries,
+        None,
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    let names: Vec<&str> = reports.iter().map(|r| r.collection.as_str()).collect();
+    assert_eq!(names, vec!["library", "wiki"]);
+    assert!(!d.join("other-app").exists());
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}

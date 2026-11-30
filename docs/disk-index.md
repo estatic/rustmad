@@ -28,13 +28,15 @@ The Docker Compose and local modes of `rustmad-install` use `backend = "disk"` f
 ## Migration from Qdrant
 
 1. Check the free space for the core: about 20–25 GB per 8.4 million chunks.
+Before you start: wait until no indexing job runs (a running job fails with "index migration in progress"), and plan for several hours on millions of points.
+
 2. Start the migration. The core service can keep running (backend `qdrant`):
 
    ```sh
    rustmad-core migrate-index --from-qdrant /usr/local/etc/rustmad/rustmad.toml
    ```
 
-   One collection: `--collection library`. Without the flag — all Qdrant collections.
+   One collection: `--collection library`. Without the flag — the core collections `library` and `wiki` (those that exist), under these names; other collections of a shared Qdrant are not touched. A Qdrant alias (`library` → `library_h`) works: the disk collection gets the alias name.
 3. During the migration the file `<dir>/MIGRATING` exists. The core does not write to Qdrant:
    indexing, file deletion and web import answer "index migration in progress" (HTTP 503).
    Auto-indexing waits; files stay in the queue. Search works through Qdrant.
