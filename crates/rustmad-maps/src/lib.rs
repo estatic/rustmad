@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod config;
 pub mod error;
 pub mod estimate;
+pub mod graph;
 pub mod http;
 pub mod job;
 pub mod manifest;

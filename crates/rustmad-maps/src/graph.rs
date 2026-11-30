@@ -1,0 +1,311 @@
+//! Road graph for routing (car profile), built from OSM elements in two passes.
+//!
+//! Chains are compressed: graph nodes are way ends, junctions (a node used by two or more
+//! ways) and cut points (next to a node without coordinates). Each arc keeps its geometry,
+//! length, class, flags and default speed. Arrays are in CSR form for `cch`.
+
+use std::collections::{HashMap, HashSet};
+
+/// An OSM element as the builder sees it (the PBF adapter or tests produce them).
+#[derive(Debug, Clone)]
+pub enum Elem {
+    Node {
+        id: i64,
+        lat: f64,
+        lon: f64,
+    },
+    Way {
+        id: i64,
+        refs: Vec<i64>,
+        tags: Vec<(String, String)>,
+    },
+}
+
+pub const CLASS_MOTORWAY: u8 = 0;
+pub const CLASS_TRUNK: u8 = 1;
+pub const CLASS_PRIMARY: u8 = 2;
+pub const CLASS_SECONDARY: u8 = 3;
+pub const CLASS_TERTIARY: u8 = 4;
+pub const CLASS_MINOR: u8 = 5;
+pub const CLASS_SERVICE: u8 = 6;
+pub const CLASS_TRACK: u8 = 7;
+pub const CLASS_FERRY: u8 = 8;
+
+pub const FLAG_BRIDGE: u8 = 1;
+pub const FLAG_TUNNEL: u8 = 2;
+pub const FLAG_FERRY: u8 = 4;
+pub const FLAG_TRACK: u8 = 8;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RoadGraph {
+    pub node_lat: Vec<f32>,
+    pub node_lon: Vec<f32>,
+    /// CSR: arcs of node `n` are `first_out[n]..first_out[n + 1]`.
+    pub first_out: Vec<u32>,
+    pub head: Vec<u32>,
+    pub arc_len_m: Vec<u32>,
+    pub arc_class: Vec<u8>,
+    pub arc_flags: Vec<u8>,
+    /// km/h.
+    pub arc_speed: Vec<u8>,
+    /// Geometry of arc `a` is `arc_geom_first[a]..arc_geom_first[a + 1]` in `geom_*`.
+    pub arc_geom_first: Vec<u32>,
+    pub geom_lat: Vec<f32>,
+    pub geom_lon: Vec<f32>,
+}
+
+impl RoadGraph {
+    pub fn node_count(&self) -> usize {
+        self.node_lat.len()
+    }
+
+    /// Tail node of every arc (CSR expanded).
+    pub fn tails(&self) -> Vec<u32> {
+        let mut t = Vec::with_capacity(self.head.len());
+        for n in 0..self.node_count() {
+            let k = (self.first_out[n + 1] - self.first_out[n]) as usize;
+            t.extend(std::iter::repeat_n(n as u32, k));
+        }
+        t
+    }
+}
+
+struct Road {
+    refs: Vec<i64>,
+    class: u8,
+    flags: u8,
+    speed: u8,
+    /// 0 both ways, 1 forward only, -1 backward only.
+    dir: i8,
+}
+
+fn tag<'a>(tags: &'a [(String, String)], k: &str) -> Option<&'a str> {
+    tags.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
+}
+
+fn yes(v: Option<&str>) -> bool {
+    matches!(v, Some(v) if v != "no" && v != "0" && v != "false")
+}
+
+/// Car-routable road from way tags; none if cars may not use it.
+fn road(refs: Vec<i64>, tags: &[(String, String)]) -> Option<Road> {
+    let hw = tag(tags, "highway");
+    let ferry = tag(tags, "route") == Some("ferry");
+    let (class, base, link) = match hw.unwrap_or("") {
+        "motorway" => (CLASS_MOTORWAY, 110, false),
+        "motorway_link" => (CLASS_MOTORWAY, 110, true),
+        "trunk" => (CLASS_TRUNK, 90, false),
+        "trunk_link" => (CLASS_TRUNK, 90, true),
+        "primary" => (CLASS_PRIMARY, 70, false),
+        "primary_link" => (CLASS_PRIMARY, 70, true),
+        "secondary" => (CLASS_SECONDARY, 60, false),
+        "secondary_link" => (CLASS_SECONDARY, 60, true),
+        "tertiary" => (CLASS_TERTIARY, 50, false),
+        "tertiary_link" => (CLASS_TERTIARY, 50, true),
+        "unclassified" | "residential" | "road" => (CLASS_MINOR, 40, false),
+        "living_street" | "service" => (CLASS_SERVICE, 20, false),
+        "track" => (CLASS_TRACK, 15, false),
+        _ if ferry => (CLASS_FERRY, 20, false),
+        _ => return None,
+    };
+    let denied = |k: &str| matches!(tag(tags, k), Some("no" | "private"));
+    let allowed = |k: &str| {
+        matches!(
+            tag(tags, k),
+            Some("yes" | "designated" | "permissive" | "destination")
+        )
+    };
+    let cars_ok = allowed("motor_vehicle") || allowed("motorcar");
+    if !cars_ok
+        && (denied("access") || denied("motor_vehicle") || denied("motorcar") || denied("vehicle"))
+    {
+        return None;
+    }
+    let mut speed = if link { base - 20 } else { base };
+    if let Some(ms) = tag(tags, "maxspeed").and_then(|v| v.trim().parse::<u32>().ok()) {
+        speed = ms.clamp(5, 130) as u8;
+    }
+    let mut flags = 0;
+    if yes(tag(tags, "bridge")) {
+        flags |= FLAG_BRIDGE;
+    }
+    if yes(tag(tags, "tunnel")) {
+        flags |= FLAG_TUNNEL;
+    }
+    if ferry {
+        flags |= FLAG_FERRY;
+    }
+    if class == CLASS_TRACK {
+        flags |= FLAG_TRACK;
+    }
+    let dir = match tag(tags, "oneway") {
+        Some("yes" | "1" | "true") => 1,
+        Some("-1" | "reverse") => -1,
+        Some("no" | "0" | "false") => 0,
+        _ if matches!(tag(tags, "junction"), Some("roundabout" | "circular")) => 1,
+        _ if hw == Some("motorway") => 1,
+        _ => 0,
+    };
+    Some(Road {
+        refs,
+        class,
+        flags,
+        speed,
+        dir,
+    })
+}
+
+/// Great-circle distance in metres.
+pub fn haversine(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let dp = p2 - p1;
+    let dl = (lon2 - lon1).to_radians();
+    let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    6_371_000.0 * 2.0 * h.sqrt().asin()
+}
+
+struct Arc {
+    tail: u32,
+    head: u32,
+    len: u32,
+    class: u8,
+    flags: u8,
+    speed: u8,
+    geom: Vec<(f32, f32)>,
+}
+
+/// Two passes: `ways` yields the ways, `nodes` yields the nodes (may repeat across
+/// extracts). `progress` gets 0…1.
+pub fn build(
+    mut ways: impl FnMut(&mut dyn FnMut(Elem)),
+    mut nodes: impl FnMut(&mut dyn FnMut(Elem)),
+    progress: &dyn Fn(f32),
+) -> RoadGraph {
+    // Pass 1: roads and node use counts (way ends count twice: they are always nodes).
+    let mut seen = HashSet::new();
+    let mut roads = Vec::new();
+    let mut uses: HashMap<i64, u8> = HashMap::new();
+    ways(&mut |e| {
+        if let Elem::Way { id, refs, tags } = e {
+            if refs.len() < 2 || !seen.insert(id) {
+                return;
+            }
+            if let Some(r) = road(refs, &tags) {
+                let last = r.refs.len() - 1;
+                for (i, n) in r.refs.iter().enumerate() {
+                    let add = if i == 0 || i == last { 2 } else { 1 };
+                    let u = uses.entry(*n).or_insert(0);
+                    *u = u.saturating_add(add);
+                }
+                roads.push(r);
+            }
+        }
+    });
+    progress(0.4);
+    // Pass 2: coordinates of the nodes the roads use.
+    let mut coord: HashMap<i64, (f32, f32)> = HashMap::with_capacity(uses.len());
+    nodes(&mut |e| {
+        if let Elem::Node { id, lat, lon } = e {
+            if uses.contains_key(&id) {
+                coord.entry(id).or_insert((lat as f32, lon as f32));
+            }
+        }
+    });
+    progress(0.7);
+    // Split roads at graph nodes; a node without coordinates cuts the road.
+    let mut index: HashMap<i64, u32> = HashMap::new();
+    let mut node_lat = Vec::new();
+    let mut node_lon = Vec::new();
+    let mut id_of = |osm: i64, c: (f32, f32)| -> u32 {
+        *index.entry(osm).or_insert_with(|| {
+            node_lat.push(c.0);
+            node_lon.push(c.1);
+            (node_lat.len() - 1) as u32
+        })
+    };
+    let mut arcs: Vec<Arc> = Vec::new();
+    for r in &roads {
+        let mut start: Option<usize> = None;
+        for i in 0..r.refs.len() {
+            let Some(&c) = coord.get(&r.refs[i]) else {
+                start = None;
+                continue;
+            };
+            let Some(s) = start else {
+                start = Some(i);
+                continue;
+            };
+            let next_missing = r.refs.get(i + 1).is_none_or(|n| !coord.contains_key(n));
+            let junction = uses.get(&r.refs[i]).copied().unwrap_or(0) >= 2;
+            if !(junction || next_missing) {
+                continue;
+            }
+            let geom: Vec<(f32, f32)> = r.refs[s..=i].iter().map(|n| coord[n]).collect();
+            let len = geom
+                .windows(2)
+                .map(|w| haversine(w[0].0 as f64, w[0].1 as f64, w[1].0 as f64, w[1].1 as f64))
+                .sum::<f64>()
+                .round()
+                .max(1.0) as u32;
+            let a = id_of(r.refs[s], coord[&r.refs[s]]);
+            let b = id_of(r.refs[i], c);
+            start = Some(i);
+            if a == b {
+                continue;
+            }
+            if r.dir >= 0 {
+                arcs.push(Arc {
+                    tail: a,
+                    head: b,
+                    len,
+                    class: r.class,
+                    flags: r.flags,
+                    speed: r.speed,
+                    geom: geom.clone(),
+                });
+            }
+            if r.dir <= 0 {
+                let mut g = geom;
+                g.reverse();
+                arcs.push(Arc {
+                    tail: b,
+                    head: a,
+                    len,
+                    class: r.class,
+                    flags: r.flags,
+                    speed: r.speed,
+                    geom: g,
+                });
+            }
+        }
+    }
+    drop(roads);
+    drop(coord);
+    arcs.sort_by_key(|a| a.tail);
+    let n = node_lat.len();
+    let mut g = RoadGraph {
+        node_lat,
+        node_lon,
+        first_out: vec![0; n + 1],
+        ..RoadGraph::default()
+    };
+    g.arc_geom_first.push(0);
+    for a in arcs {
+        g.first_out[a.tail as usize + 1] += 1;
+        g.head.push(a.head);
+        g.arc_len_m.push(a.len);
+        g.arc_class.push(a.class);
+        g.arc_flags.push(a.flags);
+        g.arc_speed.push(a.speed);
+        for (la, lo) in a.geom {
+            g.geom_lat.push(la);
+            g.geom_lon.push(lo);
+        }
+        g.arc_geom_first.push(g.geom_lat.len() as u32);
+    }
+    for i in 0..n {
+        g.first_out[i + 1] += g.first_out[i];
+    }
+    progress(1.0);
+    g
+}

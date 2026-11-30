@@ -1,0 +1,158 @@
+use rustmad_maps::graph::{build, Elem, RoadGraph, FLAG_FERRY};
+
+fn way(id: i64, refs: &[i64], tags: &[(&str, &str)]) -> Elem {
+    Elem::Way {
+        id,
+        refs: refs.to_vec(),
+        tags: tags
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    }
+}
+
+fn node(id: i64, lat: f64, lon: f64) -> Elem {
+    Elem::Node { id, lat, lon }
+}
+
+/// Nodes 1..=9 on a small grid around (45.0, 15.0).
+fn nodes() -> Vec<Elem> {
+    (1..=9)
+        .map(|i| {
+            node(
+                i,
+                45.0 + (i as f64) * 0.001,
+                15.0 + ((i % 3) as f64) * 0.001,
+            )
+        })
+        .collect()
+}
+
+fn graph(ways: Vec<Elem>, nodes: Vec<Elem>) -> RoadGraph {
+    build(
+        |f| ways.iter().cloned().for_each(&mut *f),
+        |f| nodes.iter().cloned().for_each(&mut *f),
+        &|_| {},
+    )
+}
+
+fn arcs(g: &RoadGraph) -> usize {
+    g.head.len()
+}
+
+#[test]
+fn chain_compressed_to_junctions() {
+    // Way 1: 1-2-3-4-5; way 2: 6-3-7 crosses it at node 3.
+    let g = graph(
+        vec![
+            way(1, &[1, 2, 3, 4, 5], &[("highway", "residential")]),
+            way(2, &[6, 3, 7], &[("highway", "residential")]),
+        ],
+        nodes(),
+    );
+    // Graph nodes: 1, 3, 5, 6, 7 (ends and the junction); 2 and 4 are geometry only.
+    assert_eq!(g.node_lat.len(), 5);
+    // 4 segments, both directions.
+    assert_eq!(arcs(&g), 8);
+    // The arc 1→3 keeps the geometry of 1, 2, 3.
+    let max_geom = (0..arcs(&g))
+        .map(|a| g.arc_geom_first[a + 1] - g.arc_geom_first[a])
+        .max()
+        .unwrap();
+    assert_eq!(max_geom, 3);
+    assert!(
+        g.arc_len_m.iter().all(|&l| l > 100 && l < 600),
+        "{:?}",
+        g.arc_len_m
+    );
+}
+
+#[test]
+fn oneway_and_reverse() {
+    let fwd = graph(
+        vec![way(
+            1,
+            &[1, 2],
+            &[("highway", "primary"), ("oneway", "yes")],
+        )],
+        nodes(),
+    );
+    assert_eq!(arcs(&fwd), 1);
+    let rev = graph(
+        vec![way(1, &[1, 2], &[("highway", "primary"), ("oneway", "-1")])],
+        nodes(),
+    );
+    assert_eq!(arcs(&rev), 1);
+    // The reverse arc goes from node of id 2 to node of id 1: its tail is the later-listed node.
+    assert_ne!(fwd.head, rev.head);
+    let round = graph(
+        vec![way(
+            1,
+            &[1, 2],
+            &[("highway", "tertiary"), ("junction", "roundabout")],
+        )],
+        nodes(),
+    );
+    assert_eq!(arcs(&round), 1);
+    let motorway = graph(vec![way(1, &[1, 2], &[("highway", "motorway")])], nodes());
+    assert_eq!(arcs(&motorway), 1, "motorway is one-way by default");
+}
+
+#[test]
+fn access_private_dropped() {
+    let g = graph(
+        vec![
+            way(1, &[1, 2], &[("highway", "service"), ("access", "private")]),
+            way(
+                2,
+                &[2, 3],
+                &[("highway", "residential"), ("motor_vehicle", "no")],
+            ),
+            way(3, &[3, 4], &[("highway", "footway")]),
+        ],
+        nodes(),
+    );
+    assert_eq!(arcs(&g), 0);
+}
+
+#[test]
+fn ferry_kept_with_flag() {
+    let g = graph(vec![way(1, &[1, 9], &[("route", "ferry")])], nodes());
+    assert_eq!(arcs(&g), 2);
+    assert!(g.arc_flags.iter().all(|f| f & FLAG_FERRY != 0));
+}
+
+#[test]
+fn two_regions_share_border_node() {
+    // The same border node 3 comes from both extracts.
+    let mut n = nodes();
+    n.push(node(3, 45.003, 15.0));
+    let g = graph(
+        vec![
+            way(1, &[1, 3], &[("highway", "primary")]),
+            way(2, &[3, 5], &[("highway", "primary")]),
+            way(2, &[3, 5], &[("highway", "primary")]),
+        ],
+        n,
+    );
+    assert_eq!(
+        g.node_lat.len(),
+        3,
+        "border node merged, repeated way ignored"
+    );
+    assert_eq!(arcs(&g), 4);
+}
+
+#[test]
+fn missing_coordinates_cut_the_way() {
+    // Node 2 is outside the extract: segments touching it are dropped.
+    let n: Vec<Elem> = nodes()
+        .into_iter()
+        .filter(|e| !matches!(e, Elem::Node { id: 2, .. }))
+        .collect();
+    let g = graph(
+        vec![way(1, &[1, 2, 3, 4], &[("highway", "residential")])],
+        n,
+    );
+    assert_eq!(arcs(&g), 2, "only 3-4 stays");
+}
