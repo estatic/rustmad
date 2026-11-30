@@ -27,7 +27,7 @@ fn base_state() -> AppState {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    AppState::new(Arc::new(search))
+    AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
 }
 
 /// `GET /search?q=` с заданным `Host`. Пустой `q` даёт 400, если запрос дошёл до обработчика.

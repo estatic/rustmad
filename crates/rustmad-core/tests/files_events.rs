@@ -27,7 +27,7 @@ async fn spawn() -> (String, Arc<FileStore>) {
         Embedder::new(&cfg, "e"),
     );
     let store = Arc::new(FileStore::new(dir.join("library"), dir.join("files.json")));
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_ops_token(Some(OPS.into()))
         .with_files(store.clone());

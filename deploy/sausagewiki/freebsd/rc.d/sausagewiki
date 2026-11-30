@@ -4,19 +4,19 @@
 # REQUIRE: LOGIN NETWORKING
 # KEYWORD: shutdown
 #
-# Служба Sausagewiki для rustmad (сборка из исходников, см. README.md).
+# The Sausagewiki service for rustmad (built from source, see README.md).
 #
 # rc.conf:
 #   sausagewiki_enable="YES"
-#   sausagewiki_user="sausagewiki"                  # по умолчанию
-#   sausagewiki_address="127.0.0.1"                 # по умолчанию; IP джейла — явно
+#   sausagewiki_user="sausagewiki"                  # default
+#   sausagewiki_address="127.0.0.1"                 # default; give the jail IP explicitly
 #
-# У Sausagewiki нет аутентификации. Порт должен быть доступен только rustmad-core
-# (pf в джейле или на хосте): иначе любой узел сети правит вики мимо токена.
-#   sausagewiki_port="8080"                         # по умолчанию
-#   sausagewiki_db="/var/db/sausagewiki/wiki.db"    # по умолчанию
+# Sausagewiki has no authentication. The port must be reachable only by rustmad-core
+# (pf in the jail or on the host): otherwise any host on the network edits the wiki past the token.
+#   sausagewiki_port="8080"                         # default
+#   sausagewiki_db="/var/db/sausagewiki/wiki.db"    # default
 #
-# Флаг --trust-identity не включать: rustmad-core не пересылает X-Identity.
+# Do not turn on --trust-identity: rustmad-core does not forward X-Identity.
 
 . /etc/rc.subr
 
@@ -34,7 +34,7 @@ load_rc_config $name
 pidfile="/var/run/${name}.pid"
 sausagewiki_bin="/usr/local/bin/sausagewiki"
 command="/usr/sbin/daemon"
-# Пользователя задаёт rc.subr (${name}_user → su); daemon -u с -r ломает перезапуск.
+# rc.subr sets the user (${name}_user → su); daemon -u with -r breaks restart.
 command_args="-f -r -P ${pidfile} -t ${name} \
     ${sausagewiki_bin} --address ${sausagewiki_address} --port ${sausagewiki_port} \
     ${sausagewiki_db}"
@@ -44,8 +44,8 @@ start_precmd="${name}_precmd"
 sausagewiki_precmd()
 {
     install -o "${sausagewiki_user}" -m 644 /dev/null "${pidfile}"
-    # Только новый каталог: install -d меняет владельца и права и у существующего
-    # (например, /var/db), а precmd работает от root.
+    # Only a new folder: install -d changes the owner and mode of an existing one too
+    # (for example /var/db), and precmd runs as root.
     _dir="$(dirname "${sausagewiki_db}")"
     [ -d "${_dir}" ] || install -d -o "${sausagewiki_user}" -m 750 "${_dir}"
 }

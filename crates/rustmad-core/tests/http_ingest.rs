@@ -53,7 +53,7 @@ async fn spawn(embed_url: &str, qdrant_url: &str, library: &Path, token: Option<
         api_key: None,
     };
     let search = SearchService::new(QdrantClient::new(qdrant_url), Embedder::new(&cfg, "e"));
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_ingest(Arc::new(ingest))
         .with_api_token(token.map(str::to_string));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

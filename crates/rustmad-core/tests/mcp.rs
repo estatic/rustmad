@@ -24,7 +24,7 @@ async fn spawn_app(embed_url: &str, qdrant_url: &str) -> String {
         base_delay: Duration::from_millis(1),
     });
     let search = SearchService::new(QdrantClient::new(qdrant_url), embedder);
-    let state = AppState::new(Arc::new(search));
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
@@ -266,7 +266,7 @@ async fn spawn_with_library(embed_url: &str, qdrant_url: &str, kiwix: &str) -> S
         base_delay: Duration::from_millis(1),
     });
     let search = SearchService::new(QdrantClient::new(qdrant_url), embedder);
-    let state = AppState::new(Arc::new(search)).with_library(Arc::new(LibraryService::new(kiwix)));
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru).with_library(Arc::new(LibraryService::new(kiwix)));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });

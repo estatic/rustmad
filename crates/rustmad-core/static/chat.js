@@ -1,6 +1,6 @@
-// rustmad — чат с ассистентом (ZeroClaw через `POST /chat`).
-// Ответ модели не вставляется как HTML: только текстовые узлы и ссылки на читалку.
-// Сессии хранятся в localStorage браузера; сервер их не хранит.
+// rustmad — chat with the assistant (ZeroClaw through `POST /chat`).
+// The model answer is never inserted as HTML: only text nodes and reader links.
+// Sessions are kept in the browser's localStorage; the server does not keep them.
 (function () {
   "use strict";
 
@@ -9,7 +9,7 @@
   if (!form || !log) return;
   var input = form.querySelector("[name=message]");
   var button = form.querySelector("button[type=submit]");
-  // Правая панель (B.5). Без неё источники идут в ленту чата.
+  // Right panel. Without it, sources go into the chat feed.
   var srcLog = document.getElementById("sources-log") || log;
   var list = document.getElementById("session-list");
   var newBtn = document.getElementById("session-new");
@@ -19,7 +19,7 @@
   var MAX_SESSIONS = 20;
   var MAX_ITEMS = 100;
   var ID = /^[A-Za-z0-9._-]{1,128}$/;
-  // Порог «слабого» источника (оценка гибридного поиска 0..1).
+  // Threshold of a "weak" source (hybrid search score 0..1).
   var LOW_SCORE = 0.3;
 
   function newId() {
@@ -30,7 +30,7 @@
     }).join("");
   }
 
-  // --- Хранилище. Может быть недоступно (приватный режим): тогда только память.
+  // --- Storage. May be unavailable (private mode): then memory only.
   function load() {
     try {
       var v = JSON.parse(localStorage.getItem(STORE) || "[]");
@@ -45,10 +45,10 @@
   function save() {
     try {
       localStorage.setItem(STORE, JSON.stringify(sessions.slice(0, MAX_SESSIONS)));
-    } catch (e) { /* хранилище недоступно или переполнено */ }
+    } catch (e) { /* storage unavailable or full */ }
   }
   function remember(id) {
-    try { sessionStorage.setItem(CURRENT, id); } catch (e) { /* нет хранилища */ }
+    try { sessionStorage.setItem(CURRENT, id); } catch (e) { /* no storage */ }
   }
   function fresh() {
     return { id: newId(), title: "", at: 0, items: [] };
@@ -59,10 +59,10 @@
   try {
     var cid = sessionStorage.getItem(CURRENT);
     sessions.forEach(function (s) { if (s.id === cid) current = s; });
-  } catch (e) { /* нет хранилища */ }
+  } catch (e) { /* no storage */ }
   if (!current) current = fresh();
 
-  // Сессия с репликой — первая в списке. Пустая в список не попадает.
+  // A session with a message comes first in the list. An empty one is not listed.
   function touch(s, firstText) {
     if (!s.title) s.title = firstText.slice(0, 60);
     s.at = Date.now();
@@ -74,8 +74,8 @@
     renderList();
   }
 
-  // --- Вывод.
-  // `[текст](/reader?...)` или голый `/reader?...` → ссылка читалки.
+  // --- Output.
+  // `[text](/reader?...)` or a bare `/reader?...` → a reader link.
   var LINK = /\[([^\]\n]{1,200})\]\((\/reader(?:\/wiki|\/translation|\/file)?\?[^)\s]+)\)|(\/reader(?:\/wiki|\/translation|\/file)?\?[^\s)\]]+)/g;
 
   function appendText(el, text) {
@@ -94,7 +94,7 @@
     if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
   }
 
-  // Как `tail`: новые строки снизу, прокрутка следует за концом.
+  // Like `tail`: new lines at the bottom, scrolling follows the end.
   function tail(el) {
     el.scrollTop = el.scrollHeight;
   }
@@ -106,7 +106,7 @@
   function add(role, text, extra) {
     var item = document.createElement("div");
     item.className = "chat-msg chat-" + role;
-    // Как в терминале: вопрос — после приглашения, ответ — без префикса.
+    // Like a terminal: the question after the prompt, the answer without a prefix.
     var who = document.createElement("span");
     if (role === "user") {
       who.className = "chat-prompt";
@@ -119,7 +119,7 @@
     var md = role === "assistant" && window.rustmadMd;
     var body = document.createElement(md ? "div" : "span");
     body.className = md ? "chat-text md" : "chat-text";
-    // Markdown — через md.js (дерево узлов, без HTML-строк). Без него — текст и ссылки.
+    // Markdown through md.js (a node tree, no HTML strings). Without it — text and links.
     if (md) window.rustmadMd.render(text, body);
     else if (role === "assistant") appendText(body, text);
     else body.textContent = text;
@@ -141,7 +141,7 @@
     return item;
   }
 
-  // Источники ответа: поиск rustmad по вопросу. Ссылки открывают читалку (reader.js).
+  // Answer sources: a rustmad search for the question. Links open the reader (reader.js).
   function addSources(sources, question) {
     if (!Array.isArray(sources) || !sources.length) return;
     var box = document.createElement("div");
@@ -154,7 +154,7 @@
     head.appendChild(document.createTextNode(question ? question : "@@js.t002@@"));
     box.appendChild(head);
     var ol = document.createElement("ol");
-    // Слабые источники (оценка ниже порога) — в свёрнутом блоке под основными.
+    // Weak sources (score below the threshold) go into a folded block under the main ones.
     var weak = document.createElement("ol");
     sources.forEach(function (s) {
       if (!s || typeof s.title !== "string") return;
@@ -198,7 +198,7 @@
     else if (it.role === "assistant") {
       add("assistant", it.text, typeof it.model === "string" ? it.model : "");
       addSources(it.sources, it.q);
-      // Ссылки из сети: «Импортировать из сети (N)» под ответом.
+      // Web links: "Import from the web (N)" under the answer.
       if (it.web && window.rustmadWebImport) {
         window.rustmadWebImport.attach(log, it.web);
         tail(log);
@@ -256,7 +256,7 @@
     e.preventDefault();
     var text = input.value.trim();
     if (!text || button.disabled) return;
-    // Ответ идёт в сессию вопроса, даже если пользователь переключил сессию.
+    // The answer goes to the session of the question, even if the user switched sessions.
     var s = current;
     remember(s.id);
     record(s, { role: "user", text: text });

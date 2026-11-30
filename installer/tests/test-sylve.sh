@@ -1,6 +1,6 @@
 #!/bin/sh
-# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
-# Драйвер sylve: HTTP API Sylve через поддельный curl (fixtures/sylve), jls/jexec — поддельные.
+# shellcheck disable=SC2016 # fake program bodies are in single quotes on purpose
+# sylve driver: the Sylve HTTP API through a fake curl (fixtures/sylve); jls/jexec are fakes.
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/backend.sh"
@@ -18,7 +18,7 @@ fake jls 'echo "aaaei /zroot/sylve/jails/112"; echo "aaaez /zroot/sylve/jails/11
 
 backend_select sylve
 
-# routes <строки> — новая таблица маршрутов, журналы с нуля.
+# routes <lines> — a new route table, logs from zero.
 routes() {
     printf '%s\n' "$@" > "$FAKE_DIR/routes"
     rm -f "$FAKE_DIR"/curl.req "$FAKE_DIR"/curl.bodies
@@ -44,17 +44,17 @@ case "$(tail -1 "$FAKE_DIR/curl.bodies")" in *'"resourceLimits":false'*) r=yes ;
 check "no_limits_for_heavy" "$r" "yes"
 check "recorded_before_create_failure" "$(grep -c '^rustmad-core$' "$RUSTMAD_STATE_DIR/created")" "1"
 
-# Sylve 0.3.1: старые адреса (/jail/action/…, /jail/state/…) отдают страницу UI с кодом 200.
-# Ответ не JSON — ошибка сразу, а не ожидание ACTIVE впустую.
+# Sylve 0.3.1: the old paths (/jail/action/…, /jail/state/…) serve the UI page with code 200.
+# An answer that is not JSON is an error at once, not a useless wait for ACTIVE.
 routes "POST /auth/login 200 login.json" "GET /jail/simple 200 simple-117-off.json" \
     "POST /jail/117/actions/start 200 spa.html"
 msg=$( (backend_start rustmad-qdrant) 2>&1); rc=$?
-case "$msg" in *"не JSON"*) r=yes ;; *) r="$msg" ;; esac
+case "$msg" in *"not JSON"*) r=yes ;; *) r="$msg" ;; esac
 check "html_200_is_error" "$r" "yes"
 check "html_200_exit_code" "$rc" "1"
 check "html_200_no_state_polling" "$(reqs 'GET /jail/117/state')" "0"
 
-# Остатки удалённого джейла с тем же CTID (Sylve 409 stale artifacts) — следующий CTID.
+# Leftovers of a removed jail with the same CTID (Sylve 409 stale artifacts) — the next CTID.
 routes "POST /auth/login 200 login.json" "GET /utilities/downloads 200 downloads.json" \
     "GET /jail/simple 200 simple.json" "POST /jail 409 stale.json once" "POST /jail 200 created.json"
 backend_create rustmad-llm
@@ -98,7 +98,7 @@ routes "POST /auth/login 200 login.json" "GET /jail/simple 200 simple-117-on.jso
     "POST /jail/117/actions/stop 202 queued.json" "GET /jail/117/state 200 state-off.json" \
     "GET /jail/simple 200 simple-117-off.json" \
     "DELETE /jail/117?deletemacs=true&deleterootfs=true 200 deleted.json"
-# Хост: Sylve оставляет epair удалённого джейла на мосту — драйвер убирает его по описанию.
+# Host: Sylve leaves the epair of a removed jail on the bridge — the driver removes it by its description.
 fake ifconfig 'case "$1" in -l) echo "em0 aaaez_net20a aaaez_net20b aaaei_net15a" ;; aaaez_net20a) [ "${2:-}" = destroy ] && echo "destroy $1" >> "$FAKE_DIR/ifc"; echo "description: (rustmad-qdrant) (117)" ;; aaaei_net15a) echo "description: (qdrant) (112)" ;; *) echo "" ;; esac'
 backend_destroy rustmad-qdrant
 check "destroy_removes_leftover_epair" "$(cat "$FAKE_DIR/ifc" 2>/dev/null)" "destroy aaaez_net20a"
@@ -106,7 +106,7 @@ check "destroy_calls_delete_with_both_flags" "$(reqs 'DELETE /jail/117?deletemac
 check "destroy_forgets" "$(grep -c "^rustmad-qdrant$" "$RUSTMAD_STATE_DIR/created")" "0"
 check "destroy_refuses_foreign" "$( (backend_destroy qdrant) 2>/dev/null; echo $?)" "3"
 
-# Живая проверка: стоп сразу после старта — 409 lifecycle_task_in_progress. Ждать и повторить.
+# Live check: a stop right after a start — 409 lifecycle_task_in_progress. Wait and retry.
 routes "POST /auth/login 200 login.json" "GET /jail/simple 200 simple-117-on.json" \
     "POST /jail/117/actions/stop 409 busy.json once" "POST /jail/117/actions/stop 202 queued.json" \
     "GET /jail/117/state 200 state-off.json"

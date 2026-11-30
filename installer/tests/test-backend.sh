@@ -1,5 +1,5 @@
 #!/bin/sh
-# Выбор бэкенда, драйвер mock, защита от удаления чужих сред.
+# Backend selection, the mock driver, protection against removing foreign environments.
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/backend.sh"
@@ -20,7 +20,7 @@ check "flag_wins" "$BACKEND" "mock"
 
 msg=$( (backend_select lxd) 2>&1)
 check "unknown_backend_exit_2" "$( (backend_select lxd) 2>/dev/null; echo $?)" "2"
-case "$msg" in *"неизвестный бэкенд: lxd (есть: sylve, jail, mock)"*) r=yes ;; *) r="$msg" ;; esac
+case "$msg" in *"unknown backend: lxd (available: sylve, jail, mock)"*) r=yes ;; *) r="$msg" ;; esac
 check "unknown_backend_message" "$r" "yes"
 
 export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log"

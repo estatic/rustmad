@@ -1,16 +1,16 @@
-# Граф зависимостей служб rustmad (PLAN-v4, задача 5).
-# core требует qdrant; llm, kiwix, sausagewiki — по выбору; proxy входит в core.
+# Dependency graph of the rustmad services.
+# core needs qdrant; llm, kiwix, sausagewiki are optional; the proxy is part of core.
 
 SERVICES="qdrant llm kiwix sausagewiki core"
 
-# deps_order <svc...> — службы с зависимостями в порядке установки, через пробел.
-# Аргументы — слова или список через запятую. Неизвестная служба — выход с кодом 2.
+# deps_order <svc...> — services with dependencies in install order, space-separated.
+# Arguments — words or a comma-separated list. An unknown service — exit with code 2.
 deps_order() {
     _want=" $(printf '%s ' "$@" | tr ',' ' ') "
     for _s in $_want; do
         case " $SERVICES " in
             *" $_s "*) ;;
-            *) die 2 "неизвестная служба: $_s (есть: $SERVICES)" ;;
+            *) die 2 "unknown service: $_s (available: $SERVICES)" ;;
         esac
     done
     case "$_want" in *" core "*) _want="$_want qdrant " ;; esac

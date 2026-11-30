@@ -29,7 +29,7 @@ rustmad is written in Rust, runs as a few small services, and needs no cloud acc
 | Translation | Machine translation of articles into another language, cached and searchable. |
 | Web (optional) | Web search through SearXNG, page summaries, import of pages into the library with de-duplication. |
 | Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. |
-| Interface | Keyboard-first, themeable (default: green terminal theme); languages: Russian, English (Polish and German prepared). |
+| Interface | Keyboard-first, themeable (default: green terminal theme); languages: English (default), Russian (Polish and German prepared). |
 
 ## How it is built
 

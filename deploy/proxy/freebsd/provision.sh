@@ -1,9 +1,9 @@
 #!/bin/sh
-# Proxy (nginx) в джейле rustmad-core: TLS, домены *.home, адреса Kiwix и вики.
-# KIWIX_ADDR, WIKI_ADDR — IP джейлов (подставляются вместо адресов из nginx.conf репозитория).
+# Proxy (nginx) in the rustmad-core jail: TLS, *.home domains, Kiwix and wiki addresses.
+# KIWIX_ADDR, WIKI_ADDR — jail IPs (they replace the addresses in the repository nginx.conf).
 . "$REPO/deploy/provision-lib.sh"
-need KIWIX_ADDR "IP джейла Kiwix"
-need WIKI_ADDR "IP джейла вики"
+need KIWIX_ADDR "Kiwix jail IP"
+need WIKI_ADDR "wiki jail IP"
 D=$REPO/deploy/proxy/freebsd
 pkg_add nginx
 put /root/proxy/gen-cert.sh 755 < "$D/gen-cert.sh"

@@ -1,6 +1,6 @@
 #!/bin/sh
-# searxng_settings: настройки SearXNG из образца пакета — адрес джейла, порт, новый ключ,
-# limiter выключен, формат json добавлен; остальное как в образце.
+# searxng_settings: SearXNG settings from the package sample — jail address, port, a new key,
+# limiter off, the json format added; the rest as in the sample.
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/searxng.sh"

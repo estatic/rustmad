@@ -1,55 +1,55 @@
-# Запись rustmad.toml (PLAN-v4, задача 5). Формат — deploy/rustmad-core/freebsd/rustmad.toml.sample.
-# Токены api/ops/agent — openssl rand -hex 32, один раз: повторный запуск их сохраняет.
-# Файл пишется с правами 600; в джейл его ставит шаблон core (root:rustmad 640).
+# Writing rustmad.toml. Format: deploy/rustmad-core/freebsd/rustmad.toml.sample.
+# api/ops/agent tokens — openssl rand -hex 32, once: a re-run keeps them.
+# The file is written with mode 600; the core template installs it in the jail (root:rustmad 640).
 
-# _toml_get <файл> <ключ> — строковое значение верхнего уровня (до первой секции).
+# _toml_get <file> <key> — a top-level string value (before the first section).
 _toml_get() {
     [ -f "$1" ] || return 0
     sed -n '/^\[/q; s/^'"$2"' = "\(.*\)"$/\1/p' "$1"
 }
 
-# _toml_sec_get <файл> <секция> <ключ> — строковое значение ключа в секции [<секция>].
+# _toml_sec_get <file> <section> <key> — a string value of the key in [<section>].
 _toml_sec_get() {
     [ -f "$1" ] || return 0
     sed -n '/^\['"$2"'\]$/,/^\[/s/^'"$3"' = "\(.*\)"$/\1/p' "$1"
 }
 
-# _keep_or_new <файл> <ключ> — сохранённый токен или новый.
+# _keep_or_new <file> <key> — the saved token or a new one.
 _keep_or_new() {
     _t=$(_toml_get "$1" "$2")
     [ -n "$_t" ] || _t=$(openssl rand -hex 32)
-    printf '%s' "$_t" | grep -Eq '^[0-9a-f]{64}$' || die 1 "config: токен $2 не создан (openssl rand)"
+    printf '%s' "$_t" | grep -Eq '^[0-9a-f]{64}$' || die 1 "config: token $2 not created (openssl rand)"
     echo "$_t"
 }
 
-# config_write <файл> — из QDRANT_URL, KIWIX_URL, WIKI_URL, PROVIDER_URL, PROVIDER_MODEL,
+# config_write <file> — from QDRANT_URL, KIWIX_URL, WIKI_URL, PROVIDER_URL, PROVIDER_MODEL,
 # EMBED_MODEL, ZEROCLAW_URL, ZEROCLAW_TOKEN, BACKEND, MQTT_HOST, MQTT_PORT, MQTT_PASSWORD, WEB_URL.
-# Пустые необязательные — не пишутся. Нет MQTT_HOST — нет раздела [mqtt] (компоненты без шины).
-# WEB_URL — адрес SearXNG ([web] searxng_url); пусто — прежний из файла; off — раздела нет.
-# UI_LANG — язык приложения ([ui] lang: ru, en, pl, de); пусто — прежний из файла, иначе ru.
+# Empty optional ones are not written. No MQTT_HOST — no [mqtt] section (components without the bus).
+# WEB_URL — SearXNG address ([web] searxng_url); empty — the previous one from the file; off — no section.
+# UI_LANG — application language ([ui] lang: en, ru, pl, de); empty — the previous one from the file, else en.
 config_write() {
-    [ -n "${QDRANT_URL:-}" ] || die 2 "config: нужен QDRANT_URL"
-    [ -n "${PROVIDER_URL:-}" ] || die 2 "config: нужен PROVIDER_URL (провайдер LLM)"
+    [ -n "${QDRANT_URL:-}" ] || die 2 "config: QDRANT_URL is required"
+    [ -n "${PROVIDER_URL:-}" ] || die 2 "config: PROVIDER_URL (LLM provider) is required"
     _api=$(_keep_or_new "$1" api_token) || exit 1
     _ops=$(_keep_or_new "$1" ops_token) || exit 1
     _agent=$(_keep_or_new "$1" agent_ops_token) || exit 1
     _zt=${ZEROCLAW_TOKEN:-$(_toml_get "$1" zeroclaw_token)}
     _mp=${MQTT_PASSWORD:-$(_toml_sec_get "$1" mqtt password)}
-    # Значения идут в TOML в кавычках: кавычка или обратная черта сломают файл.
-    printf '%s' "${MQTT_HOST:-}$_mp" | grep -q '["\\]' && die 2 "config: кавычка или обратная черта в MQTT_HOST или пароле MQTT"
+    # Values go into TOML in quotes: a quote or a backslash would break the file.
+    printf '%s' "${MQTT_HOST:-}$_mp" | grep -q '["\\]' && die 2 "config: a quote or backslash in MQTT_HOST or the MQTT password"
     _web=${WEB_URL:-$(_toml_sec_get "$1" web searxng_url)}
     _lang=${UI_LANG:-$(_toml_sec_get "$1" ui lang)}
-    _lang=${_lang:-ru}
+    _lang=${_lang:-en}
     case $_lang in
         ru | en | pl | de) ;;
-        *) die 2 "config: язык $_lang не поддерживается (ru, en, pl, de)" ;;
+        *) die 2 "config: language $_lang is not supported (en, ru, pl, de)" ;;
     esac
     [ "$_web" = off ] && _web=""
-    printf '%s' "$_web" | grep -q '["\\]' && die 2 "config: кавычка или обратная черта в WEB_URL"
+    printf '%s' "$_web" | grep -q '["\\]' && die 2 "config: a quote or backslash in WEB_URL"
     (
         umask 077
         {
-            echo "# rustmad-core — записано установщиком rustmad (installer/install.sh)."
+            echo "# rustmad-core — written by the rustmad installer (installer/install.sh)."
             echo 'listen = "127.0.0.1:8090"'
             echo 'allowed_hosts = ["rustmad.home"]'
             echo "api_token = \"$_api\""
@@ -74,7 +74,7 @@ config_write() {
             echo "[deploy]"
             echo "backend = \"${BACKEND:-sylve}\""
             if [ -n "${MQTT_HOST:-}" ]; then
-                [ -n "$_mp" ] || die 2 "config: нужен пароль MQTT (MQTT_PASSWORD)"
+                [ -n "$_mp" ] || die 2 "config: the MQTT password is required (MQTT_PASSWORD)"
                 echo
                 echo "[mqtt]"
                 echo "host = \"$MQTT_HOST\""

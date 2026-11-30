@@ -4,7 +4,7 @@
 # BEFORE: jail sylve
 # KEYWORD: nojail
 #
-# Общая библиотека rustmad (nullfs ro) — до запуска джейлов, с проверкой путей.
+# Shared rustmad library (nullfs ro) — before the jails start, with path checks.
 #   rustmad_shares_enable="YES"
 . /etc/rc.subr
 name=rustmad_shares

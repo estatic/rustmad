@@ -1,2 +1,2 @@
-# Пути подключаемых файлов вычисляются во время работы.
+# Paths of sourced files are computed at run time.
 disable=SC1091

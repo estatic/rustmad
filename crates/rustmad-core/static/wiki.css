@@ -1,7 +1,7 @@
-/* Sausagewiki (wiki.home) в оформлении rustmad.
- * nginx вставляет перед </head>: /_rustmad/theme.css (цвета и шрифт темы), затем этот файл.
- * Перед блоком поиска nginx вставляет шапку rustmad (.rustmad-bar).
- * Переменные Sausagewiki (--theme-*) берут цвета темы; белые фоны и колонка 616px сняты. */
+/* Sausagewiki (wiki.home) in the rustmad look.
+ * nginx inserts before </head>: /_rustmad/theme.css (theme colours and font), then this file.
+ * Before the search block, the rustmad bar (.rustmad-bar) is inserted.
+ * Sausagewiki variables (--theme-*) take the theme colours; white backgrounds and the 616px column are removed. */
 
 body[class*="theme-"] {
   --theme-main: var(--bg);
@@ -23,7 +23,7 @@ h1, h2, h3, h4, h5, h6, article, .notice, footer, .button, input, textarea, .edi
   font-family: var(--font-mono);
 }
 
-/* Одна ширина со страницами rustmad. */
+/* The same width as rustmad pages. */
 .container, .hero, header, article, article > *, .search, footer,
 .search-container, .edit .editor, .edit .rendered {
   max-width: var(--maxw);
@@ -34,7 +34,7 @@ a:visited { color: var(--dim); }
 a:hover { color: var(--accent); background: transparent; }
 a[href^="http"]::after { color: var(--dim); }
 
-/* Шапка статьи Sausagewiki: без цветной плашки. */
+/* Sausagewiki article header: no coloured plate. */
 .hero { background: var(--bg); color: var(--fg); border-bottom: 1px solid var(--border); }
 .hero h1, .hero input { color: var(--fg); background: transparent; }
 .hero header h1::before { content: none; }
@@ -75,8 +75,8 @@ footer, footer a { color: var(--dim); background: var(--bg); border-top: 1px sol
 .diff .added, .added { background: transparent; color: var(--accent); }
 .diff .removed, .removed { background: transparent; color: var(--dim); text-decoration: line-through; }
 
-/* Панель кнопок редактора: в Sausagewiki она стоит справа от колонки 616px.
- * Колонка теперь шире — панель у правого края экрана, тёмная. */
+/* Editor button panel: in Sausagewiki it sits right of the 616px column.
+ * The column is wider now — the panel is at the right screen edge, dark. */
 .editor-controls, .edit .editor-controls {
   background: var(--bg);
   color: var(--fg);
@@ -89,6 +89,6 @@ footer, footer a { color: var(--dim); background: var(--bg); border-top: 1px sol
 .button-cancel:active, .button-cancel:hover { background: var(--fg); color: var(--bg); }
 .popup, .modal-block { background: var(--bg); color: var(--fg); border: 1px solid var(--border); }
 
-/* Шапка rustmad над страницей вики. */
+/* The rustmad bar above a wiki page. */
 .rustmad-bar header { padding-top: 1ch; }
 .rustmad-bar h1 { font-size: 1em; }

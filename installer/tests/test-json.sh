@@ -1,5 +1,5 @@
 #!/bin/sh
-# json_get: первое поле по ключу из JSON на stdin (без jq).
+# json_get: the first field by key from JSON on stdin (no jq).
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 

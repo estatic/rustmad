@@ -1,6 +1,6 @@
 #!/bin/sh
-# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
-# install.sh целиком на драйвере mock: шаблоны поддельные (RUSTMAD_DEPLOY), fstab и mount — в TMP.
+# shellcheck disable=SC2016 # fake program bodies are in single quotes on purpose
+# The whole install.sh on the mock driver: fake templates (RUSTMAD_DEPLOY), fstab and mount in TMP.
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/backend.sh"
@@ -52,7 +52,7 @@ check "report_names_config" "$(grep -cF "$RUSTMAD_CONFIG" "$TMP/out")" "1"
 case "$(cat "$TMP/out")" in *"https://rustmad.home"*"https://kiwix.home"*"https://wiki.home"*) r=yes ;; *) r=no ;; esac
 check "report_urls" "$r" "yes"
 
-# Повторная установка ядра (ревью I8): удалить core и поставить снова — токены те же, строка fstab одна.
+# Re-install of the core: remove core and install it again — the same tokens, one fstab line.
 $I remove core --yes --confirm=core --backend=mock > /dev/null 2>&1
 check "remove_core_drops_fstab" "$(shares_n)" "0"
 ZEROCLAW_TOKEN=zc-secret $I --yes --backend=mock --services=core --provider-url=http://10.9.9.9:11434 --zeroclaw-url=http://10.0.0.99:42617 > "$TMP/out2" 2>&1
@@ -62,7 +62,7 @@ check "fstab_never_touched" "$(grep -c . "$RUSTMAD_FSTAB")" "0"
 check "rerun_fstab_once" "$(shares_n)" "1"
 check "zeroclaw_token_in_config" "$(conf zeroclaw_token)" "zc-secret"
 check "secret_not_in_template_env" "$(grep -c 'ZT=zc-secret' "$PROV")" "0"
-# Ревью I3: среда Kiwix исчезла вне установщика — remove всё равно убирает строку fstab.
+# The Kiwix environment vanished outside the installer — remove still drops the fstab line.
 /bin/rm -f "$RUSTMAD_MOCK_DIR/rustmad-kiwix"
 $I remove kiwix --yes --confirm=kiwix --backend=mock > /dev/null 2>&1
 check "remove_gone_env_drops_fstab" "$(shares_n)" "0"
@@ -84,7 +84,7 @@ $I --yes --backend=mock --services=core --provider-url=http://10.9.9.9:11434 > "
 check "reuse_existing_not_created" "$(grep -c '^backend_create rustmad-qdrant' "$RUSTMAD_MOCK_LOG")" "0"
 check "reuse_existing_not_provisioned" "$(grep -c '^qdrant ' "$PROV")" "0"
 check "reuse_existing_url" "$(conf qdrant_url)" "http://$(backend_addr qdrant):6333"
-# Ревью C1: чужой (прежний) Kiwix — общую библиотеку не подключать, fstab не трогать.
+# A foreign (legacy) Kiwix — do not mount the shared library, do not touch fstab.
 mkdir -p "$RUSTMAD_MOCK_DIR/root/kiwix"
 echo running > "$RUSTMAD_MOCK_DIR/kiwix"
 $I remove core --yes --confirm=core --backend=mock > /dev/null 2>&1
@@ -111,9 +111,9 @@ fake pkg 'exit 0'
 fake service 'exit 0'
 fake jls 'exit 1'
 $I status --backend=jail > "$TMP/out" 2>&1
-case "$(cat "$TMP/out")" in *"не будет виден в Sylve"*) r=yes ;; *) r=no ;; esac
+case "$(cat "$TMP/out")" in *"will not be visible in Sylve"*) r=yes ;; *) r=no ;; esac
 check "jail_on_sylve_warns" "$r" "yes"
-# Ревью I1: путь назначения — ссылка (realpath отличается) — не монтировать.
+# The destination path is a link (realpath differs) — do not mount.
 reset
 fake realpath 'echo /etc'
 $I --yes --backend=mock --services=kiwix,core --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
@@ -123,7 +123,7 @@ reset
 $I --yes --backend=mock --services=kiwix,core --provider-url=http://10.9.9.9:11434 > /dev/null 2>&1
 check "symlinked_source_refused" "$(shares_n)" "0"
 fake realpath 'echo "$1"'
-# Ревью M1: адрес среды не IPv4 — отказ.
+# The environment address is not IPv4 — refusal.
 reset
 fake_addr_dir=$RUSTMAD_MOCK_DIR/addr
 $I --yes --backend=mock --services=qdrant > /dev/null 2>&1
@@ -132,8 +132,8 @@ $I --yes --backend=mock --services=core --provider-url=http://10.9.9.9:11434 > /
 check "bad_addr_refused" "$?" "1"
 $I --yes --backend=mock --services= > /dev/null 2>&1
 check "empty_selection_exit_2" "$?" "2"
-# Компоненты: --mqtt-jail без --mqtt-host — ошибка аргументов; --mqtt-host — раздел [mqtt],
-# брокер без --mqtt-jail и без «да» не меняется.
+# Components: --mqtt-jail without --mqtt-host — argument error; --mqtt-host — the [mqtt] section,
+# the broker is not changed without --mqtt-jail and without "yes".
 reset
 $I --yes --backend=mock --services=qdrant,core --provider-url=http://10.9.9.9:11434 --mqtt-jail=aaaea > /dev/null 2>&1
 check "mqtt_jail_needs_host_exit_2" "$?" "2"
@@ -144,7 +144,7 @@ check "mqtt_host_writes_section" "$(sed -n '/^\[mqtt\]/,/^\[/p' "$RUSTMAD_CONFIG
 check "mqtt_password_in_config" "$(grep -c '^password = "mq-install-secret"$' "$RUSTMAD_CONFIG")" "1"
 check "mqtt_broker_untouched" "$(grep -c mosquitto "$TMP/jexec.log" 2>/dev/null || echo 0)" "0"
 check "mqtt_password_not_printed" "$(grep -c mq-install-secret "$TMP/out")" "0"
-# Финальное ревью I6: повторная установка без --mqtt-host сохраняет [mqtt] (хост и пароль).
+# A re-install without --mqtt-host keeps [mqtt] (host and password).
 $I remove core --yes --confirm=core --backend=mock > /dev/null 2>&1
 $I --yes --backend=mock --services=core --provider-url=http://10.9.9.9:11434 > /dev/null 2>&1
 check "reinstall_rewrote_config" "$(grep -c '^\[provider\]' "$RUSTMAD_CONFIG")" "1"

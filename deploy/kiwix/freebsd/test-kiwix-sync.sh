@@ -1,6 +1,6 @@
 #!/bin/sh
-# Тест kiwix-sync.sh без Kiwix: kiwix-manage — заглушка, пишет вызовы в журнал.
-# Запуск: sh deploy/kiwix/freebsd/test-kiwix-sync.sh
+# Test of kiwix-sync.sh without Kiwix: kiwix-manage is a stub that logs its calls.
+# Run: sh deploy/kiwix/freebsd/test-kiwix-sync.sh
 set -u
 here=$(dirname "$0")
 tmp=$(mktemp -d)
@@ -11,16 +11,16 @@ cat > "$tmp/manage" <<EOF
 echo "\$*" >> "$tmp/calls"
 case "\$2" in
 add) case "\$3" in *bad*) echo "invalid zim" >&2; exit 1 ;; esac
-    # Как настоящий kiwix-manage (pugixml): экранируются только & < " — ' и > как есть.
+    # Like the real kiwix-manage (pugixml): only & < " are escaped — ' and > as is.
     n=\$(basename "\$3" | sed -e 's/&/\\&amp;/g' -e 's/</\\&lt;/g' -e 's/"/\\&quot;/g'); echo "  <book id=\"x\$(date +%N)\" path=\"shared/\$n\" title=\"t\"/>" >> "\$1" ;;
 remove) grep -v "id=\"\$3\"" "\$1" > "\$1.new" && mv "\$1.new" "\$1" ;;
 esac
 EOF
 chmod +x "$tmp/manage"
 printf '<library version="20110515">\n  <book id="a" path="zim/old.zim"/>\n  <book id="g" path="shared/gone.zim" title="g"/>\n  <book id="z" path="zim/kept.zim"/>\n' > "$tmp/library.xml"
-: > "$tmp/shared/old.zim"     # уже есть в другом каталоге — пропустить
-: > "$tmp/shared/new.zim"     # новая книга — добавить
-: > "$tmp/shared/notes.md"    # не ZIM — пропустить
+: > "$tmp/shared/old.zim"     # already in another folder — skip
+: > "$tmp/shared/new.zim"     # new book — add
+: > "$tmp/shared/notes.md"    # not a ZIM — skip
 
 run() { KIWIX_LIBRARY="$tmp/library.xml" KIWIX_SHARED="$tmp/shared" KIWIX_MANAGE="$tmp/manage" KIWIX_SYNC_FAILED="$tmp/failed" sh "$here/kiwix-sync.sh" >/dev/null 2>>"$tmp/err"; }
 fail=0
@@ -33,7 +33,7 @@ check "books outside the shared dir stay" "$(grep -c 'id="[az]"' "$tmp/library.x
 run
 check "second run changes nothing" "$(wc -l < "$tmp/calls" | tr -d ' ')" "2"
 
-# Имя с & и пробелом: в library.xml оно экранировано. Книга есть — повторов нет.
+# A name with & and a space: escaped in library.xml. The book exists — no duplicates.
 : > "$tmp/calls"
 : > "$tmp/shared/A&B c.zim"
 run
@@ -41,7 +41,7 @@ run
 check "escaped name added once" "$(grep -c "add" "$tmp/calls")" "1"
 check "escaped name never removed" "$(grep -c "remove" "$tmp/calls")" "0"
 
-# Имена с ' и > (kiwix-manage их не экранирует) и с < и ": книга есть — повторов нет.
+# Names with ' and > (kiwix-manage does not escape them) and with < and ": the book exists — no duplicates.
 : > "$tmp/calls"
 : > "$tmp/shared/it's <a> \"q\".zim"
 run
@@ -49,7 +49,7 @@ run
 check "unescaped quote and > added once" "$(grep -c "add" "$tmp/calls")" "1"
 check "quote name never removed" "$(grep -c "remove" "$tmp/calls")" "0"
 
-# Битый ZIM: одно сообщение, повторов каждую минуту нет; файл изменился — новая попытка.
+# Broken ZIM: one message, no repeats every minute; the file changed — a new try.
 : > "$tmp/calls"
 : > "$tmp/err"
 printf 'x' > "$tmp/shared/bad.zim"
@@ -64,7 +64,7 @@ rm "$tmp/shared/bad.zim"
 run
 check "gone bad zim forgotten" "$(grep -c "bad.zim" "$tmp/failed")" "0"
 
-# Общий каталог не смонтирован: ничего не удалять.
+# The shared folder is not mounted: delete nothing.
 : > "$tmp/calls"
 mv "$tmp/shared" "$tmp/shared.off"
 run

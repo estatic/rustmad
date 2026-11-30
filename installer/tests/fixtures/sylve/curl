@@ -1,7 +1,7 @@
 #!/bin/sh
-# Поддельный curl для test-sylve.sh. Маршруты — файл $FAKE_DIR/routes:
-#   <метод> <путь после /api> <код> <файл ответа> [once]
-# Журналы: curl.argv (аргументы), curl.req (метод и путь), curl.headers (stdin -H @-), curl.bodies.
+# Fake curl for test-sylve.sh. Routes — the file $FAKE_DIR/routes:
+#   <method> <path after /api> <code> <answer file> [once]
+# Logs: curl.argv (arguments), curl.req (method and path), curl.headers (stdin -H @-), curl.bodies.
 printf '%s\n' "$*" >> "$FAKE_DIR/curl.argv"
 m=""; out=/dev/null; data=""; url=""; hdr=0
 while [ $# -gt 0 ]; do
@@ -22,7 +22,7 @@ path=${url#*/api}
 echo "$m $path" >> "$FAKE_DIR/curl.req"
 n=$(awk -v m="$m" -v p="$path" '$1 == m && $2 == p { print NR; exit }' "$FAKE_DIR/routes")
 [ -n "$n" ] || { printf 404; exit 0; }
-# shellcheck disable=SC2046 # строка маршрута — слова через пробел
+# shellcheck disable=SC2046 # a route line is space-separated words
 set -- $(sed -n "${n}p" "$FAKE_DIR/routes")
 cat "$FAKE_DIR/$4" > "$out"
 [ "${5:-}" = once ] && { sed "${n}d" "$FAKE_DIR/routes" > "$FAKE_DIR/routes.new"; mv "$FAKE_DIR/routes.new" "$FAKE_DIR/routes"; }

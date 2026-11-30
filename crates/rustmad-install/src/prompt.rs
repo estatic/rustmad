@@ -85,15 +85,15 @@ pub fn ask_answers<R: BufRead, W: Write>(f: &Flags, p: &mut Prompter<R, W>) -> i
         Some(l) => l.clone(),
         None => {
             let items: Vec<String> = [
-                "Русский",
                 "English",
+                "Русский",
                 "Polski (English texts for now)",
                 "Deutsch (English texts for now)",
             ]
             .iter()
             .map(|s| s.to_string())
             .collect();
-            LANGS[p.choose("Language / Язык", &items, 0, "#")?].to_string()
+            LANGS[p.choose("Language", &items, 0, "#")?].to_string()
         }
     };
     let l = lang.as_str();

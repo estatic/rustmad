@@ -1,5 +1,5 @@
-// rustmad — клавиатурное управление UI.
-// Базовая навигация (ссылки, accesskey, Tab) работает и без этого скрипта.
+// rustmad — keyboard control of the UI.
+// Basic navigation (links, accesskey, Tab) works without this script too.
 (function () {
   "use strict";
 
@@ -28,7 +28,7 @@
       case "/":
         if (!typing && search) {
           e.preventDefault();
-          // Поиск свёрнут в <details>: раскрыть перед фокусом.
+          // Search is folded into <details>: open it before focusing.
           var det = search.closest && search.closest("details");
           if (det) det.open = true;
           search.focus(); search.select();
@@ -44,7 +44,7 @@
         e.preventDefault(); history.back();
         break;
       case "ArrowDown":
-        // Работают и из поля ввода: стрелки уводят фокус на результаты/ссылки.
+        // Work from an input field too: arrows move focus to the results/links.
         e.preventDefault(); focusRelative(1);
         break;
       case "ArrowUp":

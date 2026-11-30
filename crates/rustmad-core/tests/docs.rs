@@ -208,7 +208,7 @@ async fn reader_file_shows_text_and_rejects_traversal() {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_files(e.store.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -261,7 +261,7 @@ async fn reader_opens_large_media_transcript() {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_files(e.store.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

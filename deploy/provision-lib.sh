@@ -1,20 +1,20 @@
-# Общие функции шаблонов deploy/<svc>/freebsd/provision.sh (PLAN-v4, задача 4).
-# Окружение: JAIL — имя джейла в ядре, REPO — корень репозитория rustmad,
-# AS_ROOT — повышение прав (по умолчанию doas).
+# Shared functions of the templates deploy/<svc>/freebsd/provision.sh.
+# Environment: JAIL — the jail name in the kernel, REPO — the rustmad repository root,
+# AS_ROOT — privilege elevation (default doas).
 #
-# Безопасность: на хосте ничего не пишется и не удаляется в корне джейла.
-# Сборка запускает чужой код (build-скрипты crate) от builder; он может подменить
-# каталоги ссылками. Поэтому все файловые операции идут внутри джейла (jexec):
-# ссылки там разрешаются в пределах джейла. Файлы с хоста — через stdin (put).
-# Шаблон идемпотентен: повторный запуск доводит службу до рабочего состояния.
+# Security: nothing is written or deleted in the jail root from the host.
+# The build runs third-party code (crate build scripts) as builder; it can swap
+# folders for links. So all file operations run inside the jail (jexec):
+# links there resolve within the jail. Files from the host go through stdin (put).
+# A template is idempotent: a re-run brings the service to a working state.
 set -eu
-: "${JAIL:?JAIL — имя джейла в ядре}" "${REPO:?REPO — корень репозитория}"
+: "${JAIL:?JAIL — the jail name in the kernel}" "${REPO:?REPO — the repository root}"
 AS_ROOT=${AS_ROOT-doas}
 
-# need <ПЕРЕМЕННАЯ> <зачем> — обязательная переменная шаблона.
+# need <VARIABLE> <purpose> — a required template variable.
 need() {
     eval "_v=\${$1:-}"
-    [ -n "$_v" ] || { echo "provision: нужна переменная $1 ($2)" >&2; exit 2; }
+    [ -n "$_v" ] || { echo "provision: variable $1 is required ($2)" >&2; exit 2; }
 }
 
 in_jail() { $AS_ROOT jexec "$JAIL" "$@"; }
@@ -25,19 +25,19 @@ as_user() {
 }
 pkg_add() { $AS_ROOT pkg -j "$JAIL" install -y "$@"; }
 
-# put <путь в джейле> <права> [владелец[:группа]] < файл — файл с хоста в джейл.
-# Пишет root джейла внутри джейла: временный файл, права, владелец, затем mv.
+# put <path in the jail> <mode> [owner[:group]] < file — a file from the host into the jail.
+# The jail's root writes it inside the jail: a temporary file, mode, owner, then mv.
 put() {
-    # shellcheck disable=SC2016 # переменные раскрывает sh внутри джейла
+    # shellcheck disable=SC2016 # sh inside the jail expands the variables
     in_jail sh -c ': put; d=$1; mkdir -p "$(dirname "$d")" && cat > "$d.new" && chmod "$2" "$d.new" && { [ -z "$3" ] || chown "$3" "$d.new"; } && mv -f "$d.new" "$d"' _ "$1" "$2" "${3:-}"
 }
 
-# user_add <имя> <домашний каталог> <оболочка> [-m] — пользователь, если его нет.
+# user_add <name> <home folder> <shell> [-m] — a user, if it does not exist.
 user_add() {
     in_jail pw usershow "$1" >/dev/null 2>&1 || in_jail pw useradd "$1" -d "$2" -s "$3" ${4:+"$4"}
 }
 
-# svc_up <служба> [переменные rc.conf...] — включить и запустить; запущена — перезапустить.
+# svc_up <service> [rc.conf variables...] — enable and start; if running — restart.
 svc_up() {
     _s=$1
     shift
@@ -49,14 +49,14 @@ svc_up() {
     fi
 }
 
-# cargo_build <каталог в джейле> [аргументы cargo] — сборка от builder.
+# cargo_build <folder in the jail> [cargo arguments] — build as builder.
 cargo_build() {
     _d=$1
     shift
     as_user builder sh -c "cd $_d && HOME=/home/builder cargo build --release $*"
 }
 
-# rust_cleanup <каталог в джейле> — убрать Rust и каталог сборки (внутри джейла).
+# rust_cleanup <folder in the jail> — remove Rust and the build folder (inside the jail).
 rust_cleanup() {
     $AS_ROOT pkg -j "$JAIL" delete -y rust
     in_jail rm -rf "$1/target"

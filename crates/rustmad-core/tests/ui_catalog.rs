@@ -46,7 +46,7 @@ async fn spawn(manifest: Option<PathBuf>, wiki: Option<&str>) -> String {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&provider(), "e"),
     );
-    let mut state = AppState::new(Arc::new(search))
+    let mut state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_ui(std::env::temp_dir(), "terminal".to_string());
     let wiki_url = wiki.unwrap_or("http://127.0.0.1:1");

@@ -1,6 +1,6 @@
 #!/bin/sh
-# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
-# Драйвер jail: ZFS + base.txz + /etc/jail.conf.d + vnet/epair. Системные программы — поддельные.
+# shellcheck disable=SC2016 # fake program bodies are in single quotes on purpose
+# jail driver: ZFS + base.txz + /etc/jail.conf.d + vnet/epair. System programs are fakes.
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/backend.sh"
@@ -10,11 +10,11 @@ CALLS=$TMP/calls
 log_fake() { fake "$1" "echo \"$1 \$*\" >> $CALLS; $2"; }
 log_fake freebsd-version 'echo 15.1-RELEASE-p2'
 log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }; exit 0'
-# fetch: первый вызов — сбой сети (разовый сбой DNS на живом хосте), дальше — успех.
+# fetch: the first call is a network failure (a one-off DNS failure on a live host), then success.
 log_fake fetch 'if [ ! -f "$TMPDIR/fetch.once" ]; then : > "$TMPDIR/fetch.once"; exit 1; fi; while [ $# -gt 0 ]; do [ "$1" = -o ] && { mkdir -p "$(dirname "$2")"; echo base > "$2"; }; shift; done'
 log_fake tar 'exit 0'
 log_fake rmdir 'exit 0'
-# sysrc: значения хоста — файл $TMP/hostrc (jail_enable, jail_list); -f — файл джейла.
+# sysrc: host values — the file $TMP/hostrc (jail_enable, jail_list); -f — the jail file.
 printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
 cat > "$TMP/bin/sysrc" <<SYSRC
 #!/bin/sh
@@ -87,7 +87,7 @@ log_fake jls 'exit 1'
 backend_destroy rustmad-kiwix
 check "jail_list_empty" "$(sed -n 's/^jail_list=//p' "$TMP/hostrc")" ""
 check "jail_enable_restored" "$(sed -n 's/^jail_enable=//p' "$TMP/hostrc")" "NO"
-# Ревью I7: jail_enable=YES и пустой jail_list (хост запускает все джейлы) — отказ.
+# jail_enable=YES and an empty jail_list (the host starts all jails) — refusal.
 printf 'jail_enable=YES\njail_list=\n' > "$TMP/hostrc"
 check "refuses_when_all_jails_autostart" "$( (backend_create rustmad-x) >/dev/null 2>&1; echo $?)" "1"
 check "refused_kept_rcconf" "$(sed -n 's/^jail_list=//p' "$TMP/hostrc")" ""

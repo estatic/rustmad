@@ -42,7 +42,7 @@ async fn spawn(library: Option<LibraryService>) -> String {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let mut state = AppState::new(Arc::new(search));
+    let mut state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru);
     if let Some(l) = library {
         state = state.with_library(Arc::new(l));
     }

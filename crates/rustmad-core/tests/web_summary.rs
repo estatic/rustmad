@@ -36,7 +36,7 @@ async fn spawn(llm: &str, open_ops: bool) -> App {
         &provider,
         Net::AnyForTests,
     ));
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_ops_token(Some("ops".into()))
         .with_open_ops(open_ops)

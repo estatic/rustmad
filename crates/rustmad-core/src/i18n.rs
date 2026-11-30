@@ -8,14 +8,14 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
-    #[default]
     Ru,
+    #[default]
     En,
     Pl,
     De,
 }
 
-pub const ALL: [Lang; 4] = [Lang::Ru, Lang::En, Lang::Pl, Lang::De];
+pub const ALL: [Lang; 4] = [Lang::En, Lang::Ru, Lang::Pl, Lang::De];
 
 impl Lang {
     pub fn code(self) -> &'static str {

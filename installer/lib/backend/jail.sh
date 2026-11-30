@@ -1,7 +1,7 @@
-# Драйвер jail: нативные средства FreeBSD (DESIGN-v1, решение 8 PLAN-v4).
-# Датасет ZFS <пул>/rustmad/<служба>, база base.txz версии хоста, конфиг
-# /etc/jail.conf.d/<env>.conf, vnet + epair на мосту хоста, DHCP внутри.
-# Такой джейл не виден в Sylve.
+# jail driver: native FreeBSD tools.
+# ZFS dataset <pool>/rustmad/<service>, base.txz of the host version, config
+# /etc/jail.conf.d/<env>.conf, vnet + epair on the host bridge, DHCP inside.
+# Sylve does not see such a jail.
 
 RUSTMAD_JAIL_POOL=${RUSTMAD_JAIL_POOL:-zroot}
 RUSTMAD_JAIL_MNT=${RUSTMAD_JAIL_MNT:-/$RUSTMAD_JAIL_POOL/rustmad}
@@ -12,13 +12,13 @@ _conf() { printf '%s/%s.conf\n' "$RUSTMAD_JAIL_CONF_DIR" "$1"; }
 _dataset() { printf '%s/rustmad/%s\n' "$RUSTMAD_JAIL_POOL" "$(_short "$1")"; }
 _path() { printf '%s/%s\n' "$RUSTMAD_JAIL_MNT" "$(_short "$1")"; }
 
-# _bridge — мост хоста: RUSTMAD_JAIL_BRIDGE или первый интерфейс группы bridge.
+# _bridge — the host bridge: RUSTMAD_JAIL_BRIDGE or the first interface of the bridge group.
 _bridge() {
     [ -n "${RUSTMAD_JAIL_BRIDGE:-}" ] && { echo "$RUSTMAD_JAIL_BRIDGE"; return 0; }
     ifconfig -g bridge 2>/dev/null | head -1
 }
 
-# _free_epair — первый номер epair от 50, не занятый на хосте и в конфигах rustmad.
+# _free_epair — the first epair number from 50 not used on the host and in rustmad configs.
 _free_epair() {
     _used=" $(ifconfig -l) $(cat "$RUSTMAD_JAIL_CONF_DIR"/rustmad-*.conf 2>/dev/null | tr -c 'a-z0-9' ' ') "
     _u=50
@@ -30,29 +30,29 @@ _free_epair() {
     done
 }
 
-# _epair <env> — номер epair из конфига среды.
+# _epair <env> — the epair number from the environment config.
 _epair() { sed -n 's/.*vnet.interface = "epair\([0-9]*\)b".*/\1/p' "$(_conf "$1")"; }
 
 backend_detect() { command -v jail >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1; }
 
 backend_create() {
-    [ ! -f "$(_conf "$1")" ] || die 1 "jail: среда $1 уже есть ($(_conf "$1"))"
+    [ ! -f "$(_conf "$1")" ] || die 1 "jail: environment $1 already exists ($(_conf "$1"))"
     _br=$(_bridge)
-    [ -n "$_br" ] || die 1 "jail: на хосте нет моста (bridge). Задайте RUSTMAD_JAIL_BRIDGE."
-    # jail_enable=YES и пустой jail_list: хост запускает все джейлы. Запись в jail_list
-    # сузит автозапуск до rustmad, и прежние джейлы перестанут стартовать — отказ.
+    [ -n "$_br" ] || die 1 "jail: the host has no bridge. Set RUSTMAD_JAIL_BRIDGE."
+    # jail_enable=YES and an empty jail_list: the host starts all jails. An entry in jail_list
+    # would narrow autostart to rustmad, and the previous jails would stop starting — refusal.
     _orig=${RUSTMAD_STATE_DIR:-/var/db/rustmad-installer}/jail_enable.orig
     if [ ! -f "$_orig" ] && [ "$(sysrc -n jail_enable 2>/dev/null)" = YES ] &&
         [ -z "$(sysrc -n jail_list 2>/dev/null | tr -d ' ')" ]; then
-        die 1 "jail: на хосте jail_enable=YES и пустой jail_list (автозапуск всех джейлов). Перечислите джейлы в jail_list вручную и повторите."
+        die 1 "jail: the host has jail_enable=YES and an empty jail_list (autostart of all jails). List the jails in jail_list by hand and retry."
     fi
     backend_record "$1"
-    # Родительский датасет — до кеша базы: иначе каталог .base займёт точку
-    # монтирования, и zfs не смонтирует датасет в непустой каталог.
+    # The parent dataset comes before the base cache: otherwise the .base folder takes the
+    # mount point, and zfs does not mount the dataset into a non-empty folder.
     _parent=$RUSTMAD_JAIL_POOL/rustmad
     zfs list -H -o name "$_parent" >/dev/null 2>&1 ||
         as_root zfs create -p -o mountpoint="$RUSTMAD_JAIL_MNT" "$_parent" ||
-        die 1 "jail: не удалось создать датасет $_parent"
+        die 1 "jail: could not create the dataset $_parent"
     _ver=$(freebsd-version -u | sed 's/-p[0-9]*$//')
     _base=$RUSTMAD_JAIL_MNT/.base/$_ver/base.txz
     if [ ! -s "$_base" ]; then
@@ -60,15 +60,15 @@ backend_create() {
         _try=0
         until as_root fetch -o "$_base" "https://download.freebsd.org/releases/$(uname -m)/$_ver/base.txz"; do
             _try=$((_try + 1))
-            [ "$_try" -lt 3 ] || die 1 "jail: не удалось скачать base.txz $_ver"
+            [ "$_try" -lt 3 ] || die 1 "jail: could not download base.txz $_ver"
             sleep "${RUSTMAD_POLL_SECS:-5}"
         done
     fi
     _p=$(_path "$1")
     _u=$(_free_epair)
-    as_root zfs create -p -o mountpoint="$_p" "$(_dataset "$1")" || die 1 "jail: не удалось создать датасет $(_dataset "$1")"
+    as_root zfs create -p -o mountpoint="$_p" "$(_dataset "$1")" || die 1 "jail: could not create the dataset $(_dataset "$1")"
     as_root mkdir -p "$_p/etc"
-    as_root tar -xf "$_base" -C "$_p" || die 1 "jail: не удалось распаковать base.txz в $_p"
+    as_root tar -xf "$_base" -C "$_p" || die 1 "jail: could not unpack base.txz into $_p"
     as_root cp /etc/resolv.conf "$_p/etc/resolv.conf"
     as_root sysrc -f "$_p/etc/rc.conf" "ifconfig_epair${_u}b=SYNCDHCP" sendmail_enable=NONE >/dev/null
     as_root mkdir -p "$RUSTMAD_JAIL_CONF_DIR"
@@ -86,15 +86,15 @@ $1 {
     exec.poststop = "/sbin/ifconfig epair${_u}a destroy";
     exec.clean;
     mount.devfs;
-    # Правило 5 на FreeBSD 15 не открывает bpf, а dhclient без него не работает:
-    # bpf открывает exec.created только для этой среды, файл правил хоста не меняется.
+    # Rule 5 on FreeBSD 15 does not open bpf, and dhclient does not work without it:
+    # exec.created opens bpf only for this environment; the host rules file is not changed.
     devfs_ruleset = 5;
     allow.raw_sockets;
     persist;
 }
 CONF
-    # Исходное jail_enable — в журнал: вернуть, когда уйдёт последняя среда rustmad.
-    # Иначе пустой jail_list с jail_enable=YES запустит при загрузке все джейлы jail.conf.d.
+    # The original jail_enable goes into the journal: restore it when the last rustmad environment is gone.
+    # Otherwise an empty jail_list with jail_enable=YES starts all jail.conf.d jails at boot.
     if [ ! -f "$_orig" ]; then
         as_root mkdir -p "$(dirname "$_orig")"
         sysrc -n jail_enable 2>/dev/null | as_root tee "$_orig" >/dev/null
@@ -103,8 +103,8 @@ CONF
     as_root sysrc "jail_list+=$1" >/dev/null
 }
 
-backend_start() { as_root service jail start "$1" >/dev/null || die 1 "jail: не удалось запустить $1"; }
-backend_stop() { as_root service jail stop "$1" >/dev/null || die 1 "jail: не удалось остановить $1"; }
+backend_start() { as_root service jail start "$1" >/dev/null || die 1 "jail: could not start $1"; }
+backend_stop() { as_root service jail stop "$1" >/dev/null || die 1 "jail: could not stop $1"; }
 
 backend_status() {
     if jls -j "$1" >/dev/null 2>&1; then
@@ -125,7 +125,7 @@ backend_addr() {
             awk -v i="epair${_u}b:" '/^[^ \t]/ { ifn = $1 } /^[ \t]+inet / && ifn == i { print $2; exit }')
         [ -n "$_ip" ] && { echo "$_ip"; return 0; }
         _n=$((_n + 1))
-        [ "$_n" -lt "$_limit" ] || die 1 "служба $1: нет адреса DHCP за $_limit с"
+        [ "$_n" -lt "$_limit" ] || die 1 "service $1: no DHCP address in $_limit s"
         sleep 1
     done
 }
@@ -136,14 +136,14 @@ backend_destroy() {
     _ds=$(_dataset "$1")
     case "$_ds" in
         */rustmad/?*)
-            # Датасета нет (создание прервано) — удалять нечего.
+            # No dataset (creation interrupted) — nothing to remove.
             if zfs list -H -o name "$_ds" >/dev/null 2>&1; then
-                as_root zfs destroy -r "$_ds" || die 1 "jail: не удалось удалить датасет $_ds"
+                as_root zfs destroy -r "$_ds" || die 1 "jail: could not remove the dataset $_ds"
             fi
-            # Пустая точка монтирования остаётся в родительском датасете.
+            # An empty mount point stays in the parent dataset.
             as_root rmdir "$(_path "$1")" 2>/dev/null || true
             ;;
-        *) die 3 "отказ: датасет $_ds вне $RUSTMAD_JAIL_POOL/rustmad" ;;
+        *) die 3 "refused: dataset $_ds is outside $RUSTMAD_JAIL_POOL/rustmad" ;;
     esac
     as_root rm -f "$(_conf "$1")"
     as_root sysrc "jail_list-=$1" >/dev/null
@@ -170,5 +170,5 @@ backend_exec() {
 
 backend_root() { _path "$1"; }
 
-# Имя джейла в ядре совпадает с именем среды (блок в jail.conf.d).
+# The jail name in the kernel equals the environment name (block in jail.conf.d).
 backend_jail() { echo "$1"; }

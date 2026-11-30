@@ -1,4 +1,4 @@
-// Тесты разбора Markdown ответа ассистента (static/md.js). Запуск: node --test.
+// Tests of the Markdown parsing of assistant answers (static/md.js). Run: node --test.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");

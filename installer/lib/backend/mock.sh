@@ -1,5 +1,5 @@
-# Драйвер mock: для тестов установщика без хоста.
-# Каждый вызов — строка в RUSTMAD_MOCK_LOG; состояние сред — файлы в RUSTMAD_MOCK_DIR.
+# mock driver: for installer tests without a host.
+# Each call is a line in RUSTMAD_MOCK_LOG; environment state is files in RUSTMAD_MOCK_DIR.
 
 _mock_log() { printf '%s\n' "$*" >> "${RUSTMAD_MOCK_LOG:?}"; }
 _mock_state() { printf '%s/%s\n' "${RUSTMAD_MOCK_DIR:?}" "$1"; }
@@ -23,8 +23,8 @@ backend_status() {
     if [ -f "$(_mock_state "$1")" ]; then cat "$(_mock_state "$1")"; else echo absent; fi
 }
 
-# Адрес назначается при создании (10.0.0.<номер по порядку>) и не меняется.
-# Среда без записи (создана в тесте вручную) — 10.0.0.250.
+# The address is set at creation (10.0.0.<sequence number>) and does not change.
+# An environment without a record (created by hand in a test) — 10.0.0.250.
 backend_addr() {
     _mock_log backend_addr "$1"
     cat "$RUSTMAD_MOCK_DIR/addr/$1" 2>/dev/null || echo 10.0.0.250

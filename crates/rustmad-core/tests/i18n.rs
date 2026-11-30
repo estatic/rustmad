@@ -58,10 +58,10 @@ fn lang_parse_and_names() {
 }
 
 #[test]
-fn ui_lang_config_default_ru_and_env() {
+fn ui_lang_config_default_en_and_env() {
     let min = "qdrant_url = \"http://q\"\nembed_model = \"e\"\n[provider]\nbase_url = \"http://p\"\nmodel = \"m\"\n";
     let cfg = rustmad_core::config::Config::from_toml_str(min, |_| None).unwrap();
-    assert_eq!(cfg.ui.lang, Lang::Ru);
+    assert_eq!(cfg.ui.lang, Lang::En);
     let cfg =
         rustmad_core::config::Config::from_toml_str(&format!("{min}[ui]\nlang = \"en\"\n"), |_| {
             None

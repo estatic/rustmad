@@ -1,13 +1,13 @@
-// rustmad — безопасный показ Markdown в ответах ассистента.
-// Разбор строит дерево узлов; DOM собирается из текстовых узлов и элементов.
-// HTML в ответе — просто текст. Ссылки — только на читалку (`/reader?...`).
+// rustmad — safe display of Markdown in assistant answers.
+// Parsing builds a node tree; the DOM is built from text nodes and elements.
+// HTML in an answer is plain text. Links only to the reader (`/reader?...`).
 (function (root) {
   "use strict";
 
   var LINK_MD = /^\[([^\]\n]{1,200})\]\((\/reader(?:\/wiki)?\?[^)\s]+)\)/;
   var LINK_BARE = /^\/reader(?:\/wiki)?\?[^\s)\]]+/;
 
-  // Упрощение TeX: формула читается как текст.
+  // TeX simplification: a formula reads as text.
   var TEX = [
     [/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, "($1)/($2)"],
     [/\\sqrt\{([^{}]*)\}/g, "√($1)"],
@@ -32,7 +32,7 @@
     else out.push({ t: "text", v: v });
   }
 
-  // Закрывающий маркер: внутри не пусто и без пробела у краёв.
+  // Closing marker: not empty inside and no space at the edges.
   function closing(s, i, mark) {
     var j = s.indexOf(mark, i + mark.length);
     if (j < 0) return -1;
@@ -120,7 +120,7 @@
     return out;
   }
 
-  // --- DOM (только в браузере). Ни одной вставки HTML-строкой.
+  // --- DOM (browser only). Not a single insertion as an HTML string.
   function inlineDom(doc, nodes, el) {
     nodes.forEach(function (n) {
       var x;
@@ -158,7 +158,7 @@
           x.appendChild(li);
         });
       } else {
-        // Заголовок ответа — жирная строка, не h1–h6: не ломает структуру страницы.
+        // An answer heading is a bold line, not h1–h6: it does not break the page structure.
         x = doc.createElement("p");
         if (b.t === "h") x.className = "md-h";
         inlineDom(doc, b.c, x);

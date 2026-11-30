@@ -1,7 +1,7 @@
-# Диалоги установщика: bsddialog; при --yes (UI_YES=1) — значения по умолчанию, без диалогов.
-# bsddialog пишет ответ в stderr: потоки меняются местами (3>&1 1>&2 2>&3).
+# Installer dialogs: bsddialog; with --yes (UI_YES=1) — defaults, no dialogs.
+# bsddialog writes the answer to stderr: the streams are swapped (3>&1 1>&2 2>&3).
 
-UI_TITLE="rustmad — установка"
+UI_TITLE="rustmad — install"
 
 ui_msg() {
     if [ "${UI_YES:-0}" = 1 ]; then
@@ -11,7 +11,7 @@ ui_msg() {
     fi
 }
 
-# ui_yesno <вопрос> <yes|no — по умолчанию> — код 0: да.
+# ui_yesno <question> <yes|no — default> — code 0: yes.
 ui_yesno() {
     if [ "${UI_YES:-0}" = 1 ]; then
         [ "$2" = yes ]
@@ -24,7 +24,7 @@ ui_yesno() {
     fi
 }
 
-# ui_checklist <текст> <тег> <описание> <on|off> ... — выбранные теги через пробел.
+# ui_checklist <text> <tag> <description> <on|off> ... — selected tags, space-separated.
 ui_checklist() {
     _text=$1
     shift
@@ -40,7 +40,7 @@ ui_checklist() {
     fi
 }
 
-# ui_input <вопрос> <по умолчанию> — строка.
+# ui_input <question> <default> — a string.
 ui_input() {
     if [ "${UI_YES:-0}" = 1 ]; then
         echo "$2"
@@ -49,7 +49,7 @@ ui_input() {
     fi
 }
 
-# ui_password <вопрос> — секрет без эха. При --yes — пусто (секреты только из окружения).
+# ui_password <question> — a secret without echo. With --yes — empty (secrets only from the environment).
 ui_password() {
     if [ "${UI_YES:-0}" = 1 ]; then
         echo ""
@@ -58,7 +58,7 @@ ui_password() {
     fi
 }
 
-# ui_menu <текст> <по умолчанию> <тег> <описание> ... — выбранный тег.
+# ui_menu <text> <default> <tag> <description> ... — the selected tag.
 ui_menu() {
     _text=$1
     _def=$2
@@ -70,13 +70,13 @@ ui_menu() {
     fi
 }
 
-# ui_lang — язык приложения: из --lang (UI_LANG) или вопрос; при --yes — пусто (прежний).
+# ui_lang — application language: from --lang (UI_LANG) or a question; with --yes — empty (the previous one).
 ui_lang() {
     if [ -n "${UI_LANG:-}" ]; then
         echo "$UI_LANG"
         return
     fi
-    # --yes: не спрашивать и не менять (config_write берёт прежний или ru).
+    # --yes: do not ask and do not change (config_write takes the previous one or en).
     [ "${UI_YES:-0}" = 1 ] && return 0
-    ui_menu "Language / Язык" ru ru "Русский" en "English" pl "Polski (English texts for now)" de "Deutsch (English texts for now)"
+    ui_menu "Language" en en "English" ru "Русский" pl "Polski (English texts for now)" de "Deutsch (English texts for now)"
 }

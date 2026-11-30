@@ -114,7 +114,7 @@ async fn spawn_full(ops_token: Option<&str>, curate: Option<(&str, &str)>) -> Ap
         },
     );
     let search = SearchService::new(QdrantClient::new(&qdrant.uri()), Embedder::new(&cfg, "e"));
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_ingest(Arc::new(ingest))
         .with_api_token(Some(TOKEN.into()))
         .with_ops_token(ops_token.map(str::to_string))

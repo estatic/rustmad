@@ -1,7 +1,7 @@
-// rustmad — меню управления (C.2): статус, индексация, настройки, библиотека.
-// Действия идут в `/ops/*` с токеном операций (Bearer). Токен вводит человек;
-// он живёт только в sessionStorage этой вкладки. Разметка не вставляется строкой:
-// только текстовые узлы.
+// rustmad — operations menu: status, indexing, settings, library.
+// Actions go to `/ops/*` with the operations token (Bearer). A human enters the token;
+// it lives only in this tab's sessionStorage. Markup is never inserted as a string:
+// text nodes only.
 (function () {
   "use strict";
 
@@ -10,7 +10,7 @@
 
   var KEY = "rustmad-ops-token";
   var token = "";
-  try { token = sessionStorage.getItem(KEY) || ""; } catch (e) { /* нет хранилища */ }
+  try { token = sessionStorage.getItem(KEY) || ""; } catch (e) { /* no storage */ }
 
   function $(id) { return document.getElementById(id); }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
@@ -27,8 +27,8 @@
     return o;
   }
 
-  // Запрос с токеном операций. Ответ — {ok, status, body}.
-  // Открытый режим (ui.open_ops): токен не нужен, запросы идут без него.
+  // A request with the operations token. Answer: {ok, status, body}.
+  // Open mode (ui.open_ops): no token needed, requests go without it.
   var opsRoot = document.getElementById("ops");
   var OPEN = !!(opsRoot && opsRoot.dataset.opsOpen === "1");
   function authed() { return OPEN || !!token; }
@@ -52,18 +52,18 @@
   function errText(r) {
     return (r.body && typeof r.body.error === "string") ? r.body.error : "@@js.t007@@ " + r.status;
   }
-  // Публичные данные (библиотека, темы): без токена.
+  // Public data (library, themes): no token.
   function getPublic(url) {
     return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (r) { return r.ok ? r.json() : {}; }, function () { return {}; });
   }
 
-  // --- Вход.
+  // --- Login.
   function setToken(t) {
     token = t;
     try {
       if (t) sessionStorage.setItem(KEY, t); else sessionStorage.removeItem(KEY);
-    } catch (e) { /* нет хранилища */ }
+    } catch (e) { /* no storage */ }
     say($("ops-auth-state"), t ? "@@js.t011@@" : "@@js.t012@@");
   }
   $("ops-auth").addEventListener("submit", function (e) {
@@ -78,7 +78,7 @@
   });
   $("ops-logout").addEventListener("click", function () { setToken(""); });
 
-  // --- Статус служб.
+  // --- Service status.
   function refreshStatus() {
     var list = $("status-list");
     if (!authed()) { clear(list); list.appendChild(li("@@js.t013@@")); return; }
@@ -95,7 +95,7 @@
   }
   $("status-refresh").addEventListener("click", refreshStatus);
 
-  // --- Задача индексации: опрос до конца.
+  // --- Indexing job: poll until done.
   var JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
   function showJob(j) {
     var p = j.progress || {};
@@ -139,7 +139,7 @@
     ops("POST", "/ops/reindex", { collection: coll }).then(started);
   });
 
-  // --- Библиотека (публичный список книг Kiwix).
+  // --- Library (public list of Kiwix books).
   getPublic("/library").then(function (j) {
     var list = $("library-list");
     var sel = $("index-book");
@@ -160,7 +160,7 @@
     });
   });
 
-  // --- Настройки.
+  // --- Settings.
   var themeSel = $("theme-select");
   getPublic("/themes").then(function (j) {
     (Array.isArray(j.themes) ? j.themes : []).forEach(function (t) {
@@ -180,7 +180,7 @@
     e.preventDefault();
     var t = themeSel.value;
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(t)) return;
-    // Тема этого браузера: cookie, без токена. Сервер проверит имя.
+    // This browser's theme: a cookie, no token. The server checks the name.
     document.cookie = "theme=" + t + "; path=/; max-age=31536000; samesite=lax";
     location.reload();
   });
@@ -194,7 +194,7 @@
     if (m) saveSetting("provider.model", m);
   });
 
-  // Автоиндексирование (v3): отмена в диалоге возвращает переключатель назад.
+  // Auto-indexing: cancel in the dialog turns the switch back.
   var autoIndex = $("auto-index");
   autoIndex.addEventListener("change", function () {
     if (!saveSetting("ingest.auto_index", autoIndex.checked ? "true" : "false")) {
@@ -202,7 +202,7 @@
     }
   });
 
-  // Текущие значения настроек из rustmad.toml.
+  // Current setting values from rustmad.toml.
   function refreshSettings() {
     if (!authed()) return;
     ops("GET", "/ops/settings").then(function (r) {
@@ -214,17 +214,17 @@
   }
   refreshSettings();
 
-  // --- Ассистент управления (агент ZeroClaw `operator`). Подтверждение — в диалоге:
-  // агент спрашивает «да/нет» перед изменением. Одна сессия на вкладку.
+  // --- Operations assistant (ZeroClaw agent `operator`). Confirmation is in the dialog:
+  // the agent asks "yes/no" before a change. One session per tab.
   var chatLog = $("ops-chat-log");
   var chatForm = $("ops-chat-form");
-  // Случайная сессия вкладки. Префикс `ops-` ставит сервер.
+  // A random tab session. The server adds the `ops-` prefix.
   var chatSession = Array.prototype.map.call(
     window.crypto.getRandomValues(new Uint8Array(12)),
     function (b) { return ("0" + b.toString(16)).slice(-2); }
   ).join("");
 
-  // --- Действия агента, ждущие подтверждения человека.
+  // --- Agent actions waiting for a human confirmation.
   function refreshPending() {
     var list = $("pending-list");
     if (!authed()) { clear(list); return; }
@@ -236,7 +236,7 @@
       items.forEach(function (p) {
         if (!p || typeof p.id !== "string" || !JOB_ID.test(p.id)) return;
         var x = li(String(p.summary) + " ");
-        // Полные аргументы действия компонента: человек подтверждает то, что видит целиком.
+        // Full arguments of a component action: the human confirms what they see in full.
         if (typeof p.details === "string") {
           var pre = document.createElement("pre");
           pre.className = "pending-details";
@@ -251,7 +251,7 @@
           ops("POST", "/ops/pending/" + p.id + "/confirm", {}).then(function (r2) {
             if (r2.ok && typeof r2.body.job_id === "string") watch(r2.body.job_id);
             else if (r2.ok && typeof r2.body.component === "string") {
-              // Компонент ответил ошибкой инструмента: запись не сделана.
+              // The component answered with a tool error: nothing was written.
               if (r2.body.result && r2.body.result.isError) {
                 var c = r2.body.result.content;
                 var t = Array.isArray(c) && c[0] && typeof c[0].text === "string" ? c[0].text : "";
@@ -320,7 +320,7 @@
   }
 
 
-  // --- Файлы (v3 G.3): загрузка потоком с прогрессом, список, «Не проиндексировано».
+  // --- Files: streamed upload with progress, list, "Not indexed".
   var STATE_RU = { "new": "@@js.t038@@", indexing: "@@js.t039@@", indexed: "@@js.t040@@", failed: "@@js.t041@@", deleting: "@@js.t042@@" };
   var KIND_RU = { zim: "ZIM", markdown: "Markdown", html: "HTML", pdf: "PDF", audio: "@@js.t043@@", video: "@@js.t044@@" };
   var filesBody = $("files-body");
@@ -335,11 +335,11 @@
     if (h >= 48) return Math.round(h / 24) + " @@js.t049@@";
     return h ? h + " @@js.t050@@ " + m + " @@js.t051@@" : m + " @@js.t051@@";
   }
-  // Текст меняется, только если стал другим: без мигания.
+  // Text changes only when it is different: no flicker.
   function put(el, text) { if (el.textContent !== text) el.textContent = text; }
   function td(tr) { var c = document.createElement("td"); tr.appendChild(c); return c; }
 
-  // Строки таблицы по имени файла: создаются один раз, дальше меняются на месте.
+  // Table rows by file name: created once, then changed in place.
   var rows = {};
   var snapshot = { files: [], jobs: {} };
   function makeRow(name) {
@@ -364,8 +364,8 @@
     r.del = document.createElement("button");
     r.del.type = "button";
     r.del.textContent = "@@js.t053@@";
-    // ZIM с офсетом: «Индексировать» продолжает, «С начала» — полный проход заново
-    // (чистит источники старой версии архива).
+    // ZIM with an offset: "Index" continues, "From the start" is a full pass again
+    // (it clears the sources of the old archive version).
     r.fresh = document.createElement("button");
     r.fresh.type = "button";
     r.fresh.textContent = "@@js.t054@@";
@@ -401,7 +401,7 @@
       put(r.msg, "");
       ops("POST", "/ops/files/" + encodeURIComponent(name) + "/index").then(function (res) {
         r.btn.disabled = false;
-        // Ошибка остаётся видна до следующего нажатия.
+        // The error stays visible until the next click.
         if (!res.ok) put(r.msg, "@@js.t001@@ " + errText(res));
         else if (!OPEN || !window.EventSource) pollFiles();
       });
@@ -442,8 +442,8 @@
   }
   onlyNew.addEventListener("change", function () { render(snapshot); });
 
-  // Обновления: сервер сам присылает изменения (Server-Sent Events, "/ops/files/events").
-  // Режим с токеном (EventSource не шлёт заголовки) — опрос раз в 5 с, тоже без перерисовки.
+  // Updates: the server pushes changes itself (Server-Sent Events, "/ops/files/events").
+  // Token mode (EventSource sends no headers): poll every 5 s, also without re-rendering.
   var pollTimer = null;
   function pollFiles() {
     clearTimeout(pollTimer);
@@ -468,7 +468,7 @@
       if (events) return;
       events = new EventSource("/ops/files/events");
       events.onmessage = function (e) {
-        try { render(JSON.parse(e.data)); } catch (x) { /* битое событие — ждать следующее */ }
+        try { render(JSON.parse(e.data)); } catch (x) { /* broken event — wait for the next one */ }
       };
       return;
     }
@@ -507,7 +507,7 @@
     }
     var list = Array.prototype.slice.call($("files-input").files);
     if (!list.length) { $("upload-progress").appendChild(li("@@js.t068@@")); return; }
-    // По одному файлу: большие ZIM не делят канал.
+    // One file at a time: large ZIM files do not share the channel.
     list.reduce(function (p, f) { return p.then(function () { return uploadOne(f); }); }, Promise.resolve())
       .then(function () { $("files-input").value = ""; if (!events) pollFiles(); });
   });
@@ -515,7 +515,7 @@
   refreshStatus();
   refreshPending();
   refreshFiles();
-  // Переход по меню: раскрыть и сфокусировать раздел из адреса.
+  // Menu navigation: open and focus the section from the address.
   var h = location.hash.slice(1);
   if (h && $(h)) { var head = $("h-" + h); if (head) { head.tabIndex = -1; head.focus(); } }
 })();

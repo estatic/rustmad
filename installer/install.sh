@@ -1,16 +1,16 @@
 #!/bin/sh
-# Установщик rustmad (PLAN-v4). Запуск на хосте FreeBSD из клона репозитория:
-#   sh installer/install.sh                 — установка (диалоги bsddialog)
-#   sh installer/install.sh add <svc>       — добавить службу
-#   sh installer/install.sh remove <svc>    — удалить службу, созданную установщиком
-#   sh installer/install.sh status          — службы и адреса
-# Флаги: --lang=ru|en|pl|de --backend=sylve|jail|mock --services=a,b --yes --confirm=<svc> --no-reuse
+# rustmad installer for FreeBSD. Run on a FreeBSD host from a clone of the repository:
+#   sh installer/install.sh                 — install (bsddialog dialogs)
+#   sh installer/install.sh add <svc>       — add a service
+#   sh installer/install.sh remove <svc>    — remove a service created by the installer
+#   sh installer/install.sh status          — services and addresses
+# Flags: --lang=en|ru|pl|de --backend=sylve|jail|mock --services=a,b --yes --confirm=<svc> --no-reuse
 #        --provider=external|local --provider-url=URL --provider-model=M --zeroclaw-url=URL
-#        --mqtt-host=HOST — брокер MQTT для компонентов (раздел [mqtt] в rustmad.toml);
-#        --mqtt-jail=JAIL — джейл брокера Mosquitto: создать учётную запись rustmad без вопроса
-#        --searxng-url=URL — поиск в сети: SearXNG ([web] в rustmad.toml); off — выключить
-# Секреты — только из окружения или диалога: ZEROCLAW_TOKEN, MQTT_PASSWORD, пароль Sylve (RUSTMAD_SYLVE_PASS_FILE).
-# Коды выхода: 0 — успех; 1 — ошибка; 2 — ошибка аргументов; 3 — отказ по защите данных.
+#        --mqtt-host=HOST — MQTT broker for components ([mqtt] in rustmad.toml);
+#        --mqtt-jail=JAIL — Mosquitto broker jail: create the rustmad account without a question
+#        --searxng-url=URL — web search: SearXNG ([web] in rustmad.toml); off — turn off
+# Secrets only from the environment or a dialog: ZEROCLAW_TOKEN, MQTT_PASSWORD, the Sylve password (RUSTMAD_SYLVE_PASS_FILE).
+# Exit codes: 0 — success; 1 — error; 2 — argument error; 3 — refused to protect data.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
@@ -56,14 +56,14 @@ for a; do
         --yes) UI_YES=1 ;;
         --no-reuse) opt_reuse=0 ;;
         install | add | remove | status) cmd=$a ;;
-        -*) die 2 "неизвестный флаг: $a" ;;
-        *) [ -z "$arg" ] || die 2 "лишний аргумент: $a"; arg=$a ;;
+        -*) die 2 "unknown flag: $a" ;;
+        *) [ -z "$arg" ] || die 2 "extra argument: $a"; arg=$a ;;
     esac
 done
 export UI_YES
-[ -z "$opt_mqtt_jail" ] || [ -n "$opt_mqtt_host" ] || die 2 "--mqtt-jail нужен вместе с --mqtt-host"
+[ -z "$opt_mqtt_jail" ] || [ -n "$opt_mqtt_host" ] || die 2 "--mqtt-jail needs --mqtt-host"
 
-# Префикс повышения прав для шаблонов provision.sh (как as_root).
+# Privilege prefix for the provision.sh templates (like as_root).
 if [ -n "${RUSTMAD_AS_ROOT+x}" ]; then
     PROV_AS_ROOT=$RUSTMAD_AS_ROOT
 elif [ "$(id -u)" = 0 ]; then
@@ -74,26 +74,26 @@ fi
 
 cleanup() { command -v sylve_cleanup >/dev/null 2>&1 && sylve_cleanup; return 0; }
 trap cleanup EXIT
-# ash не вызывает trap EXIT по сигналу: токен Sylve не должен остаться в /tmp после Ctrl-C.
+# ash does not run trap EXIT on a signal: the Sylve token must not stay in /tmp after Ctrl-C.
 trap 'cleanup; exit 130' INT TERM
 
-# --- бэкенд
+# --- backend
 default=$(backend_default)
 backend_select "${opt_backend:-$default}"
 if [ "$BACKEND" = jail ] && [ "$default" = sylve ]; then
-    log "Внимание: на хосте есть Sylve. Джейл бэкенда jail не будет виден в Sylve."
-    [ "$UI_YES" = 1 ] || [ "$cmd" = status ] || ui_msg "Внимание: на хосте есть Sylve. Джейл бэкенда jail не будет виден в Sylve."
+    log "Warning: Sylve is on this host. A jail of the jail backend will not be visible in Sylve."
+    [ "$UI_YES" = 1 ] || [ "$cmd" = status ] || ui_msg "Warning: Sylve is on this host. A jail of the jail backend will not be visible in Sylve."
 fi
 if [ "$cmd" != status ] && [ -z "$opt_backend" ]; then
-    ui_yesno "Бэкенд развёртывания: $BACKEND. Продолжить?" yes || die 1 "отменено"
+    ui_yesno "Deployment backend: $BACKEND. Continue?" yes || die 1 "cancelled"
 fi
 
-# svc_env <svc> — имя новой среды; svc_legacy <svc> — имя существующей службы без префикса.
+# svc_env <svc> — name of a new environment; svc_legacy <svc> — name of an existing service without the prefix.
 svc_env() { env_name "$1"; }
 svc_legacy() { case $1 in core) echo rustmad ;; *) echo "$1" ;; esac; }
 svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; *) echo 8080 ;; esac; }
 
-# find_existing <svc> — имя работающей или остановленной среды службы (своя или прежняя).
+# find_existing <svc> — name of a running or stopped environment of the service (own or legacy).
 find_existing() {
     for _n in "$(svc_env "$1")" "$(svc_legacy "$1")"; do
         _st=$(backend_status "$_n") || exit 1
@@ -102,35 +102,35 @@ find_existing() {
     return 0
 }
 
-# addr_of <env> — IPv4 среды; не IPv4 (вывод ifconfig из джейла) — ошибка.
+# addr_of <env> — IPv4 of the environment; not IPv4 (ifconfig output from the jail) — error.
 addr_of() {
     _a=$(backend_addr "$1") || exit 1
     case $_a in
-        "" | *[!0-9.]*) die 1 "среда $1: неверный адрес [$_a]" ;;
+        "" | *[!0-9.]*) die 1 "environment $1: bad address [$_a]" ;;
     esac
     echo "$_a"
 }
 
-# provision <шаблон> [VAR=знач...] — шаблон deploy/<шаблон>/freebsd/provision.sh в среде $ENV_NAME.
-# Окружение чистое (env -i): секреты установщика не попадают в сборку чужих crate.
+# provision <template> [VAR=value...] — the template deploy/<template>/freebsd/provision.sh in the environment $ENV_NAME.
+# Clean environment (env -i): installer secrets do not reach the build of third-party crates.
 provision() {
     _t=$1
     shift
     _j=$(backend_jail "$ENV_NAME") || exit 1
     env -i PATH="$PATH" HOME="${HOME:-/}" JAIL="$_j" REPO="$REPO" AS_ROOT="$PROV_AS_ROOT" "$@" \
-        sh "$DEPLOY/$_t/freebsd/provision.sh" || die 1 "шаблон $_t не выполнен в $ENV_NAME"
+        sh "$DEPLOY/$_t/freebsd/provision.sh" || die 1 "template $_t failed in $ENV_NAME"
 }
 
-# Общая библиотека: nullfs ro библиотеки ядра в каталог shared СВОЕГО джейла Kiwix.
-# В /etc/fstab строк нет: путь внутри джейла можно подменить ссылкой, а fstab
-# монтирует без проверки и при сбое останавливает загрузку. При загрузке монтирует
-# rc.d/rustmad_shares (до джейлов, с проверкой realpath) по журналу $STATE/shares:
-# «<core> <kiwix> <источник> <назначение> nullfs ro,late 0 0».
+# Shared library: nullfs ro of the core library into the shared folder of OUR Kiwix jail.
+# No /etc/fstab lines: a path inside the jail can be swapped for a link, and fstab
+# mounts without checks and stops the boot on failure. At boot
+# rc.d/rustmad_shares mounts (before the jails, with a realpath check) from the journal $STATE/shares:
+# "<core> <kiwix> <source> <destination> nullfs ro,late 0 0".
 STATE=${RUSTMAD_STATE_DIR:-/var/db/rustmad-installer}
 RCD=${RUSTMAD_RCD:-/usr/local/etc/rc.d}
 LIBEXEC=${RUSTMAD_LIBEXEC:-/usr/local/libexec}
 
-# _no_link <путь> — каталог без ссылок в пути (realpath совпадает).
+# _no_link <path> — a folder with no links in the path (realpath matches).
 _no_link() { [ "$(as_root realpath "$1" 2>/dev/null)" = "$1" ]; }
 
 share_library() {
@@ -141,30 +141,30 @@ share_library() {
     _line="$_src $_dst nullfs ro,late 0 0"
     grep -qxF "$1 $2 $_line" "$STATE/shares" 2>/dev/null && return 0
     if ! _no_link "$_src" || ! _no_link "$_dst"; then
-        log "общая библиотека не подключена: в пути $_src или $_dst ссылка"
+        log "shared library not mounted: a link in the path $_src or $_dst"
         return 0
     fi
-    as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "общая библиотека не подключена: mount nullfs не выполнен"; return 0; }
+    as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "shared library not mounted: mount nullfs failed"; return 0; }
     as_root mkdir -p "$STATE"
     printf '%s %s %s\n' "$1" "$2" "$_line" | as_root tee -a "$STATE/shares" >/dev/null
-    # Монтирование при загрузке: скрипт хоста, до запуска джейлов.
+    # Mount at boot: a host script, before the jails start.
     as_root mkdir -p "$RCD" "$LIBEXEC"
     as_root install -m 555 "$REPO/deploy/host/rustmad-shares.sh" "$LIBEXEC/rustmad-shares.sh"
     as_root install -m 555 "$REPO/deploy/host/rc.d/rustmad_shares" "$RCD/rustmad_shares"
     as_root sysrc rustmad_shares_enable=YES >/dev/null
 }
 
-# unshare_library <env> — снять монтирования, где участвует среда, и строки журнала.
-# Строка /etc/fstab прежних версий (если есть) тоже убирается — точным совпадением.
+# unshare_library <env> — remove the mounts involving the environment, and the journal lines.
+# An /etc/fstab line of older versions (if any) is removed too — by exact match.
 unshare_library() {
     [ -f "$STATE/shares" ] || return 0
     grep -E "^([^ ]+ )?$1 " "$STATE/shares" | while read -r _a _b _line; do
         set -f
-        # shellcheck disable=SC2086 # строка — поля через пробел
+        # shellcheck disable=SC2086 # the line is space-separated fields
         set -- $_line
         set +f
         as_root umount "$2" 2>/dev/null || true
-        # shellcheck disable=SC2016 # $1 и $2 раскрывает внутренний sh
+        # shellcheck disable=SC2016 # the inner sh expands $1 and $2
         as_root sh -c 'if grep -qxF "$1" "$2"; then { grep -vxF "$1" "$2" || [ $? = 1 ]; } > "$2.new" && mv "$2.new" "$2"; fi' _ "$_line" "$FSTAB"
         # shellcheck disable=SC2016
         as_root sh -c '{ grep -vxF "$1" "$2" || [ $? = 1 ]; } > "$2.new" && mv "$2.new" "$2"' _ "$_a $_b $_line" "$STATE/shares"
@@ -175,7 +175,7 @@ do_status() {
     for _s in $SERVICES; do
         _n=$(find_existing "$_s") || exit 1
         if [ -z "$_n" ]; then
-            printf '%-12s нет\n' "$_s"
+            printf '%-12s none\n' "$_s"
         else
             _st=$(backend_status "$_n") || exit 1
             _a=""
@@ -186,42 +186,42 @@ do_status() {
 }
 
 do_remove() {
-    [ -n "$arg" ] || die 2 "remove: укажите службу"
+    [ -n "$arg" ] || die 2 "remove: name a service"
     deps_order "$arg" >/dev/null
     if [ "$UI_YES" = 1 ]; then
-        [ "$opt_confirm" = "$arg" ] || die 2 "remove: при --yes нужно --confirm=$arg"
+        [ "$opt_confirm" = "$arg" ] || die 2 "remove: --yes needs --confirm=$arg"
     else
-        _c=$(ui_input "Удалить службу $arg вместе с данными? Введите имя службы для подтверждения." "")
-        [ "$_c" = "$arg" ] || die 2 "remove: подтверждение не совпало"
+        _c=$(ui_input "Remove the service $arg with its data? Type the service name to confirm." "")
+        [ "$_c" = "$arg" ] || die 2 "remove: the confirmation does not match"
     fi
     _e=$(svc_env "$arg")
     backend_guard "$_e"
     case $arg in kiwix | core) unshare_library "$_e" ;; esac
     backend_destroy "$_e"
-    log "служба $arg ($_e) удалена"
+    log "service $arg ($_e) removed"
 }
 
 do_install() {
-    # Первый вопрос — язык приложения (для `add` — прежний из rustmad.toml).
+    # The first question is the application language (for `add` — the previous one from rustmad.toml).
     if [ "$cmd" = install ]; then
-        UI_LANG=$(ui_lang) || die 1 "отмена"
+        UI_LANG=$(ui_lang) || die 1 "cancelled"
         export UI_LANG
     fi
     if [ -n "$opt_services" ]; then
         _sel=$opt_services
     elif [ "$cmd" = add ]; then
-        [ -n "$arg" ] || die 2 "add: укажите службу"
+        [ -n "$arg" ] || die 2 "add: name a service"
         _sel=$arg
     else
-        _sel=$(ui_checklist "Выберите службы:" \
-            qdrant "векторная база (нужна ядру)" on \
-            kiwix "Kiwix: чтение ZIM" on \
-            sausagewiki "вики" on \
+        _sel=$(ui_checklist "Select services:" \
+            qdrant "vector database (the core needs it)" on \
+            kiwix "Kiwix: ZIM reading" on \
+            sausagewiki "wiki" on \
             core "rustmad-core + nginx" on \
-            llm "локальная LLM (ollama)" off)
+            llm "local LLM (ollama)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
-    [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "не выбрано ни одной службы"
+    [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "no service selected"
     _order=$(deps_order "$_sel") || exit 2
     case " $_order " in
         *" core "*)
@@ -229,8 +229,8 @@ do_install() {
                 case " $_order " in *" llm "*) opt_provider=local ;; esac
             fi
             if [ "$opt_provider" != local ] && [ -z "$opt_provider_url" ]; then
-                opt_provider_url=$(ui_input "URL провайдера LLM (OpenAI-совместимый):" "")
-                [ -n "$opt_provider_url" ] || die 2 "нужен --provider-url или --provider=local"
+                opt_provider_url=$(ui_input "LLM provider URL (OpenAI-compatible):" "")
+                [ -n "$opt_provider_url" ] || die 2 "--provider-url or --provider=local is required"
             fi
             ;;
     esac
@@ -238,15 +238,15 @@ do_install() {
     REPORT=""
     for _s in $_order; do
         _ex=$(find_existing "$_s") || exit 1
-        # --no-reuse: только своя среда rustmad-<svc> считается существующей.
+        # --no-reuse: only our own environment rustmad-<svc> counts as existing.
         [ "$opt_reuse" = 0 ] && [ "$_ex" != "$(svc_env "$_s")" ] && _ex=""
-        if [ -n "$_ex" ] && ui_yesno "Служба $_s уже есть ($_ex). Переиспользовать?" yes; then
+        if [ -n "$_ex" ] && ui_yesno "The service $_s already exists ($_ex). Reuse it?" yes; then
             ENV_NAME=$_ex
             _new=0
         else
             ENV_NAME=$(svc_env "$_s")
-            [ "$(backend_status "$ENV_NAME")" = absent ] || die 1 "среда $ENV_NAME уже есть: удалите её или переиспользуйте"
-            # Сборка ядра и модель LLM не помещаются в лимит Sylve 2 ГиБ — без лимитов.
+            [ "$(backend_status "$ENV_NAME")" = absent ] || die 1 "environment $ENV_NAME already exists: remove it or reuse it"
+            # The core build and the LLM model do not fit into the Sylve 2 GiB limit — no limits.
             case $_s in core | llm) SYLVE_LIMITS=false ;; *) SYLVE_LIMITS=true ;; esac
             export SYLVE_LIMITS
             backend_create "$ENV_NAME"
@@ -260,14 +260,14 @@ do_install() {
             sausagewiki) [ "$_new" = 1 ] && provision sausagewiki WIKI_ADDR="$_addr" ;;
             core) [ "$_new" = 1 ] && install_core ;;
         esac
-        REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo создана || echo переиспользована)")
+        REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
     done
     report
 }
 
-# install_core — rustmad.toml (мастер-копия у пользователя, 600), ядро, nginx, общая библиотека.
-# shellcheck disable=SC2034 # переменные адресов читает config_write (lib/config.sh)
+# install_core — rustmad.toml (master copy for the user, 600), the core, nginx, the shared library.
+# shellcheck disable=SC2034 # config_write (lib/config.sh) reads the address variables
 install_core() {
     QDRANT_URL=http://${ADDR_qdrant:?}:6333
     KIWIX_URL=""
@@ -284,11 +284,11 @@ install_core() {
     PROVIDER_MODEL=${opt_provider_model:-qwen3:8b}
     EMBED_MODEL=nomic-embed-text
     ZEROCLAW_URL=$opt_zeroclaw_url
-    # Токен — переменная оболочки без export: config_write её видит, дочерние процессы — нет.
+    # The token is a shell variable without export: config_write sees it, child processes do not.
     _zt=${ZEROCLAW_TOKEN:-}
     unset ZEROCLAW_TOKEN
     if [ -n "$ZEROCLAW_URL" ] && [ -z "$_zt" ]; then
-        _zt=$(ui_password "Токен ZeroClaw (пусто — без ассистента):")
+        _zt=$(ui_password "ZeroClaw token (empty — no assistant):")
     fi
     ZEROCLAW_TOKEN=$_zt
     mqtt_setup
@@ -296,8 +296,8 @@ install_core() {
     config_write "$CONF"
     provision rustmad-core CORE_TOML="$CONF"
     provision proxy KIWIX_ADDR="${_ka:-127.0.0.1}" WIKI_ADDR="${_wa:-127.0.0.1}"
-    # Библиотека — только в свой джейл Kiwix (журнал установщика). Прежний рабочий
-    # Kiwix не трогаем: строка fstab с чужим путём может остановить загрузку хоста.
+    # The library goes only into our own Kiwix jail (installer journal). A previous working
+    # Kiwix is not touched: an fstab line with a foreign path could stop the host boot.
     if [ -n "$_kv" ] && [ "$_kv" = "$(svc_env kiwix)" ] &&
         grep -qxF "$_kv" "$STATE/created" 2>/dev/null; then
         share_library "$ENV_NAME" "$_kv"
@@ -305,19 +305,19 @@ install_core() {
     return 0
 }
 
-# mqtt_setup — брокер MQTT для компонентов (--mqtt-host). Пароль: MQTT_PASSWORD, прежний
-# из rustmad.toml, диалог (без эха) или новый. Учётная запись в брокере — только с --mqtt-jail
-# или с «да» в диалоге (брокер общий: lib/components.sh, mqtt_account).
-# shellcheck disable=SC2034 # MQTT_HOST, MQTT_PORT читает config_write (lib/config.sh)
+# mqtt_setup — MQTT broker for components (--mqtt-host). Password: MQTT_PASSWORD, the previous one
+# from rustmad.toml, a dialog (no echo) or a new one. The broker account — only with --mqtt-jail
+# or a "yes" in the dialog (the broker is shared: lib/components.sh, mqtt_account).
+# shellcheck disable=SC2034 # config_write (lib/config.sh) reads MQTT_HOST, MQTT_PORT
 mqtt_setup() {
-    # Нет флага — прежний хост из rustmad.toml: повторная установка не стирает [mqtt].
+    # No flag — the previous host from rustmad.toml: a re-install does not erase [mqtt].
     MQTT_HOST=${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}
     [ -n "$MQTT_HOST" ] || return 0
     MQTT_PORT=$(sed -n '/^\[mqtt\]$/,/^\[/s/^port = \([0-9][0-9]*\)$/\1/p' "$CONF" 2>/dev/null)
     _mp=${MQTT_PASSWORD:-}
     unset MQTT_PASSWORD
     [ -n "$_mp" ] || _mp=$(_toml_sec_get "$CONF" mqtt password)
-    [ -n "$_mp" ] || _mp=$(ui_password "Пароль учётной записи MQTT rustmad (пусто — создать новый):")
+    [ -n "$_mp" ] || _mp=$(ui_password "Password of the rustmad MQTT account (empty — create a new one):")
     [ -n "$_mp" ] || _mp=$(openssl rand -hex 24)
     MQTT_PASSWORD=$_mp
     if [ -n "$opt_mqtt_jail" ]; then
@@ -325,18 +325,18 @@ mqtt_setup() {
         mqtt_account "$opt_mqtt_jail"
     else
         MQTT_CONFIRMED=0
-        _mj=$(ui_input "Джейл брокера Mosquitto (пусто — брокер не менять):" "")
+        _mj=$(ui_input "Mosquitto broker jail (empty — do not change the broker):" "")
         [ -z "$_mj" ] || mqtt_account "$_mj"
     fi
 }
 
 report() {
     _core=${ADDR_core:-}
-    printf '\nГотово. Службы:\n%s' "$REPORT"
+    printf '\nDone. Services:\n%s' "$REPORT"
     if [ -n "$_core" ]; then
-        printf '\nОткройте: https://rustmad.home  https://kiwix.home  https://wiki.home\n'
-        printf 'DNS: записи A rustmad.home, kiwix.home, wiki.home → %s\n' "$_core"
-        printf 'Конфигурация и токены: %s (права 600; значения не печатаются)\n' "$CONF"
+        printf '\nOpen: https://rustmad.home  https://kiwix.home  https://wiki.home\n'
+        printf 'DNS: A records rustmad.home, kiwix.home, wiki.home → %s\n' "$_core"
+        printf 'Configuration and tokens: %s (mode 600; values are not printed)\n' "$CONF"
     fi
 }
 

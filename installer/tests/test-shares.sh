@@ -1,7 +1,7 @@
 #!/bin/sh
-# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
-# deploy/host/rustmad-shares.sh: монтирование общей библиотеки при загрузке хоста.
-# Перед каждым mount — realpath источника и назначения: ссылка из джейла — отказ.
+# shellcheck disable=SC2016 # fake program bodies are in single quotes on purpose
+# deploy/host/rustmad-shares.sh: mounting the shared library at host boot.
+# Before each mount — realpath of the source and the destination: a link from the jail — refusal.
 . "$(dirname "$0")/lib.sh"
 REPO=$(cd "$INSTALLER/.." && pwd)
 J=$TMP/shares
@@ -11,7 +11,7 @@ rustmad-core rustmad-k2 /j/core/var/db/rustmad/library /j/k2/var/db/kiwix/shared
 rustmad-core rustmad-k3 /j/evil/var/db/rustmad/library /j/k3/var/db/kiwix/shared nullfs ro,late 0 0
 rustmad-core rustmad-k4 /j/core/var/db/rustmad/library /j/k4/var/db/kiwix/shared nullfs ro,late 0 0
 J
-# k2: назначение — ссылка; k3: источник — ссылка; k4: уже смонтировано.
+# k2: the destination is a link; k3: the source is a link; k4: already mounted.
 fake realpath 'case "$1" in /j/k2/*) echo /etc ;; /j/evil/*) echo /root ;; *) echo "$1" ;; esac'
 fake mount 'if [ "$1" = -p ]; then echo "/j/core/var/db/rustmad/library /j/k4/var/db/kiwix/shared nullfs ro 0 0"; else echo "mount $*" >> '"$TMP"'/mount.log; fi'
 fake logger 'echo "logger $*" >> '"$TMP"'/logger.log'

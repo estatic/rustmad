@@ -1,8 +1,8 @@
-// rustmad — окно импорта страниц из сети в библиотеку.
-// Чат показывает ссылку «Импортировать из сети (N)»; окно: слева ссылки с флажками,
-// справа сводка выбранной страницы, внизу «Отменить», «Импортировать»,
-// «Импортировать с мержем». Адреса страниц в браузере не отправляются на сервер:
-// только номер набора (`set`) и номера ссылок.
+// rustmad — dialog for importing web pages into the library.
+// The chat shows the link "Import from the web (N)"; the dialog: links with check boxes on the left,
+// the summary of the selected page on the right, at the bottom "Cancel", "Import",
+// "Import with merge". Page URLs are not sent from the browser to the server:
+// only the set id (`set`) and the link numbers.
 (function (root) {
   "use strict";
 
@@ -32,8 +32,8 @@
     return "@@js.t079@@ " + status;
   }
 
-  // Опрос итога: `done`; 4xx — `stop` (импорт забыт, например после перезапуска
-  // ядра); остальное — `retry`.
+  // Polling the result: `done`; 4xx — `stop` (the import is forgotten, for example after a core
+  // restart); anything else — `retry`.
   function pollDecision(status, body) {
     if (status === 200 && body && body.state === "done") return "done";
     if (status >= 400 && status < 500) return "stop";
@@ -59,7 +59,7 @@
     return;
   }
 
-  // ---------- Браузер ----------
+  // ---------- Browser ----------
 
   function token() {
     try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
@@ -265,7 +265,7 @@
     (first || cancel).focus();
   }
 
-  // Ссылка под ответом ассистента. `web` — поле ответа `/chat`.
+  // The link under the assistant answer. `web` is the field of the `/chat` response.
   function attach(container, web) {
     if (!web || typeof web.set !== "string" || !Array.isArray(web.results) || !web.results.length) return;
     var box = el("div", "chat-web");

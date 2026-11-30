@@ -1,12 +1,12 @@
 name = "terminal"
 title = "Terminal (IBM phosphor)"
-description = "Чёрный фон, зелёный фосфорный текст, моноширинный шрифт. Стиль терминалов IBM. Без логотипов и товарных знаков IBM."
+description = "Black background, green phosphor text, monospace font. IBM terminal style. No IBM logos or trademarks."
 author = "rustmad"
 default = true
 
-# Эффекты ЭЛТ (свечение, строки развёртки) включены, если нет prefers-reduced-motion.
-# Отключить: добавить атрибут data-no-crt на <html>.
+# CRT effects (glow, scan lines) are on unless prefers-reduced-motion is set.
+# To turn them off: add the attribute data-no-crt to <html>.
 effects = true
 
-# Шрифт: сейчас системный моноширинный стек (IBM Plex Mono → DejaVu Sans Mono → Courier New).
-# TODO: бандл IBM Plex Mono (SIL OFL 1.1) в этот каталог + файл лицензии. См. FONT.md.
+# Font: the system monospace stack for now (IBM Plex Mono → DejaVu Sans Mono → Courier New).
+# TODO: bundle IBM Plex Mono (SIL OFL 1.1) in this folder + the license file. See FONT.md.

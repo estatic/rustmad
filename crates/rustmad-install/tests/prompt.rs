@@ -14,8 +14,8 @@ fn run(input: &str, flags: &[&str]) -> (rustmad_install::answers::Answers, Strin
 
 #[test]
 fn asks_language_first_then_uses_it() {
-    // 2 = English; 2 = local; then Enter for every default; n = no wiki.
-    let (a, out) = run("2\n2\n\n\n\n\nn\n", &["--dir=/tmp/rm"]);
+    // 1 = English; 2 = local; then Enter for every default; n = no wiki.
+    let (a, out) = run("1\n2\n\n\n\n\nn\n", &["--dir=/tmp/rm"]);
     assert_eq!(a.lang, "en");
     assert_eq!(a.mode, Mode::Local);
     assert_eq!(a.provider_url, "http://localhost:11434");
@@ -66,7 +66,7 @@ fn bad_choice_is_asked_again() {
             "--no-assistant",
         ],
     );
-    assert_eq!(a.lang, "ru");
+    assert_eq!(a.lang, "en");
     assert_eq!(out.matches("Language").count(), 3, "{out}");
 }
 

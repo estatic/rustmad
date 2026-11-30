@@ -60,7 +60,7 @@ async fn spawn(name: &str, base: &str, open: bool) -> (String, Arc<Components>) 
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_ops_token(Some("ops-secret".into()))
         .with_allowed_hosts(vec!["rustmad.home".into()])

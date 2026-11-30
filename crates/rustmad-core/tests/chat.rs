@@ -26,7 +26,7 @@ fn base_state() -> AppState {
         Embedder::new(&cfg, "nomic-embed-text"),
     );
     // Токен rustmad задан: чат обязан работать без него (публичный).
-    AppState::new(Arc::new(search)).with_api_token(Some("secret".into()))
+    AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru).with_api_token(Some("secret".into()))
 }
 
 async fn spawn(state: AppState) -> String {
@@ -301,7 +301,7 @@ async fn chat_returns_sources_from_own_search_with_reader_links() {
         base_delay: std::time::Duration::from_millis(1),
     });
     let search = SearchService::new(QdrantClient::new(&qdrant.uri()), embedder);
-    let state = AppState::new(Arc::new(search))
+    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
         .with_library(Arc::new(LibraryService::new(&kiwix.uri())))
         .with_chat(Arc::new(ChatClient::new(&zc.uri, None, "assistant")));
     let app = spawn(state).await;

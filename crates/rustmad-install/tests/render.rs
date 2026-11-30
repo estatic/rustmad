@@ -37,7 +37,7 @@ fn args_parse_all_flags() {
 fn answers_defaults_with_yes() {
     let a = parse_args(&args(&["--yes", "--mode=local"])).unwrap();
     let ans = Answers::from_defaults(&a);
-    assert_eq!(ans.lang, "ru");
+    assert_eq!(ans.lang, "en");
     assert_eq!(ans.mode, Mode::Local);
     assert_eq!(ans.provider_url, "http://localhost:11434");
     assert!(ans.assistant && ans.wiki);

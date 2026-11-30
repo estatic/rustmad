@@ -6,7 +6,7 @@ license = "MIT"
 description = "rustmad component contract v1: manifest types, validation, MQTT topic helpers, presence, token layer, MCP server builder"
 
 [features]
-# Компонент-пример `hello` как библиотека (пример и приёмочный тест ядра).
+# The example component `hello` as a library (example and core acceptance test).
 example = []
 
 [dependencies]

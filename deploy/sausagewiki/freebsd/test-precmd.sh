@@ -1,19 +1,19 @@
 #!/bin/sh
-# Тест precmd rc-скрипта sausagewiki без FreeBSD: rc.subr и install — заглушки.
-# Запуск: sh deploy/sausagewiki/freebsd/test-precmd.sh
+# Test of the sausagewiki rc script precmd without FreeBSD: rc.subr and install are stubs.
+# Run: sh deploy/sausagewiki/freebsd/test-precmd.sh
 set -u
 here=$(dirname "$0")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 log="$tmp/install.log"
 
-# Скрипт без строк rc.subr: подключаем только переменные и функции.
+# The script without the rc.subr lines: only the variables and functions are loaded.
 sed -e '/^\. \/etc\/rc.subr/d' -e '/^run_rc_command/d' "$here/rc.d/sausagewiki" > "$tmp/rc"
 load_rc_config() { :; }
 install() { echo "install $*" >> "$log"; }
 
 fail=0
-check() { # имя, путь к базе, ожидается ли install -d
+check() { # name, database path, whether install -d is expected
     : > "$log"
     sausagewiki_db="$2"
     . "$tmp/rc"

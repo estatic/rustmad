@@ -1,5 +1,5 @@
 #!/bin/sh
-# config_write: rustmad.toml из адресов служб; токены создаются один раз и сохраняются.
+# config_write: rustmad.toml from the service addresses; tokens are created once and kept.
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/config.sh"
@@ -33,7 +33,7 @@ check "keeps_existing_tokens" "$(v api_token) $(v ops_token) $(v agent_ops_token
 check "keeps_zeroclaw_token" "$(v zeroclaw_token)" "zc-secret"
 check "updates_urls" "$(v qdrant_url)" "http://10.0.0.3:6333"
 
-# Раздел [mqtt]: есть MQTT_HOST — пишется; пароль сохраняется при повторе.
+# The [mqtt] section: with MQTT_HOST it is written; the password is kept on a repeat.
 export QDRANT_URL=http://10.0.0.3:6333 MQTT_HOST=10.10.0.151 MQTT_PASSWORD=mq-secret
 config_write "$f"
 mq() { sed -n '/^\[mqtt\]/,/^\[/p' "$f" | sed -n "s/^$1 = \(.*\)\$/\1/p"; }
@@ -46,7 +46,7 @@ MQTT_HOST=
 config_write "$f"
 check "no_mqtt_host_no_section" "$(grep -c '^\[mqtt\]' "$f")" "0"
 
-# Раздел [web]: есть WEB_URL — пишется; при повторе без WEB_URL адрес сохраняется.
+# The [web] section: with WEB_URL it is written; on a repeat without WEB_URL the address is kept.
 export QDRANT_URL=http://10.0.0.3:6333 WEB_URL=http://searx.home:8888
 config_write "$f"
 wb() { sed -n '/^\[web\]/,/^\[/p' "$f" | sed -n "s/^$1 = \(.*\)\$/\1/p"; }
@@ -62,23 +62,23 @@ WEB_URL='http://x"y'
 check "web_quote_exit_2" "$( (config_write "$TMP/w.toml") >/dev/null 2>&1; echo $?)" "2"
 WEB_URL=
 
-# Язык приложения: [ui] lang. Нет UI_LANG — прежний из файла, иначе ru.
+# Application language: [ui] lang. No UI_LANG — the previous one from the file, else en.
 uil() { sed -n '/^\[ui\]/,/^\[/p' "$f" | sed -n 's/^lang = "\(.*\)"$/\1/p'; }
 export UI_LANG=
 rm -f "$f"; config_write "$f"
-check "ui_lang_default_ru" "$(uil)" "ru"
-export UI_LANG=en
+check "ui_lang_default_en" "$(uil)" "en"
+export UI_LANG=ru
 config_write "$f"
-check "ui_lang_en" "$(uil)" "en"
+check "ui_lang_ru" "$(uil)" "ru"
 export UI_LANG=
 config_write "$f"
-check "ui_lang_kept" "$(uil)" "en"
+check "ui_lang_kept" "$(uil)" "ru"
 export UI_LANG=xx
 ( config_write "$f" ) 2>/dev/null && r=written || r=refused
 check "ui_lang_bad_refused" "$r" "refused"
 export UI_LANG=
 
-# --yes без --lang: язык не задаётся (остаётся прежний), с --lang — он.
+# --yes without --lang: the language is not set (the previous one stays); with --lang — that one.
 . "$INSTALLER_LIB/ui.sh"
 check "ui_lang_yes_keeps" "$(UI_YES=1 UI_LANG= ui_lang)" ""
 check "ui_lang_flag" "$(UI_YES=1 UI_LANG=de ui_lang)" "de"

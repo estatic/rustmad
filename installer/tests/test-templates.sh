@@ -1,8 +1,8 @@
 #!/bin/sh
-# shellcheck disable=SC2016 # тела поддельных программ — в одинарных кавычках намеренно
-# Шаблоны deploy/<svc>/freebsd/provision.sh: последовательность команд (программы поддельные).
-# Безопасность: на хосте ничего не пишется в корень джейла — все файловые операции
-# идут внутри джейла (jexec), файлы с хоста — через stdin (функция put).
+# shellcheck disable=SC2016 # fake program bodies are in single quotes on purpose
+# The templates deploy/<svc>/freebsd/provision.sh: the command sequence (programs are fakes).
+# Security: nothing is written into the jail root from the host — all file operations
+# run inside the jail (jexec), files from the host go through stdin (the put function).
 . "$(dirname "$0")/lib.sh"
 REPO=$(cd "$INSTALLER/.." && pwd)
 CALLS=$TMP/calls
@@ -12,9 +12,9 @@ for p in pkg install fetch tar git rm; do
     fake "$p" "echo \"$p \$*\" >> \"\$CALLS\""
 done
 fake git 'echo "git $*" >> "$CALLS"; echo archive-stream'
-# jexec: службы не запущены, пользователей нет. put (": put;") — stdin в $PUT/<путь>.
-# tar из конвейера (git archive | tar): сначала дочитать stdin, потом писать журнал —
-# иначе строка tar может опередить строку git (гонка, тест «core» плавал).
+# jexec: services are not running, users do not exist. put (": put;") — stdin into $PUT/<path>.
+# tar from a pipe (git archive | tar): first read stdin to the end, then write the log —
+# otherwise the tar line can overtake the git line (a race; the "core" test was flaky).
 fake jexec 'case "$*" in *" tar -xf - "*) cat > /dev/null ;; esac
 echo "jexec $*" >> "$CALLS"
 case "$*" in
@@ -36,13 +36,13 @@ in_order() {
     _last=0
     for _p; do
         _n=$(grep -nF -- "$_p" "$CALLS" | head -1 | cut -d: -f1)
-        [ -n "$_n" ] || { echo "нет: $_p"; return; }
-        [ "$_n" -gt "$_last" ] || { echo "порядок: $_p"; return; }
+        [ -n "$_n" ] || { echo "missing: $_p"; return; }
+        [ "$_n" -gt "$_last" ] || { echo "order: $_p"; return; }
         _last=$_n
     done
     echo yes
 }
-# Ни одна программа хоста (не jexec/pkg) не трогает файлы джейла.
+# No host program (other than jexec/pkg) touches the jail files.
 host_safe() { grep -v '^jexec \|^pkg \|^git ' "$CALLS" | grep -c . ; }
 put_of() { cat "$PUT$1" 2>/dev/null; }
 
@@ -90,7 +90,7 @@ case "$conf" in *"proxy_pass http://10.0.0.7:8080;"*"proxy_pass http://10.0.0.8:
 check "proxy_addrs_substituted" "$r" "yes"
 case "$conf" in *10.10.0.212* | *10.10.0.226*) r=no ;; *) r=yes ;; esac
 check "proxy_no_hardcoded_lan_ips" "$r" "yes"
-# Загрузка: предел частоты и одновременных потоков на IP (диск не заполнить параллельно).
+# Upload: a rate limit and a limit of parallel streams per IP (the disk cannot be filled in parallel).
 up=$(printf '%s\n' "$conf" | awk '/location = \/ops\/upload/ { f = 1 } f { print } f && /}/ { exit }')
 case "$up" in *"limit_req zone=upload"*"limit_conn upload_conn 2;"*) r=yes ;; *) r=no ;; esac
 check "proxy_upload_limited" "$r" "yes"

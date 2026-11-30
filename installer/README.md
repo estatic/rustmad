@@ -31,12 +31,12 @@ sh installer/install.sh remove kiwix --yes --confirm=kiwix
 | `--provider-url=`, `--provider-model=` | external LLM provider (OpenAI-compatible) |
 | `--zeroclaw-url=` | ZeroClaw address; the token only via `ZEROCLAW_TOKEN` in the environment or the dialog |
 | `--no-reuse` | do not reuse services found on the host; create new ones |
-| `--lang=ru\|en\|pl\|de` | application language (`[ui] lang`); without the flag — the first install question; with `--yes` — the previous value from `rustmad.toml`, else `ru`. pl and de show English texts for now |
+| `--lang=ru\|en\|pl\|de` | application language (`[ui] lang`); without the flag — the first install question; with `--yes` — the previous value from `rustmad.toml`, else `en`. pl and de show English texts for now |
 | `--yes`, `--confirm=<svc>` | no dialogs; removal with `--yes` needs `--confirm` |
 
 Exit codes: 0 — success, 1 — error, 2 — argument error, 3 — refused to protect data.
 
-The installer's own messages are in Russian for now (see the roadmap).
+The installer messages are in English.
 
 ## Services and dependencies
 

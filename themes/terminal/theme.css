@@ -1,11 +1,11 @@
-/* rustmad — тема "terminal". Стиль терминалов IBM: чёрный фон, зелёный фосфор.
-   Без логотипов и товарных знаков IBM. Токены вынесены в :root для смены темы. */
+/* rustmad — the "terminal" theme. IBM terminal style: black background, green phosphor.
+   No IBM logos or trademarks. Tokens are in :root for theme switching. */
 
 :root {
   --bg: #000000;
-  --fg: #4aff7a;          /* зелёный фосфор; контраст на чёрном > 10:1 (WCAG AA/AAA) */
-  --dim: #2fae53;         /* приглушённый зелёный; контраст > 4.5:1 */
-  --accent: #b6ffcb;      /* фокус/подсветка */
+  --fg: #4aff7a;          /* green phosphor; contrast on black > 10:1 (WCAG AA/AAA) */
+  --dim: #2fae53;         /* dimmed green; contrast > 4.5:1 */
+  --accent: #b6ffcb;      /* focus/highlight */
   --border: #1f7a3d;
   --sel-bg: var(--fg);
   --sel-fg: #000000;
@@ -53,7 +53,7 @@ button {
   background: transparent;
   border: 1px solid var(--border);
   padding: 0.5ch 1ch;
-  caret-color: var(--fg);          /* блочный курсор ввода */
+  caret-color: var(--fg);          /* block input cursor */
 }
 input[type="search"] { flex: 1; }
 input[type="search"]::placeholder { color: var(--dim); }
@@ -76,7 +76,7 @@ ol.results h2 { margin: 0 0 0.5ch; font-size: 1em; }
 .snippet { margin: 0; }
 .error { color: var(--accent); border: 1px solid var(--border); padding: 1ch; }
 
-/* Строка подсказок клавиш — закреплена внизу. */
+/* Key hint line — pinned to the bottom. */
 .hints {
   position: fixed;
   left: 0; right: 0; bottom: 0;
@@ -94,7 +94,7 @@ ol.results h2 { margin: 0 0 0.5ch; font-size: 1em; }
   border-radius: 2px;
 }
 
-/* --- Эффекты ЭЛТ (свечение, строки развёртки). Отключаемо и уважает reduced-motion. --- */
+/* --- CRT effects (glow, scan lines). Can be turned off; respects reduced-motion. --- */
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-no-crt]) body { text-shadow: 0 0 2px var(--dim); }
   :root:not([data-no-crt]) body::after {
@@ -112,7 +112,7 @@ ol.results h2 { margin: 0 0 0.5ch; font-size: 1em; }
   }
 }
 
-/* --- Модальная читалка (reader.js). Без JS не показывается. --- */
+/* --- Modal reader (reader.js). Not shown without JS. --- */
 .modal[hidden] { display: none; }
 .modal {
   position: fixed;
@@ -162,7 +162,7 @@ body.modal-open { overflow: hidden; }
 .search-tool > summary { cursor: pointer; color: var(--dim); }
 .search-tool[open] > summary { color: var(--accent); }
 
-/* --- B.4: строка ввода как в терминале --- */
+/* --- Input line like a terminal --- */
 :root { --prompt: "> "; }
 .chat-form { align-items: baseline; gap: 0; }
 .prompt::before, .chat-prompt::before { content: var(--prompt); color: var(--accent); white-space: pre; }
@@ -177,7 +177,7 @@ body.modal-open { overflow: hidden; }
   caret-shape: block;
 }
 .chat-form:focus-within { outline: 1px dashed var(--border); outline-offset: 2px; }
-/* Кнопка — для мыши и читалок экрана; Enter работает и без неё. */
+/* The button is for the mouse and screen readers; Enter works without it. */
 .term-submit { margin-left: 1ch; }
 .term-cursor {
   display: inline-block;
@@ -194,8 +194,8 @@ body.modal-open { overflow: hidden; }
 .chat-sources { margin: 0 0 1em 2ch; color: var(--dim); }
 .chat-sources ol { margin: .25em 0 0; padding-left: 3ch; }
 
-/* --- B.5: экран из двух половин (чат | результаты), обе ленты как `tail` --- */
-/* Страницы управления: таблицы и формы — шире текста. */
+/* --- Two-half screen (chat | results), both feeds like `tail` --- */
+/* Operations pages: tables and forms are wider than text. */
 table.files { width: 100%; border-collapse: collapse; }
 table.files th, table.files td { text-align: left; padding: 0.25ch 1ch; vertical-align: top; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 3ch; align-items: start; }
@@ -220,7 +220,7 @@ table.files th, table.files td { text-align: left; padding: 0.25ch 1ch; vertical
   .chat-log, .sources-log { height: auto; max-height: 50vh; }
 }
 
-/* --- Markdown в ответах ассистента --- */
+/* --- Markdown in assistant answers --- */
 .chat-msg .md { display: block; white-space: normal; }
 .md p { margin: 0 0 .5em; }
 .md ul, .md ol { margin: 0 0 .5em; padding-left: 3ch; }
@@ -228,12 +228,12 @@ table.files th, table.files td { text-align: left; padding: 0.25ch 1ch; vertical
 .md em { font-style: italic; }
 .md code { color: var(--accent); }
 .md pre { margin: 0 0 .5em; padding: .5em 1ch; border: 1px solid var(--border); overflow-x: auto; white-space: pre; }
-/* Полные аргументы ожидающего действия: всё видно, длинное — с прокруткой. */
+/* Full arguments of a pending action: everything visible, long ones scroll. */
 .pending-details { margin: .25em 0; padding: .25em 1ch; border: 1px solid var(--border); max-height: 20em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Меню управления (C.2): пункты в строку, как меню терминальной программы. */
+/* Operations menu: items in a row, like the menu of a terminal program. */
 .menu ul { list-style: none; padding: 0; margin: 1ch 0; display: flex; flex-wrap: wrap; gap: 0 2ch; }
-/* v3 F.1: меню в шапке — видно без прокрутки. */
+/* Menu in the header — visible without scrolling. */
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 3ch; }
 header .menu ul { margin: 0.5ch 0; }
 .menu a[accesskey]::after { content: " [" attr(accesskey) "]"; color: var(--dim); }
@@ -247,31 +247,31 @@ header .menu ul { margin: 0.5ch 0; }
 .chat-sources-weak { margin-top: .25em; }
 .chat-sources-weak > summary { cursor: pointer; color: var(--dim); }
 
-/* Каталог курированных тем (D.2) */
+/* Catalog of curated topics */
 .catalog section { margin: 1em 0; }
 .catalog-topics { list-style: none; padding-left: 0; }
 .catalog-topics > li { margin: .5em 0; }
 .catalog-refs, .reader-refs ol { margin: .2em 0 0 1.5em; font-size: .9em; color: var(--dim); }
 .reader-refs { margin-top: 1em; border-top: 1px dashed var(--dim); }
 
-/* v3 F.1b: скрытые разделы оболочки не показывать никогда. */
+/* Hidden shell sections are never shown. */
 [hidden] { display: none !important; }
 
-/* v3 F.2: группы настроек и пояснения. */
+/* Setting groups and explanations. */
 fieldset { border: 1px solid var(--dim); margin: 1ch 0; padding: 0.5ch 2ch 1ch; }
 legend { padding: 0 1ch; }
 .hint { color: var(--dim); margin: 0.5ch 0; }
 
-/* Индикатор прогресса индексации. */
+/* Indexing progress indicator. */
 progress { width: 100%; max-width: 40ch; }
 .progress-text { color: var(--dim); }
 
-/* Текущая страница в меню. */
+/* The current page in the menu. */
 .menu a[aria-current="page"] { background: var(--fg); color: var(--bg); text-decoration: none; }
-/* Пункт компонента, который сейчас недоступен (offline или статус неизвестен). */
+/* A component item that is unavailable now (offline or status unknown). */
 .menu a.menu-off { color: var(--dim); text-decoration: line-through; }
 
-/* Импорт из сети: ссылка под ответом и окно выбора страниц. */
+/* Web import: the link under the answer and the page selection dialog. */
 .chat-web { margin: 0 0 1em 2ch; }
 .chat-web-link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
 .chat-web-status { color: var(--dim); white-space: pre-wrap; }

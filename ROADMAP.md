@@ -24,9 +24,9 @@
 ## Interface and languages
 
 - ✅ Keyboard-first UI, themes, split chat/sources screen, Markdown answers
-- ✅ Application language setting (`[ui] lang`): Russian, English; change through the assistant
+- ✅ Application language setting (`[ui] lang`): English (default), Russian; change through the assistant
 - 📋 Polish and German translations (the mechanism is ready)
-- 📋 FreeBSD installer messages in English
+- ✅ FreeBSD installer messages in English
 
 ## Deployment
 

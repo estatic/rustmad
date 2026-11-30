@@ -1,4 +1,4 @@
-// Тесты логики окна импорта из сети (static/web-import.js). Запуск: node --test.
+// Tests of the web import dialog logic (static/web-import.js), with the Russian catalog. Run: node --test.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");

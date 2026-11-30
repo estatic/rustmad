@@ -1,8 +1,8 @@
 #!/bin/sh
-# Самоподписанный сертификат для proxy (PLAN-v2 E.2): одно имя на сертификат не нужно —
-# SAN покрывает все домены. Ключ не покидает джейл.
-# Запуск в джейле: sh gen-cert.sh [каталог] [дней]
-# Повторный запуск не трогает готовый сертификат (удалите файлы, чтобы выпустить новый).
+# Self-signed certificate for the proxy: no need for one name per certificate —
+# SAN covers all domains. The key never leaves the jail.
+# Run in the jail: sh gen-cert.sh [folder] [days]
+# A re-run does not touch an existing certificate (delete the files to issue a new one).
 set -eu
 dir=${1:-/usr/local/etc/nginx/tls}
 days=${2:-825}

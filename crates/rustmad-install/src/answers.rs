@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-pub const LANGS: [&str; 4] = ["ru", "en", "pl", "de"];
+pub const LANGS: [&str; 4] = ["en", "ru", "pl", "de"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -116,7 +116,7 @@ impl Answers {
     pub fn from_defaults(f: &Flags) -> Answers {
         let mode = f.mode.unwrap_or(Mode::Docker);
         Answers {
-            lang: f.lang.clone().unwrap_or_else(|| "ru".into()),
+            lang: f.lang.clone().unwrap_or_else(|| "en".into()),
             mode,
             dir: f.dir.clone().unwrap_or_else(default_dir),
             provider_url: f

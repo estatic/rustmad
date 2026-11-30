@@ -1,5 +1,5 @@
-# Общая обвязка тестов установщика: временный каталог, поддельные программы, проверки.
-# Подключение: . "$(dirname "$0")/lib.sh"
+# Shared harness of the installer tests: temporary folder, fake programs, checks.
+# Use: . "$(dirname "$0")/lib.sh"
 set -u
 TESTS=$(cd "$(dirname "$0")" && pwd)
 INSTALLER=$(cd "$TESTS/.." && pwd)
@@ -15,7 +15,7 @@ export RUSTMAD_STATE_DIR="$TMP/state"
 export RUSTMAD_AS_ROOT=""
 fail=0
 
-# check <имя> <получено> <ожидается>
+# check <name> <got> <expected>
 check() {
     if [ "$2" = "$3" ]; then
         echo "ok   $1"
@@ -25,7 +25,7 @@ check() {
     fi
 }
 
-# fake <программа> <тело sh> — поддельная программа в PATH.
+# fake <program> <sh body> — a fake program in PATH.
 fake() {
     _name=$1
     shift

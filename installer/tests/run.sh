@@ -1,5 +1,5 @@
 #!/bin/sh
-# Все тесты установщика: sh installer/tests/run.sh
+# All installer tests: sh installer/tests/run.sh
 here=$(cd "$(dirname "$0")" && pwd)
 rc=0
 for t in "$here"/test-*.sh; do

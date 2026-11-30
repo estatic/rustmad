@@ -13,12 +13,12 @@ fn no_env(_: &str) -> Option<String> {
 fn loads_config_from_toml() {
     let cfg = Config::load_with_env(&example_path(), no_env).unwrap();
 
-    assert_eq!(cfg.qdrant_url, "http://10.10.0.119:6333");
-    assert_eq!(cfg.kiwix_url, "http://kiwix.home:8080");
-    assert_eq!(cfg.wiki_url, "http://wiki.home:8081");
+    assert_eq!(cfg.qdrant_url, "http://localhost:6333");
+    assert_eq!(cfg.kiwix_url, "http://localhost:8080");
+    assert_eq!(cfg.wiki_url, "http://localhost:8081");
     assert_eq!(cfg.embed_model, "nomic-embed-text");
-    assert_eq!(cfg.provider.base_url, "http://10.10.0.143:11434");
-    assert_eq!(cfg.provider.model, "llama3.1");
+    assert_eq!(cfg.provider.base_url, "http://localhost:11434");
+    assert_eq!(cfg.provider.model, "qwen3:8b");
     assert_eq!(cfg.provider.api_key, None);
 }
 
@@ -34,7 +34,7 @@ fn env_overrides_toml_values() {
 
     assert_eq!(cfg.qdrant_url, "http://127.0.0.1:6333");
     assert_eq!(cfg.provider.api_key.as_deref(), Some("secret"));
-    assert_eq!(cfg.kiwix_url, "http://kiwix.home:8080");
+    assert_eq!(cfg.kiwix_url, "http://localhost:8080");
 }
 
 #[test]

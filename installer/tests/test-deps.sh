@@ -1,5 +1,5 @@
 #!/bin/sh
-# Граф зависимостей служб: порядок установки.
+# Service dependency graph: install order.
 . "$(dirname "$0")/lib.sh"
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/deps.sh"
@@ -11,7 +11,7 @@ check "no_duplicates" "$(deps_order qdrant core qdrant)" "qdrant core"
 check "alone" "$(deps_order kiwix)" "kiwix"
 check "unknown_service_exit_2" "$( (deps_order core redis) >/dev/null 2>&1; echo $?)" "2"
 msg=$( (deps_order redis) 2>&1)
-case "$msg" in *"неизвестная служба: redis (есть: qdrant llm kiwix sausagewiki core)"*) r=yes ;; *) r="$msg" ;; esac
+case "$msg" in *"unknown service: redis (available: qdrant llm kiwix sausagewiki core)"*) r=yes ;; *) r="$msg" ;; esac
 check "unknown_service_message" "$r" "yes"
 check "comma_list" "$(deps_order "kiwix,core")" "qdrant kiwix core"
 finish

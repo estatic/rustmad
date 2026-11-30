@@ -1,16 +1,16 @@
 #!/bin/sh
-# kiwix-sync (rustmad v3 G.4): книги из общего каталога библиотеки rustmad → library.xml Kiwix.
-# Каталог rustmad смонтирован в джейл Kiwix (nullfs, только чтение). kiwix-serve запущен
-# с --monitorLibrary и сам подхватывает изменения library.xml.
-# Регистрирует штатный kiwix-manage: он пишет полные метаданные книги.
-# Книга, имя файла которой уже есть в library.xml (в любом каталоге), пропускается.
-# Имена сравниваются после раскодирования XML: kiwix-manage (pugixml) экранирует
-# только & < ", а ' и > пишет как есть.
-# Книга, которую kiwix-manage не принял (битый ZIM), записана в $KIWIX_SYNC_FAILED
-# («размер:mtime имя»): одно сообщение, новая попытка — когда файл изменится.
-# Книга из общего каталога, файла которой больше нет (удалён в rustmad), убирается
-# из library.xml. Книги из других каталогов не трогаются.
-# Запуск из cron джейла Kiwix раз в минуту:
+# kiwix-sync: books from the shared rustmad library folder → Kiwix library.xml.
+# The rustmad folder is mounted into the Kiwix jail (nullfs, read only). kiwix-serve runs
+# with --monitorLibrary and picks up library.xml changes itself.
+# The standard kiwix-manage registers books: it writes the full book metadata.
+# A book whose file name is already in library.xml (in any folder) is skipped.
+# Names are compared after XML decoding: kiwix-manage (pugixml) escapes
+# only & < ", and writes ' and > as is.
+# A book kiwix-manage did not accept (broken ZIM) is recorded in $KIWIX_SYNC_FAILED
+# ("size:mtime name"): one message; a new try when the file changes.
+# A book from the shared folder whose file is gone (deleted in rustmad) is removed
+# from library.xml. Books from other folders are not touched.
+# Run from the Kiwix jail cron once a minute:
 #   * * * * * kiwix /usr/local/libexec/kiwix-sync.sh
 set -u
 lib=${KIWIX_LIBRARY:-/var/db/kiwix/library.xml}
@@ -19,9 +19,9 @@ manage=${KIWIX_MANAGE:-kiwix-manage}
 failed=${KIWIX_SYNC_FAILED:-/var/db/kiwix/sync-failed}
 added=0
 removed=0
-# Общий каталог не смонтирован — не трогать library.xml: иначе все книги «пропали».
+# The shared folder is not mounted — do not touch library.xml: otherwise all books "vanish".
 [ -d "$dir" ] || exit 0
-# Атрибуты library.xml экранированы (&amp; и др.); имена файлов — нет.
+# library.xml attributes are escaped (&amp; and others); file names are not.
 xml_unescape() { printf '%s' "$1" | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e "s/&#39;/'/g" -e 's/&amp;/\&/g'; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/kiwix-sync.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
@@ -31,7 +31,7 @@ names=$work/names
 : > "$names"
 if [ -f "$lib" ]; then
     base=$(dirname "$lib")
-    # Пары «id путь» из записей <book id="…" path="…">; путь — относительно library.xml.
+    # Pairs "id path" from the entries <book id="…" path="…">; the path is relative to library.xml.
     sed -n 's/.*<book id="\([^"]*\)" path="\([^"]*\)".*/\1 \2/p' "$lib" > "$pairs"
     while read -r id path; do
         path=$(xml_unescape "$path")
@@ -46,8 +46,8 @@ if [ -f "$lib" ]; then
         fi
     done < "$pairs"
 fi
-# Подпись файла: размер и время изменения. GNU stat -c (тесты) первым: GNU stat -f —
-# статус файловой системы и не падает; на FreeBSD -c падает, работает stat -f.
+# File signature: size and modification time. GNU stat -c (tests) first: GNU stat -f gives
+# the file system status and does not fail; on FreeBSD -c fails and stat -f works.
 sig() { stat -c '%s:%Y' "$1" 2>/dev/null || stat -f '%z:%m' "$1"; }
 : > "$work/failed"
 for f in "$dir"/*.zim; do
@@ -66,7 +66,7 @@ for f in "$dir"/*.zim; do
         echo "$line" >> "$work/failed"
     fi
 done
-# Только неудачи этого прохода: удалённые и принятые файлы уходят из списка.
+# Only the failures of this pass: deleted and accepted files leave the list.
 cat "$work/failed" > "$failed" 2>/dev/null || echo "kiwix-sync: cannot write $failed" >&2
 [ "$removed" -gt 0 ] && echo "kiwix-sync: removed $removed book(s)"
 [ "$added" -gt 0 ] && echo "kiwix-sync: added $added book(s)"

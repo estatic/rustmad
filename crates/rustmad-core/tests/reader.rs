@@ -37,7 +37,7 @@ async fn spawn(library: Option<LibraryService>) -> String {
         Embedder::new(&cfg, "e"),
     );
     // Токен задан: читалка обязана быть публичной (как библиотека).
-    let mut state = AppState::new(Arc::new(search)).with_api_token(Some("secret".into()));
+    let mut state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru).with_api_token(Some("secret".into()));
     if let Some(l) = library {
         state = state.with_library(Arc::new(l));
     }
@@ -171,7 +171,7 @@ async fn spawn_wiki(wiki: Option<WikiReader>) -> String {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let mut state = AppState::new(Arc::new(search)).with_api_token(Some("secret".into()));
+    let mut state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru).with_api_token(Some("secret".into()));
     if let Some(w) = wiki {
         state = state.with_wiki_reader(Arc::new(w));
     }

@@ -75,7 +75,7 @@ async fn spawn(name: &str, with_components: bool) -> String {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let mut state = AppState::new(Arc::new(search));
+    let mut state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru);
     if with_components {
         state = state.with_components(Arc::new(Components::new(r)));
     }

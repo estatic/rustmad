@@ -1,9 +1,9 @@
-# rustmad-core в джейле. Скопируй в /usr/local/etc/rustmad/rustmad.toml
-# (владелец root, группа rustmad, права 640) и поправь адреса.
+# rustmad-core in a jail. Copy to /usr/local/etc/rustmad/rustmad.toml
+# (owner root, group rustmad, mode 640) and adjust the addresses.
 
-listen = "<IP джейла>:8090"           # наружу — только с api_token
-allowed_hosts = ["<IP джейла>", "rustmad.home"] # Host, который принимает ядро; proxy передаёт rustmad.home
-api_token = "<openssl rand -hex 32>"   # без токена API открыт всем в LAN
+listen = "<jail IP>:8090"           # outside access — only with api_token
+allowed_hosts = ["<jail IP>", "rustmad.home"] # Host values the core accepts; the proxy sends rustmad.home
+api_token = "<openssl rand -hex 32>"   # without a token the API is open to everyone on the LAN
 library_dir = "/var/db/rustmad/library"
 
 qdrant_url = "http://<IP qdrant>:6333"
@@ -12,5 +12,5 @@ wiki_url = "http://<IP sausagewiki>:8080"
 embed_model = "nomic-embed-text"
 
 [provider]
-base_url = "http://<IP провайдера>:11434"
+base_url = "http://<provider IP>:11434"
 model = "llama3.1"

@@ -1,9 +1,9 @@
-# Общие функции установщика rustmad. POSIX sh (FreeBSD /bin/sh).
+# Shared functions of the rustmad installer. POSIX sh (FreeBSD /bin/sh).
 
-# log <текст> — сообщение в stderr.
+# log <text> — a message to stderr.
 log() { printf '%s\n' "$*" >&2; }
 
-# die <код> <текст> — ошибка и выход.
+# die <code> <text> — an error and exit.
 die() {
     _code=$1
     shift
@@ -11,8 +11,8 @@ die() {
     exit "$_code"
 }
 
-# as_root <команда...> — с правами root: doas, если не root.
-# RUSTMAD_AS_ROOT задан — его значение (пусто — без повышения; для тестов).
+# as_root <command...> — with root rights: doas if not root.
+# RUSTMAD_AS_ROOT set — its value (empty — no elevation; for tests).
 as_root() {
     if [ -n "${RUSTMAD_AS_ROOT+x}" ]; then
         if [ -n "$RUSTMAD_AS_ROOT" ]; then
@@ -27,8 +27,8 @@ as_root() {
     fi
 }
 
-# json_get <ключ> < json — значение первого поля "ключ" (строка, число, true/false/null).
-# Нет поля — код 1. Без jq: на хосте его нет.
+# json_get <key> < json — the value of the first field "key" (string, number, true/false/null).
+# No field — code 1. No jq: the host does not have it.
 json_get() {
     awk -v k="$1" '
     BEGIN { RS = "\001"; found = 0 }

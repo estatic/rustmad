@@ -1,5 +1,5 @@
-// rustmad — модальная читалка. Ссылка `a[data-reader]` открывает статью в оверлее.
-// Без JS ссылка ведёт на `/reader?...` как на обычную страницу.
+// rustmad — modal reader. A link `a[data-reader]` opens the article in an overlay.
+// Without JS the link leads to `/reader?...` as a normal page.
 (function () {
   "use strict";
 
@@ -18,7 +18,7 @@
   }
 
   function show(html) {
-    // Фрагмент собирает сервер: текст статьи уже экранирован.
+    // The server builds the fragment: the article text is already escaped.
     body.innerHTML = html;
     body.scrollTop = 0;
   }
@@ -65,7 +65,7 @@
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     var a = e.target.closest && e.target.closest("a[data-reader]");
     if (!a) return;
-    // Только свой эндпоинт читалки: его фрагмент безопасен для innerHTML.
+    // Only our own reader endpoint: its fragment is safe for innerHTML.
     var href = a.getAttribute("href") || "";
     if (!/^\/reader(\/wiki|\/translation|\/file)?\?/.test(href)) return;
     e.preventDefault();
@@ -73,12 +73,12 @@
   });
 
   closeBtn.addEventListener("click", close);
-  // Клик по фону (вне окна) закрывает читалку.
+  // A click on the backdrop (outside the window) closes the reader.
   modal.addEventListener("click", function (e) {
     if (e.target === modal) close();
   });
 
-  // Фаза перехвата на window: пока модалка открыта, keys.js клавиш не получает.
+  // Capture phase on window: while the modal is open, keys.js gets no keys.
   window.addEventListener(
     "keydown",
     function (e) {
