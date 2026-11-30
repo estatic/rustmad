@@ -206,7 +206,8 @@ async function startMap() {
     const r = await fetch(`/c/maps/public/style/dark?lang=${encodeURIComponent(LANG)}`);
     if (!r.ok) throw new Error("style");
     const style = absolute(await r.json());
-    map = new maplibregl.Map({ container: "map", style, center: [10, 50], zoom: 3, attributionControl: false });
+    // hash: the view is kept in the address (#zoom/lat/lon), so a reload or a link keeps it.
+    map = new maplibregl.Map({ container: "map", style, center: [10, 50], zoom: 3, hash: true, attributionControl: false });
     map.addControl(new maplibregl.NavigationControl());
     map.addControl(new maplibregl.AttributionControl({ customAttribution: "© OpenStreetMap contributors, VersaTiles" }));
   } catch (_) {

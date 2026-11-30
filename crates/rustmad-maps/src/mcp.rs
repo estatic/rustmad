@@ -138,10 +138,10 @@ fn job_line(s: &AppState) -> String {
         JobState::Done => "done".into(),
         JobState::Failed(r) => format!("failed: {r}"),
     };
-    let eta = p
-        .eta_secs
-        .map(|e| format!(", about {e} s left"))
-        .unwrap_or_default();
+    let eta = match (&snap.state, p.eta_secs) {
+        (JobState::Running, Some(e)) => format!(", about {e} s left"),
+        _ => String::new(),
+    };
     format!(
         "{state}; regions {}/{}; {:.0} %{eta}",
         p.regions_done, p.regions_total, p.percent

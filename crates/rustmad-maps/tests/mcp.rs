@@ -75,3 +75,28 @@ async fn select_rejects_bad_zoom() {
         .await;
     assert_eq!(r["result"]["isError"], json!(true), "{r}");
 }
+
+#[tokio::test]
+async fn job_line_has_no_time_left_when_done() {
+    let s = serve(false).await;
+    s.mcp(
+        "tools/call",
+        json!({"name": "select", "arguments": {"regions": ["monaco"], "max_zoom": 12}}),
+    )
+    .await;
+    s.mcp("tools/call", json!({"name": "download", "arguments": {}}))
+        .await;
+    let mut line = String::new();
+    for _ in 0..100 {
+        line = text(
+            &s.mcp("tools/call", json!({"name": "job", "arguments": {}}))
+                .await,
+        );
+        if line.starts_with("done") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(line.starts_with("done"), "{line}");
+    assert!(!line.contains("left"), "{line}");
+}
