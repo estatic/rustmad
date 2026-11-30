@@ -43,6 +43,10 @@ Before you start: wait until no indexing job runs (a running job fails with "ind
 4. A failure in the middle (disconnect, restart): run the same command again.
    The migration resumes where it stopped. The `MIGRATING` flag stays until the next run.
    To give up the migration, delete `<dir>/MIGRATING` — writes to Qdrant are allowed again.
+5. Progress: the log gets a line at every whole percent, with the time left
+   (`migrate-index: library: 37% (3119000/8429621), about 2 h 10 min left`). The file
+   `<dir>/migrate.progress.json` holds the same numbers; the core shows them on the Status page
+   under "Background tasks" (no update for 10 min → "stalled").
 
 ### Report
 

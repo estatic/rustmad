@@ -26,6 +26,7 @@
 - ✅ Keyboard-first UI, themes, split chat/sources screen, Markdown answers
 - ✅ Application language setting (`[ui] lang`): English (default), Russian; change through the assistant
 - 📋 Polish and German translations (the mechanism is ready)
+- ✅ Background tasks on the Status page: indexing, curation, translation, component downloads, index migration — progress bar, percent, time left (also for the assistant: `ops_jobs`)
 - ✅ FreeBSD installer messages in English
 
 ## Deployment

@@ -96,6 +96,7 @@ Both assistants run in ZeroClaw. Write in any language; the assistant answers in
 | Books in the library | `Which books are in the library?` |
 | Index one book | `Index the physics book.` / `Index wikipedia_en_100_mini.` |
 | Re-index everything | `Re-index all books in the library.` (slow: hours on large libraries) |
+| Background tasks | `What is running in the background?` |
 | Job progress | `What is the status of job 7f013788-…?` |
 | Curate wiki topics | `Write wiki pages for the topics: electric current, Ohm's law, capacitor.` |
 | Rebuild existing topics | `Rebuild the wiki page "Ohm's law" from the library.` |
