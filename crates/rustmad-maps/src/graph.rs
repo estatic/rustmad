@@ -309,3 +309,127 @@ pub fn build(
     progress(1.0);
     g
 }
+
+// --- Storage: `<dir>/graph/` — `graph.json` (format version, sizes) and little-endian arrays.
+
+pub const FORMAT_VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Meta {
+    version: u32,
+    nodes: usize,
+    arcs: usize,
+    geom: usize,
+}
+
+fn put<T: Copy>(
+    dir: &std::path::Path,
+    name: &str,
+    v: &[T],
+    to: fn(T) -> Vec<u8>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::io::BufWriter::new(std::fs::File::create(dir.join(name))?);
+    for x in v {
+        f.write_all(&to(*x))?;
+    }
+    f.flush()
+}
+
+fn get<T>(
+    dir: &std::path::Path,
+    name: &str,
+    n: usize,
+    size: usize,
+    from: fn(&[u8]) -> T,
+) -> std::io::Result<Vec<T>> {
+    let raw = std::fs::read(dir.join(name))?;
+    if raw.len() != n * size {
+        return Err(std::io::Error::other(format!(
+            "{name}: {} bytes, want {}",
+            raw.len(),
+            n * size
+        )));
+    }
+    Ok(raw.chunks_exact(size).map(from).collect())
+}
+
+fn f32s(b: &[u8]) -> f32 {
+    f32::from_le_bytes(b.try_into().unwrap())
+}
+fn u32s(b: &[u8]) -> u32 {
+    u32::from_le_bytes(b.try_into().unwrap())
+}
+
+/// Write the graph and its contraction order into `<dir>/graph` (via `graph.new`, then swap).
+pub fn save(g: &RoadGraph, order: &[u32], dir: &std::path::Path) -> std::io::Result<()> {
+    let tmp = dir.join("graph.new");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    let f = |x: f32| x.to_le_bytes().to_vec();
+    let u = |x: u32| x.to_le_bytes().to_vec();
+    let b = |x: u8| vec![x];
+    put(&tmp, "node_lat.bin", &g.node_lat, f)?;
+    put(&tmp, "node_lon.bin", &g.node_lon, f)?;
+    put(&tmp, "first_out.bin", &g.first_out, u)?;
+    put(&tmp, "head.bin", &g.head, u)?;
+    put(&tmp, "arc_len.bin", &g.arc_len_m, u)?;
+    put(&tmp, "arc_class.bin", &g.arc_class, b)?;
+    put(&tmp, "arc_flags.bin", &g.arc_flags, b)?;
+    put(&tmp, "arc_speed.bin", &g.arc_speed, b)?;
+    put(&tmp, "arc_geom_first.bin", &g.arc_geom_first, u)?;
+    put(&tmp, "geom_lat.bin", &g.geom_lat, f)?;
+    put(&tmp, "geom_lon.bin", &g.geom_lon, f)?;
+    put(&tmp, "order.bin", order, u)?;
+    let meta = Meta {
+        version: FORMAT_VERSION,
+        nodes: g.node_count(),
+        arcs: g.head.len(),
+        geom: g.geom_lat.len(),
+    };
+    std::fs::write(
+        tmp.join("graph.json"),
+        serde_json::to_vec(&meta).map_err(std::io::Error::other)?,
+    )?;
+    let live = dir.join("graph");
+    let old = dir.join("graph.old");
+    let _ = std::fs::remove_dir_all(&old);
+    if live.exists() {
+        std::fs::rename(&live, &old)?;
+    }
+    std::fs::rename(&tmp, &live)?;
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
+/// Read `<dir>/graph`; any missing, old or broken file is an error ("routing not ready").
+pub fn load(dir: &std::path::Path) -> std::io::Result<(RoadGraph, Vec<u32>)> {
+    let d = dir.join("graph");
+    let meta: Meta = serde_json::from_slice(&std::fs::read(d.join("graph.json"))?)
+        .map_err(std::io::Error::other)?;
+    if meta.version != FORMAT_VERSION {
+        return Err(std::io::Error::other(format!(
+            "graph format {} (want {FORMAT_VERSION})",
+            meta.version
+        )));
+    }
+    let (n, a, m) = (meta.nodes, meta.arcs, meta.geom);
+    let g = RoadGraph {
+        node_lat: get(&d, "node_lat.bin", n, 4, f32s)?,
+        node_lon: get(&d, "node_lon.bin", n, 4, f32s)?,
+        first_out: get(&d, "first_out.bin", n + 1, 4, u32s)?,
+        head: get(&d, "head.bin", a, 4, u32s)?,
+        arc_len_m: get(&d, "arc_len.bin", a, 4, u32s)?,
+        arc_class: get(&d, "arc_class.bin", a, 1, |b| b[0])?,
+        arc_flags: get(&d, "arc_flags.bin", a, 1, |b| b[0])?,
+        arc_speed: get(&d, "arc_speed.bin", a, 1, |b| b[0])?,
+        arc_geom_first: get(&d, "arc_geom_first.bin", a + 1, 4, u32s)?,
+        geom_lat: get(&d, "geom_lat.bin", m, 4, f32s)?,
+        geom_lon: get(&d, "geom_lon.bin", m, 4, f32s)?,
+    };
+    let order = get(&d, "order.bin", n, 4, u32s)?;
+    if g.head.iter().any(|&h| h as usize >= n) || g.first_out.last().copied() != Some(a as u32) {
+        return Err(std::io::Error::other("graph arrays do not match"));
+    }
+    Ok((g, order))
+}

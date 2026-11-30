@@ -11,6 +11,7 @@ pub mod http;
 pub mod job;
 pub mod manifest;
 pub mod mcp;
+pub mod pbf;
 pub mod progress;
 pub mod selection;
 pub mod tiles;

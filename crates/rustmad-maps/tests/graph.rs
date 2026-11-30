@@ -156,3 +156,68 @@ fn missing_coordinates_cut_the_way() {
     );
     assert_eq!(arcs(&g), 2, "only 3-4 stays");
 }
+
+mod storage {
+    use super::*;
+    use rustmad_maps::graph::{load, save};
+
+    fn sample() -> RoadGraph {
+        graph(
+            vec![
+                way(
+                    1,
+                    &[1, 2, 3, 4, 5],
+                    &[("highway", "residential"), ("bridge", "yes")],
+                ),
+                way(2, &[6, 3, 7], &[("highway", "primary"), ("oneway", "yes")]),
+            ],
+            nodes(),
+        )
+    }
+
+    #[test]
+    fn save_load_roundtrip() {
+        let d = tempfile::tempdir().unwrap();
+        let g = sample();
+        save(&g, &[4, 3, 2, 1, 0], d.path()).unwrap();
+        let (back, order) = load(d.path()).unwrap();
+        assert_eq!(back, g);
+        assert_eq!(order, [4, 3, 2, 1, 0]);
+        // A second save replaces the first one completely.
+        save(&g, &[0, 1, 2, 3, 4], d.path()).unwrap();
+        assert_eq!(load(d.path()).unwrap().1, [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn old_or_broken_format_is_not_ready() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(load(d.path()).is_err(), "no graph yet");
+        save(&sample(), &[0, 1, 2, 3, 4], d.path()).unwrap();
+        let meta = d.path().join("graph/graph.json");
+        let s = std::fs::read_to_string(&meta)
+            .unwrap()
+            .replace("\"version\":1", "\"version\":0");
+        std::fs::write(&meta, s).unwrap();
+        assert!(load(d.path()).is_err(), "old format");
+        save(&sample(), &[0, 1, 2, 3, 4], d.path()).unwrap();
+        std::fs::write(d.path().join("graph/head.bin"), b"xyz").unwrap();
+        assert!(load(d.path()).is_err(), "truncated array");
+    }
+}
+
+/// Manual check on a real extract: `RUSTMAD_PBF=<file> cargo test --release -p rustmad-maps --test graph real_pbf -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_pbf() {
+    let p = std::path::PathBuf::from(std::env::var("RUSTMAD_PBF").expect("RUSTMAD_PBF"));
+    let t = std::time::Instant::now();
+    let g = rustmad_maps::pbf::read_pbf(&[p], &|_| {}).unwrap();
+    println!(
+        "nodes {} arcs {} geometry {} in {:.1}s",
+        g.node_count(),
+        g.head.len(),
+        g.geom_lat.len(),
+        t.elapsed().as_secs_f32()
+    );
+    assert!(g.node_count() > 0);
+}
