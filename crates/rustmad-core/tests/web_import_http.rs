@@ -43,7 +43,8 @@ pub async fn spawn(open_ops: bool) -> App {
         std::env::temp_dir().join(format!("rustmad-webhttp-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).unwrap();
     let files = Arc::new(FileStore::new(dir.clone(), dir.join("files.json")));
-    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
+    let state = AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_ops_token(Some("ops".into()))
         .with_open_ops(open_ops)

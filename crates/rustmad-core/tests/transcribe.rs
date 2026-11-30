@@ -259,7 +259,8 @@ async fn media_job_indexes_transcript() {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let state = rustmad_core::http::AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
+    let state = rustmad_core::http::AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_files(store.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

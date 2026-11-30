@@ -34,7 +34,9 @@ async fn spawn(tag: &str, default_theme: &str) -> String {
     };
     let embedder = Embedder::new(&cfg, "nomic-embed-text");
     let search = SearchService::new(QdrantClient::new("http://127.0.0.1:1"), embedder);
-    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru).with_ui(themes_dir(tag), default_theme.to_string());
+    let state = AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
+        .with_ui(themes_dir(tag), default_theme.to_string());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });

@@ -21,7 +21,9 @@ async fn spawn(wiki: Option<WikiProxy>, token: Option<&str>) -> String {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let mut state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru).with_api_token(token.map(str::to_string));
+    let mut state = AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
+        .with_api_token(token.map(str::to_string));
     if let Some(w) = wiki {
         state = state.with_wiki(Arc::new(w));
     }

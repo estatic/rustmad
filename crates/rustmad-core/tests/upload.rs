@@ -38,7 +38,8 @@ async fn spawn_max(name: &str, max: Option<u64>) -> App {
     if let Some(m) = max {
         store = store.with_max_bytes(m);
     }
-    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
+    let state = AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_ops_token(Some(OPS.into()))
         .with_agent_ops_token(Some(AGENT.into()))

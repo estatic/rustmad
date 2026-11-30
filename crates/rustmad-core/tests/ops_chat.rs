@@ -26,7 +26,8 @@ fn base_state() -> AppState {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
+    AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some(TOKEN.into()))
         .with_ops_token(Some(OPS.into()))
 }

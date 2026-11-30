@@ -18,7 +18,8 @@ async fn spawn() -> String {
         Embedder::new(&cfg, "nomic-embed-text"),
     );
     // Токен задан: скрипт читалки обязан быть публичным.
-    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
+    let state = AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
         .with_ui(std::env::temp_dir(), "terminal".to_string())
         .with_api_token(Some("secret".into()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

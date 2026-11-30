@@ -153,7 +153,8 @@ async fn component_appears_works_and_disappears() {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "e"),
     );
-    let state = AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
+    let state = AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some(API.into()))
         .with_ops_token(Some(OPS.into()))
         .with_agent_ops_token(Some(AGENT.into()))

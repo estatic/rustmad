@@ -29,7 +29,8 @@ fn state(zc: &FakeZeroclaw) -> AppState {
         QdrantClient::new("http://127.0.0.1:1"),
         Embedder::new(&cfg, "nomic-embed-text"),
     );
-    AppState::new(Arc::new(search)).with_lang(rustmad_core::i18n::Lang::Ru)
+    AppState::new(Arc::new(search))
+        .with_lang(rustmad_core::i18n::Lang::Ru)
         .with_api_token(Some("secret".into()))
         .with_chat(Arc::new(ChatClient::new(
             &zc.uri,
