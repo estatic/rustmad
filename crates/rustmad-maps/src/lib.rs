@@ -8,16 +8,21 @@ pub mod estimate;
 pub mod http;
 pub mod manifest;
 pub mod selection;
+pub mod tiles;
 
 use config::Config;
 
 /// Shared state of the service.
 pub struct AppState {
     pub cfg: Config,
+    pub tiles: tiles::TileStore,
 }
 
 impl AppState {
     pub fn new(cfg: Config) -> Self {
-        AppState { cfg }
+        AppState {
+            cfg,
+            tiles: tiles::TileStore::default(),
+        }
     }
 }

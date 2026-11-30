@@ -44,7 +44,9 @@ async fn main() {
         }
     };
     eprintln!("rustmad-maps: listening on {}", cfg.listen);
-    let app = http::router(Arc::new(AppState::new(cfg)));
+    let state = Arc::new(AppState::new(cfg));
+    state.tiles.reload(&state.cfg.dir).await;
+    let app = http::router(state);
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await;
