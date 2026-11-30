@@ -45,7 +45,8 @@
 - ✅ Component contract v1: menu, pages through the core, MCP tools, MQTT presence and events
 - 🚧 Navigation: offline maps — component `rustmad-maps` ([design](docs/superpowers/specs/2026-11-30-maps-design.md))
   - ✅ Part 1a in code: Geofabrik region tree, size estimate, download of VersaTiles extracts with progress and ETA, Maps page (MapLibre, offline), MCP tools; install in Docker, local and FreeBSD modes
-  - 📋 Part 1a: end-to-end check in Docker and on FreeBSD
+  - ✅ Part 1a: end-to-end check in Docker on Linux (Rancher Desktop) with an external MQTT broker
+  - 📋 Part 1a: check on FreeBSD (jail install)
   - 📋 Part 1b: relief, population, satellite layers
   - 📋 Part 2: routing "away from people" with blockages and a print-out
   - 📋 Part 3: Wikipedia articles along the route, assistant skill
