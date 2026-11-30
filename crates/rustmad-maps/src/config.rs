@@ -20,7 +20,11 @@ pub struct Config {
     #[serde(default)]
     pub base_url: String,
     /// Component token (≥ 32 characters), shared with the core registry.
+    #[serde(default)]
     pub token: String,
+    /// File with the token (FreeBSD installer: written by `component_register`).
+    #[serde(default)]
+    pub token_file: Option<PathBuf>,
     #[serde(default = "default_dir")]
     pub dir: PathBuf,
     #[serde(default = "default_catalog")]
@@ -72,6 +76,7 @@ impl std::fmt::Debug for Config {
             .field("listen", &self.listen)
             .field("base_url", &self.base_url)
             .field("token", &"<hidden>")
+            .field("token_file", &self.token_file)
             .field("dir", &self.dir)
             .field("catalog_url", &self.catalog_url)
             .field("versatiles", &self.versatiles)
@@ -111,11 +116,28 @@ fn default_ratio() -> BTreeMap<u8, f64> {
 }
 
 impl Config {
-    pub fn load(path: &Path) -> Result<Config, MapsError> {
+    /// Config for `fetch-assets`: the token is not needed (it may not exist yet).
+    pub fn load_for_assets(path: &Path) -> Result<Config, MapsError> {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| MapsError::Io(format!("{}: {e}", path.display())))?;
         let mut c: Config =
             toml::from_str(&raw).map_err(|e| MapsError::Invalid(format!("maps.toml: {e}")))?;
+        if c.base_url.is_empty() {
+            c.base_url = format!("http://{}", c.listen);
+        }
+        Ok(c)
+    }
+
+    pub fn load(path: &Path) -> Result<Config, MapsError> {
+        let mut c = Self::load_for_assets(path)?;
+        if c.token.is_empty() {
+            if let Some(f) = &c.token_file {
+                c.token = std::fs::read_to_string(f)
+                    .map_err(|e| MapsError::Io(format!("token_file {}: {e}", f.display())))?
+                    .trim()
+                    .to_string();
+            }
+        }
         if c.token.chars().count() < 32 {
             return Err(MapsError::Invalid(
                 "maps.toml: token needs at least 32 characters".into(),

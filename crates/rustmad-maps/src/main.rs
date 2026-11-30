@@ -18,7 +18,12 @@ async fn main() {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("RUSTMAD_MAPS_CONFIG").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from(config::DEFAULT_CONFIG));
-    let cfg = match config::Config::load(&path) {
+    let loaded = if fetch {
+        config::Config::load_for_assets(&path)
+    } else {
+        config::Config::load(&path)
+    };
+    let cfg = match loaded {
         Ok(c) => c,
         Err(e) => {
             eprintln!("rustmad-maps: {e}");

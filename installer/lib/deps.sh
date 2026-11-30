@@ -1,7 +1,7 @@
 # Dependency graph of the rustmad services.
 # core needs qdrant; llm, kiwix, sausagewiki are optional; the proxy is part of core.
 
-SERVICES="qdrant llm kiwix sausagewiki core"
+SERVICES="qdrant llm kiwix sausagewiki core maps"
 
 # deps_order <svc...> — services with dependencies in install order, space-separated.
 # Arguments — words or a comma-separated list. An unknown service — exit with code 2.

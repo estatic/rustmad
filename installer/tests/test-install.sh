@@ -10,7 +10,7 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
     RUSTMAD_FSTAB="$TMP/fstab" PROV="$TMP/prov.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
-for s in qdrant llm kiwix sausagewiki rustmad-core proxy; do
+for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-maps; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
     printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none}" >> "%s"\n' "$s" "$TMP/prov.log" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
@@ -152,4 +152,10 @@ check "reinstall_keeps_mqtt_host" "$(sed -n '/^\[mqtt\]/,/^\[/p' "$RUSTMAD_CONFI
 check "reinstall_keeps_mqtt_password" "$(grep -c '^password = "mq-install-secret"$' "$RUSTMAD_CONFIG")" "1"
 $I --frobnicate > /dev/null 2>&1
 check "unknown_flag_exit_2" "$?" "2"
+# Maps needs the user's MQTT broker: refused before any jail is created.
+reset
+$I --yes --backend=mock --services=maps > "$TMP/out" 2>&1
+check "maps_without_mqtt_exit_2" "$?" "2"
+check "maps_without_mqtt_message" "$(grep -c 'MQTT broker' "$TMP/out")" "1"
+check "maps_without_mqtt_no_jail" "$(grep -c '^backend_create' "$RUSTMAD_MOCK_LOG" 2>/dev/null || echo 0)" "0"
 finish

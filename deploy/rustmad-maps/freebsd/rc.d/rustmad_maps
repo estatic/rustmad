@@ -1,0 +1,44 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_maps
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# The rustmad-maps service (maps component).
+#
+# rc.conf:
+#   rustmad_maps_enable="YES"
+#   rustmad_maps_user="rustmad"                           # default
+#   rustmad_maps_config="/usr/local/etc/rustmad/maps.toml" # default
+#
+# maps.toml: owner root, group rustmad, mode 640; the token file (token_file): 600 rustmad.
+# Service output goes to syslog with the tag rustmad_maps.
+
+. /etc/rc.subr
+
+name=rustmad_maps
+rcvar=rustmad_maps_enable
+
+load_rc_config $name
+
+: ${rustmad_maps_enable:="NO"}
+: ${rustmad_maps_user:="rustmad"}
+: ${rustmad_maps_config:="/usr/local/etc/rustmad/maps.toml"}
+
+pidfile="/var/run/${name}.pid"
+rustmad_maps_bin="/usr/local/bin/rustmad-maps"
+command="/usr/sbin/daemon"
+command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_maps_bin} ${rustmad_maps_config}"
+
+start_precmd="${name}_precmd"
+
+rustmad_maps_precmd()
+{
+    install -o "${rustmad_maps_user}" -m 644 /dev/null "${pidfile}"
+    if [ ! -r "${rustmad_maps_config}" ]; then
+        echo "${name}: config ${rustmad_maps_config} not found"
+        return 1
+    fi
+}
+
+run_rc_command "$1"

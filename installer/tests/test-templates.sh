@@ -83,6 +83,16 @@ check "core_theme" "$(put_of /var/db/rustmad/themes/terminal/theme.css)" "$(cat 
 check "core_rust_removed_after_build" "$(in_order 'cargo build' 'pkg -j J delete -y rust' 'jexec J rm -rf /home/builder/rustmad/target')" "yes"
 check "core_no_host_ops" "$(host_safe)" "0"
 
+printf 'listen = "0.0.0.0:8096"\n' > "$TMP/maps.toml"
+run rustmad-maps
+check "maps_needs_toml" "$(grep -c 'MAPS_TOML' "$TMP/out")" "1"
+run rustmad-maps MAPS_TOML="$TMP/maps.toml"
+check "maps" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-maps -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-maps' 'cargo install --locked versatiles@5.16.0 --root /home/builder/vt' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-maps /usr/local/bin/rustmad-maps' 'jexec J install -m 755 /home/builder/vt/bin/versatiles /usr/local/bin/versatiles' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-maps' 'jexec -U rustmad J /usr/local/bin/rustmad-maps fetch-assets /usr/local/etc/rustmad/maps.toml' 'jexec J sysrc rustmad_maps_enable=YES')" "yes"
+check "maps_not_started_before_token" "$(grep -c 'service rustmad_maps' "$CALLS")" "0"
+check "maps_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/maps.toml 640 root:rustmad$' "$CALLS")" "1"
+check "maps_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_maps | grep -c '^rcvar=rustmad_maps_enable$')" "1"
+check "maps_no_host_ops" "$(host_safe)" "0"
+
 run proxy KIWIX_ADDR=10.0.0.7 WIKI_ADDR=10.0.0.8
 check "proxy" "$(in_order 'pkg -j J install -y nginx' 'jexec J sh /root/proxy/gen-cert.sh' 'jexec J nginx -t' 'jexec J sysrc nginx_enable=YES' 'jexec J service nginx start')" "yes"
 conf=$(put_of /usr/local/etc/nginx/nginx.conf)
@@ -90,6 +100,8 @@ case "$conf" in *"proxy_pass http://10.0.0.7:8080;"*"proxy_pass http://10.0.0.8:
 check "proxy_addrs_substituted" "$r" "yes"
 case "$conf" in *10.10.0.212* | *10.10.0.226*) r=no ;; *) r=yes ;; esac
 check "proxy_no_hardcoded_lan_ips" "$r" "yes"
+case "$conf" in *"location ^~ /c/maps/public/ {"*"burst=400"*) r=yes ;; *) r=no ;; esac
+check "proxy_map_tiles_larger_burst" "$r" "yes"
 # Upload: a rate limit and a limit of parallel streams per IP (the disk cannot be filled in parallel).
 up=$(printf '%s\n' "$conf" | awk '/location = \/ops\/upload/ { f = 1 } f { print } f && /}/ { exit }')
 case "$up" in *"limit_req zone=upload"*"limit_conn upload_conn 2;"*) r=yes ;; *) r=no ;; esac

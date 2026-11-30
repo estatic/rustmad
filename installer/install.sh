@@ -91,7 +91,7 @@ fi
 # svc_env <svc> — name of a new environment; svc_legacy <svc> — name of an existing service without the prefix.
 svc_env() { env_name "$1"; }
 svc_legacy() { case $1 in core) echo rustmad ;; *) echo "$1" ;; esac; }
-svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; *) echo 8080 ;; esac; }
+svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; maps) echo 8096 ;; *) echo 8080 ;; esac; }
 
 # find_existing <svc> — name of a running or stopped environment of the service (own or legacy).
 find_existing() {
@@ -218,11 +218,19 @@ do_install() {
             kiwix "Kiwix: ZIM reading" on \
             sausagewiki "wiki" on \
             core "rustmad-core + nginx" on \
+            maps "offline maps (needs an MQTT broker)" off \
             llm "local LLM (ollama)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
     [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "no service selected"
     _order=$(deps_order "$_sel") || exit 2
+    # Components need the user's existing MQTT broker: refuse before any jail is created.
+    case " $_order " in
+        *" maps "*)
+            [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ] ||
+                die 2 "maps needs an MQTT broker: give --mqtt-host"
+            ;;
+    esac
     case " $_order " in
         *" core "*)
             if [ "$opt_provider" != local ] && [ -z "$opt_provider_url" ]; then
@@ -259,6 +267,7 @@ do_install() {
             qdrant | llm | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
             sausagewiki) [ "$_new" = 1 ] && provision sausagewiki WIKI_ADDR="$_addr" ;;
             core) [ "$_new" = 1 ] && install_core ;;
+            maps) [ "$_new" = 1 ] && install_maps ;;
         esac
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
@@ -303,6 +312,47 @@ install_core() {
         share_library "$ENV_NAME" "$_kv"
     fi
     return 0
+}
+
+# _toml_q <text> — a TOML basic string (backslash and quote escaped).
+_toml_q() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# install_maps — the maps component jail: maps.toml (MQTT, token file), the template, the core
+# registry entry (component_register writes the token into the maps jail), start, core restart.
+install_maps() {
+    [ -n "${MQTT_HOST:-}" ] && [ -n "${MQTT_PASSWORD:-}" ] || mqtt_setup
+    [ -n "${MQTT_HOST:-}" ] || die 2 "maps needs an MQTT broker: give --mqtt-host"
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "maps: install the core first"
+    _ma=$(addr_of "$ENV_NAME") || exit 1
+    _mt=$(mktemp) || die 1 "maps: mktemp"
+    chmod 600 "$_mt"
+    {
+        echo "# rustmad-maps — written by installer/install.sh."
+        echo 'listen = "0.0.0.0:8096"'
+        echo "base_url = \"http://$_ma:8096\""
+        echo 'token_file = "/usr/local/etc/rustmad/maps.token"'
+        echo 'dir = "/var/db/rustmad-maps"'
+        echo 'versatiles = "/usr/local/bin/versatiles"'
+        echo
+        echo '[mqtt]'
+        echo "host = $(_toml_q "$MQTT_HOST")"
+        echo "port = ${MQTT_PORT:-1883}"
+        echo 'user = "rustmad"'
+        echo "password = $(_toml_q "$MQTT_PASSWORD")"
+    } > "$_mt"
+    provision rustmad-maps MAPS_TOML="$_mt"
+    rm -f "$_mt"
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
+    # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
+    COMPONENT_TOKEN_FILE=/usr/local/etc/rustmad/maps.token
+    # shellcheck disable=SC2034
+    COMPONENT_TOKEN_OWNER=rustmad
+    component_register maps "http://$_ma:8096"
+    _cjx "$COMPONENT_JAIL" service rustmad_maps start || die 1 "maps: the service did not start"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    log "maps: open Maps in rustmad, press \"Update catalog\", pick regions, download."
 }
 
 # mqtt_setup — MQTT broker for components (--mqtt-host). Password: MQTT_PASSWORD, the previous one
