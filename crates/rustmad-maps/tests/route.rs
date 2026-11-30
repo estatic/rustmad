@@ -1,0 +1,223 @@
+use rustmad_maps::graph::{build, Elem};
+use rustmad_maps::route::{Level, RouteError, Router, Settings};
+
+fn way(id: i64, refs: &[i64], tags: &[(&str, &str)]) -> Elem {
+    Elem::Way {
+        id,
+        refs: refs.to_vec(),
+        tags: tags
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    }
+}
+
+fn n(id: i64, lat: f64, lon: f64) -> Elem {
+    Elem::Node { id, lat, lon }
+}
+
+const A: [f64; 2] = [15.00, 45.00];
+const B: [f64; 2] = [15.03, 45.00];
+const N3: [f64; 2] = [15.015, 45.00];
+const A2: [f64; 2] = [15.00, 46.00];
+const B2: [f64; 2] = [15.02, 46.00];
+
+fn router() -> Router {
+    let nodes = [
+        n(1, 45.00, 15.00),
+        n(2, 45.00, 15.03),
+        n(3, 45.00, 15.015),
+        n(4, 45.01, 15.005),
+        n(5, 45.01, 15.025),
+        n(10, 46.0, 15.00),
+        n(11, 46.0, 15.02),
+        n(12, 46.0, 15.01),
+        n(13, 46.004, 15.01),
+        n(20, 47.0, 15.00),
+        n(21, 47.0, 15.01),
+        n(30, 44.99, 15.015),
+        // A one-way trap right next to A: you can enter it but not leave.
+        n(40, 45.0003, 15.0003),
+        n(41, 45.0006, 15.0006),
+    ];
+    let ways = [
+        // A–B: slow direct street, or a faster motorway loop to the north.
+        way(1, &[1, 3, 2], &[("highway", "residential")]),
+        way(
+            2,
+            &[1, 4, 5, 2],
+            &[("highway", "motorway"), ("oneway", "no")],
+        ),
+        // A2–B2: a bridge, or a slightly longer road without one.
+        way(3, &[10, 12], &[("highway", "tertiary"), ("bridge", "yes")]),
+        way(4, &[12, 11], &[("highway", "tertiary"), ("bridge", "yes")]),
+        way(5, &[10, 13, 11], &[("highway", "tertiary")]),
+        // An island without connection.
+        way(6, &[20, 21], &[("highway", "residential")]),
+        // A side street makes node 3 a junction (a via point can snap to it).
+        way(7, &[3, 30], &[("highway", "residential")]),
+        way(8, &[40, 41], &[("highway", "service"), ("oneway", "yes")]),
+    ];
+    let g = build(
+        |f| ways.iter().cloned().for_each(&mut *f),
+        |f| nodes.iter().cloned().for_each(&mut *f),
+        &|_| {},
+    );
+    Router::new(g, None).0
+}
+
+fn passes(geom: &[[f64; 2]], p: [f64; 2]) -> bool {
+    geom.iter()
+        .any(|g| (g[0] - p[0]).abs() < 1e-5 && (g[1] - p[1]).abs() < 1e-5)
+}
+
+#[test]
+fn shortest_by_time() {
+    let r = router().route(&[A, B], &Settings::default()).unwrap();
+    assert!(!passes(&r.geometry, N3), "fast motorway expected");
+    assert!(
+        r.length_m > 3000 && r.time_s < 200,
+        "{} m, {} s",
+        r.length_m,
+        r.time_s
+    );
+}
+
+#[test]
+fn forbid_motorway_takes_other_road() {
+    let s = Settings {
+        motorway: Level::Forbid,
+        ..Settings::default()
+    };
+    let r = router().route(&[A, B], &s).unwrap();
+    assert!(passes(&r.geometry, N3));
+    assert!(r.length_m < 3000);
+}
+
+#[test]
+fn strong_bridge_prefers_detour() {
+    let rt = router();
+    let plain = rt.route(&[A2, B2], &Settings::default()).unwrap();
+    assert_eq!(plain.bridges, 1);
+    let s = Settings {
+        bridge: Level::Strong,
+        ..Settings::default()
+    };
+    let r = rt.route(&[A2, B2], &s).unwrap();
+    assert_eq!(r.bridges, 0, "detour without a bridge");
+}
+
+#[test]
+fn via_point_order_kept() {
+    let r = router().route(&[A, N3, B], &Settings::default()).unwrap();
+    assert!(passes(&r.geometry, N3));
+}
+
+#[test]
+fn far_point_rejected() {
+    let e = router()
+        .route(&[A, [20.0, 50.0]], &Settings::default())
+        .unwrap_err();
+    assert_eq!(e, RouteError::NoRoadNear(1));
+}
+
+#[test]
+fn unreachable_no_route() {
+    let e = router()
+        .route(&[A, [15.0, 47.0]], &Settings::default())
+        .unwrap_err();
+    assert_eq!(e, RouteError::NoRoute);
+    let all = Settings {
+        motorway: Level::Forbid,
+        ..Settings::default()
+    };
+    // Residential is still allowed: the A–B route exists.
+    assert!(router().route(&[A, B], &all).is_ok());
+}
+
+#[test]
+fn metric_cached_per_settings() {
+    let rt = router();
+    rt.route(&[A, B], &Settings::default()).unwrap();
+    rt.route(&[B, A], &Settings::default()).unwrap();
+    assert_eq!(rt.customizations(), 1);
+    rt.route(
+        &[A, B],
+        &Settings {
+            ferry: Level::Forbid,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(rt.customizations(), 2);
+}
+
+#[test]
+fn settings_parse_lowercase_and_default() {
+    let s: Settings = serde_json::from_str(r#"{"motorway":"forbid","bridge":"little"}"#).unwrap();
+    assert_eq!(
+        (s.motorway, s.bridge, s.trunk),
+        (Level::Forbid, Level::Little, Level::Allow)
+    );
+}
+
+/// `RUSTMAD_PBF=croatia.osm.pbf cargo test --release -p rustmad-maps --test route real_route -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_route() {
+    let p = std::path::PathBuf::from(std::env::var("RUSTMAD_PBF").expect("RUSTMAD_PBF"));
+    let t = std::time::Instant::now();
+    let g = rustmad_maps::pbf::read_pbf(&[p], &|_| {}).unwrap();
+    println!(
+        "graph {} nodes in {:.1}s",
+        g.node_count(),
+        t.elapsed().as_secs_f32()
+    );
+    let t = std::time::Instant::now();
+    let (r, _) = Router::new(g, None);
+    println!("order + cch in {:.1}s", t.elapsed().as_secs_f32());
+    let zagreb = [15.98, 45.81];
+    let split = [16.44, 43.51];
+    for (name, s) in [
+        ("default", Settings::default()),
+        (
+            "no motorway",
+            Settings {
+                motorway: Level::Forbid,
+                ..Settings::default()
+            },
+        ),
+        (
+            "strong bridge+tunnel",
+            Settings {
+                bridge: Level::Strong,
+                tunnel: Level::Strong,
+                ..Settings::default()
+            },
+        ),
+    ] {
+        let t = std::time::Instant::now();
+        let x = r.route(&[zagreb, split], &s).unwrap();
+        println!(
+            "{name}: {} km, {} min, bridges {}, tunnels {}, ferries {} ({:.0} ms)",
+            x.length_m / 1000,
+            x.time_s / 60,
+            x.bridges,
+            x.tunnels,
+            x.ferries,
+            t.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    let rss = std::fs::read_to_string("/proc/self/status").unwrap();
+    println!("{}", rss.lines().find(|l| l.starts_with("VmHWM")).unwrap());
+}
+
+#[test]
+fn snap_avoids_one_way_traps() {
+    // The trap node 40 is the nearest node to this point, but no route leaves it.
+    let near_trap = [15.0003, 45.0003];
+    let r = router()
+        .route(&[near_trap, B], &Settings::default())
+        .unwrap();
+    assert!(r.length_m > 2000);
+}

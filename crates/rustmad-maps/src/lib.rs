@@ -13,6 +13,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod pbf;
 pub mod progress;
+pub mod route;
 pub mod selection;
 pub mod tiles;
 pub mod ui;
