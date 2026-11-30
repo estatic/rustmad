@@ -1,0 +1,12 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"id":"europe","name":"Europe","urls":{"pbf":"https://download.geofabrik.de/europe-latest.osm.pbf"}},
+ "geometry":{"type":"MultiPolygon","coordinates":[[[[-25.0,34.0],[45.0,34.0],[45.0,72.0],[-25.0,72.0],[-25.0,34.0]]]]}},
+{"type":"Feature","properties":{"id":"liechtenstein","parent":"europe","name":"Liechtenstein","urls":{"pbf":"https://download.geofabrik.de/europe/liechtenstein-latest.osm.pbf"}},
+ "geometry":{"type":"MultiPolygon","coordinates":[[[[9.4711,47.0477],[9.6362,47.0477],[9.6362,47.2713],[9.4711,47.2713],[9.4711,47.0477]]]]}},
+{"type":"Feature","properties":{"id":"monaco","parent":"europe","name":"Monaco","urls":{"pbf":"https://download.geofabrik.de/europe/monaco-latest.osm.pbf"}},
+ "geometry":{"type":"Polygon","coordinates":[[[7.4086,43.4838],[7.5957,43.4838],[7.5957,43.7529],[7.4086,43.4838]]]}},
+{"type":"Feature","properties":{"id":"evil","parent":"europe","name":"Evil","urls":{"pbf":"https://example.com/evil.osm.pbf"}},
+ "geometry":{"type":"Polygon","coordinates":[[[1,1],[2,1],[2,2],[1,1]]]}},
+{"type":"Feature","properties":{"id":"nogeo","parent":"europe","name":"No geometry","urls":{"pbf":"https://download.geofabrik.de/europe/nogeo-latest.osm.pbf"}},
+ "geometry":null}
+]}
