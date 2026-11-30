@@ -67,3 +67,14 @@ async fn refresh_keeps_old_on_bad_download() {
     );
     assert!(!dir.path().join("catalog.json.tmp").exists());
 }
+
+#[test]
+fn names_without_html() {
+    let raw = r#"{"features":[{"properties":{"id":"swietokrzyskie","name":"Województwo świętokrzyskie<br />(Świętokrzyskie Voivodeship)","urls":{"pbf":"https://download.geofabrik.de/europe/poland/swietokrzyskie-latest.osm.pbf"}},
+      "geometry":{"type":"Polygon","coordinates":[[[20,50],[21,50],[21,51],[20,50]]]}}]}"#;
+    let r = parse_index(raw.as_bytes()).unwrap();
+    assert_eq!(
+        r[0].name,
+        "Województwo świętokrzyskie (Świętokrzyskie Voivodeship)"
+    );
+}
