@@ -47,6 +47,14 @@ pub struct AppState {
     lang: RwLock<String>,
 }
 
+/// A route request: `[lon, lat]` points in order and the settings.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct RouteRequest {
+    pub points: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub settings: route::Settings,
+}
+
 /// Size estimate of a selection.
 #[derive(Debug, Clone, Serialize)]
 pub struct Estimate {
@@ -95,6 +103,14 @@ impl AppState {
 
     pub fn set_lang(&self, lang: &str) {
         *self.lang.write().unwrap() = lang.to_string();
+    }
+
+    /// Route on a blocking thread (customizing a new metric takes up to a second).
+    pub async fn route(&self, req: RouteRequest) -> Result<route::Route, route::RouteError> {
+        let r = self.router().ok_or(route::RouteError::NotReady)?;
+        tokio::task::spawn_blocking(move || r.route(&req.points, &req.settings))
+            .await
+            .unwrap_or(Err(route::RouteError::NoRoute))
     }
 
     /// The router, once a graph is built or loaded.

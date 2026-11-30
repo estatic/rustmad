@@ -26,6 +26,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/estimate", post(api_estimate))
         .route("/api/download", post(api_download))
         .route("/api/resume", post(api_resume))
+        .route("/api/route", post(api_route))
         .route("/ui/", get(crate::ui::page))
         .route("/static/{name}", get(crate::ui::static_file))
         .route("/public/style/{name}", get(crate::ui::style))
@@ -87,6 +88,36 @@ async fn api_download(
     let Json(c) = body.map_err(|e| MapsError::Invalid(e.body_text()))?;
     s.download(c.confirm)?;
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn api_route(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<crate::RouteRequest>, JsonRejection>,
+) -> Response {
+    use crate::route::RouteError as E;
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return MapsError::Invalid(e.body_text()).into_response(),
+    };
+    match s.route(req).await {
+        Ok(r) => Json(serde_json::json!({
+            "geometry": {"type": "LineString", "coordinates": r.geometry},
+            "length_m": r.length_m,
+            "time_s": r.time_s,
+            "bridges": r.bridges,
+            "tunnels": r.tunnels,
+            "ferries": r.ferries,
+        }))
+        .into_response(),
+        Err(e) => {
+            let code = match e {
+                E::NotReady => StatusCode::SERVICE_UNAVAILABLE,
+                E::NoRoute => StatusCode::NOT_FOUND,
+                E::NoRoadNear(_) | E::TooFewPoints => StatusCode::BAD_REQUEST,
+            };
+            (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
+        }
+    }
 }
 
 async fn api_resume(State(s): State<Arc<AppState>>) -> Result<StatusCode, MapsError> {

@@ -12,14 +12,15 @@ use std::sync::Arc;
 const MAX_LINES: usize = 50;
 
 const INSTRUCTIONS: &str = "Offline maps. `maps_regions` lists map regions (search with `query`), \
-`maps_job` shows the download progress. To download maps: `maps_select` (regions, max_zoom 10–14), \
+`maps_job` shows the download progress. `maps_route` gives a car route between `[lon, lat]` points with settings (allow, little, strong, forbid per road kind); routing needs the \"Routing\" layer downloaded. To download maps: `maps_select` (regions, max_zoom 10–14), \
 then `maps_download`; both need a human confirmation. Region ids come from `maps_regions`.";
 
 pub fn router(state: Arc<AppState>) -> axum::Router {
     let s1 = state.clone();
     let s2 = state.clone();
     let s3 = state.clone();
-    let s4 = state;
+    let s4 = state.clone();
+    let s5 = state;
     Server::new("Maps", INSTRUCTIONS)
         .tool(
             "regions",
@@ -77,7 +78,40 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
                 })
             },
         )
+        .tool(
+            "route",
+            "Car route through points given as [lon, lat] (start, optional via points, finish). Settings per road kind: allow, little, strong or forbid for motorway, trunk, primary, ferry, tunnel, bridge, track.",
+            json!({"type": "object", "required": ["points"], "properties": {
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2},
+                "settings": {"type": "object"}}}),
+            true,
+            move |args| {
+                let s = s5.clone();
+                Box::pin(async move {
+                    let req: crate::RouteRequest =
+                        serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+                    let r = s.route(req).await.map_err(|e| e.to_string())?;
+                    Ok(format!(
+                        "Route: {} km, about {}; bridges {}, tunnels {}, ferries {}.",
+                        (r.length_m + 500) / 1000,
+                        duration(r.time_s),
+                        r.bridges,
+                        r.tunnels,
+                        r.ferries
+                    ))
+                })
+            },
+        )
         .router()
+}
+
+/// `3 h 35 min`, `25 min`.
+fn duration(s: u64) -> String {
+    if s >= 3600 {
+        format!("{} h {:02} min", s / 3600, (s % 3600) / 60)
+    } else {
+        format!("{} min", (s / 60).max(1))
+    }
 }
 
 fn regions(s: &AppState, query: Option<&str>) -> String {
