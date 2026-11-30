@@ -15,6 +15,8 @@ cargo run --release -p rustmad-install -- [flags]
 | `--chat-model=M`, `--embed-model=M` | Defaults `qwen3:8b`, `nomic-embed-text`. |
 | `--no-assistant`, `--no-wiki` | Leave out ZeroClaw or Sausagewiki. |
 | `--repo=PATH` | The rustmad source folder (default: the one the installer was built from). |
+| `--mqtt-host=H`, `--mqtt-port=P`, `--mqtt-user=U` | Your existing MQTT broker (components need it). Port 1883, user `rustmad` by default. The password comes from `MQTT_PASSWORD` or a hidden question, never from a flag. |
+| `--components=maps` | Install the maps component (needs `--mqtt-host`). `--no-components` skips the question. |
 | `--yes` | No questions: flags plus defaults; commands run without asking. |
 
 Re-running the installer keeps the tokens in `rustmad.toml`.
@@ -79,6 +81,19 @@ What the installer does (each command after a yes):
 Addresses: core `http://localhost:8090`, Kiwix `:8080`, wiki `:8081`, assistant gateway `:42617` (all on `127.0.0.1`).
 
 Known limits: on Windows, Kiwix does not pick up new ZIM files by itself — after an upload run `kiwix-manage <dir>\data\kiwix\library.xml add <file.zim>`. Windows and macOS builds are not covered by CI yet.
+
+## Components (maps)
+
+Components are extra services under the [component contract](component-contract.md). They announce themselves to the core over MQTT, so the installer asks for **your existing broker** (host, port, user, password); it does not install one. Without a broker the installer refuses to add a component and says why.
+
+The maps component (`rustmad-maps`):
+
+- Docker: service `maps` (image built from `deploy/docker/maps.Dockerfile`, with the VersaTiles CLI). Map files live in `<install dir>/data/maps` (a bind mount: maps grow to many GB and must not fill the Docker VM disk). A broker on `localhost` is written as `host.docker.internal` for the containers.
+- Local: `cargo build -p rustmad-maps`, `cargo install versatiles` into `<install dir>/bin`, then `rustmad-maps fetch-assets` (MapLibre, styles, fonts; checked by sha256), service `maps` next to the others.
+- Files: `components.toml` (core registry, token) and `maps.toml` (token, broker password), both mode 600.
+- ZeroClaw: the maps tools are already in the agent template (`maps_regions`, `maps_job` for chat; all four for operations — writes still need your confirmation).
+
+Disk use: an extract is cut from the VersaTiles planet over HTTP ranges, so only the region is downloaded (Liechtenstein at zoom 14: about 6 MB; a country: hundreds of MB to a few GB). The page shows an estimate first; the download starts only after you confirm.
 
 ## Mode 3 — FreeBSD jails
 

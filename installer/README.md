@@ -68,6 +68,7 @@ Component protocol: [docs/component-contract.md](../docs/component-contract.md).
   - The password goes into the jail through stdin; `mosquitto_passwd -U` hashes it in a temporary file. The password is not in argv.
   - No `password_file` or `acl_file` in `mosquitto.conf` — refusal: the installer does not change broker settings.
 - `component_register <id> <base_url>` (called by a component's service installer, for example `maps`): a new token (`openssl rand -hex 32`), an entry in `/usr/local/etc/rustmad/components.toml` in the core jail (640 `root:rustmad`; an old `<id>` entry is replaced), the token into the component's file (`COMPONENT_JAIL`, `COMPONENT_TOKEN_FILE`, 600). The token is not printed and not in argv. The core reads the registry at start: restart `rustmad` after the write.
+- Service `maps` (`--services=maps`, needs `--mqtt-host` or `[mqtt]` in `rustmad.toml`; refused before any jail is created otherwise): jail with `rustmad-maps` and the VersaTiles CLI (template `deploy/rustmad-maps/freebsd/provision.sh`), `maps.toml` with `token_file`, `component_register maps http://<jail>:8096` (the token goes into the maps jail), then `service rustmad_maps start` and a core restart. nginx gives `/c/maps/public/` (tiles) a larger burst.
 - `component_unregister <id>` — removes the entry; publishes an empty retained manifest (`mosquitto_pub -r -n -t rustmad/components/<id>/manifest`) from the broker jail; the password is in the `mosquitto_pub` settings file (`XDG_CONFIG_HOME`), not in argv.
 
 ## Web search (SearXNG)

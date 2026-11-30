@@ -64,6 +64,7 @@ ZeroClaw установщик не создаёт. Он только спраш�
   - Пароль идёт в джейл через stdin; хэш делает `mosquitto_passwd -U` во временном файле. В argv пароля нет.
   - Нет `password_file` или `acl_file` в `mosquitto.conf` — отказ: настройки брокера установщик не меняет.
 - `component_register <id> <base_url>` (вызывает установщик службы компонента, например `maps`): новый токен (`openssl rand -hex 32`), запись в `/usr/local/etc/rustmad/components.toml` джейла ядра (640 `root:rustmad`; прежняя запись `<id>` заменяется), токен — в файл компонента (`COMPONENT_JAIL`, `COMPONENT_TOKEN_FILE`, 600). Токен не печатается и не попадает в argv. Ядро читает реестр при старте: после записи — перезапуск `rustmad`.
+- Служба `maps` (`--services=maps`; нужен `--mqtt-host` или `[mqtt]` в `rustmad.toml`, иначе отказ до создания jail): jail с `rustmad-maps` и CLI VersaTiles (шаблон `deploy/rustmad-maps/freebsd/provision.sh`), `maps.toml` с `token_file`, `component_register maps http://<jail>:8096` (токен — в jail карт), затем `service rustmad_maps start` и перезапуск ядра. nginx даёт `/c/maps/public/` (тайлы) больший burst.
 - `component_unregister <id>` — запись убрать; пустой сохранённый манифест (`mosquitto_pub -r -n -t rustmad/components/<id>/manifest`) из джейла брокера, пароль — в файле настроек `mosquitto_pub` (`XDG_CONFIG_HOME`), не в argv.
 
 ## Поиск в сети (SearXNG)
