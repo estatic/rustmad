@@ -1,0 +1,149 @@
+//! MCP tools of the maps component. The core names them `maps_<name>`.
+//! Read tools answer at once; write tools reach here only after a human confirmed them
+//! in the core.
+
+use crate::job::JobState;
+use crate::selection::Selection;
+use crate::{human_bytes, AppState};
+use rustmad_component::mcp::Server;
+use serde_json::json;
+use std::sync::Arc;
+
+const MAX_LINES: usize = 50;
+
+const INSTRUCTIONS: &str = "Offline maps. `maps_regions` lists map regions (search with `query`), \
+`maps_job` shows the download progress. To download maps: `maps_select` (regions, max_zoom 10–14), \
+then `maps_download`; both need a human confirmation. Region ids come from `maps_regions`.";
+
+pub fn router(state: Arc<AppState>) -> axum::Router {
+    let s1 = state.clone();
+    let s2 = state.clone();
+    let s3 = state.clone();
+    let s4 = state;
+    Server::new("Maps", INSTRUCTIONS)
+        .tool(
+            "regions",
+            "List map regions: id, name, whether selected, download status. Optional `query` filters by id or name.",
+            json!({"type": "object", "properties": {"query": {"type": "string"}}}),
+            true,
+            move |args| {
+                let s = s1.clone();
+                Box::pin(async move { Ok(regions(&s, args["query"].as_str())) })
+            },
+        )
+        .tool(
+            "job",
+            "Progress of the map download: state, regions done, percent, time left.",
+            json!({"type": "object", "properties": {}}),
+            true,
+            move |_| {
+                let s = s2.clone();
+                Box::pin(async move { Ok(job_line(&s)) })
+            },
+        )
+        .tool(
+            "select",
+            "Choose map regions and the max zoom (10–14) for the next download. Returns the size estimate.",
+            json!({"type": "object", "required": ["regions", "max_zoom"], "properties": {
+                "regions": {"type": "array", "items": {"type": "string"}},
+                "max_zoom": {"type": "integer", "minimum": 10, "maximum": 14}}}),
+            false,
+            move |args| {
+                let s = s3.clone();
+                Box::pin(async move {
+                    let sel: Selection =
+                        serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+                    let e = s.select(&sel).map_err(|e| e.to_string())?;
+                    Ok(format!(
+                        "Selected {} region(s), up to zoom {}: about {} (free {}).",
+                        e.regions.len(),
+                        sel.max_zoom,
+                        human_bytes(e.bytes),
+                        human_bytes(e.free)
+                    ))
+                })
+            },
+        )
+        .tool(
+            "download",
+            "Download the selected map regions (needs internet).",
+            json!({"type": "object", "properties": {}}),
+            false,
+            move |_| {
+                let s = s4.clone();
+                Box::pin(async move {
+                    s.download(true).map_err(|e| e.to_string())?;
+                    Ok("Download started. Use maps_job for progress.".to_string())
+                })
+            },
+        )
+        .router()
+}
+
+fn regions(s: &AppState, query: Option<&str>) -> String {
+    let cat = s.catalog();
+    if cat.is_empty() {
+        return "No catalog yet: open Maps and press \"Update catalog\".".into();
+    }
+    let sel = Selection::load(&s.cfg.dir).unwrap_or_default();
+    let snap = s.jobs.snapshot();
+    let status = |id: &str| {
+        snap.regions
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| format!("{:?}", r.status).to_lowercase())
+    };
+    let q = query.map(|q| q.to_lowercase());
+    let mut lines: Vec<String> = cat
+        .iter()
+        .filter(|r| match &q {
+            Some(q) => r.id.contains(q.as_str()) || r.name.to_lowercase().contains(q.as_str()),
+            None => sel.regions.contains(&r.id) || status(&r.id).is_some(),
+        })
+        .map(|r| {
+            let mut l = format!("{} — {}", r.id, r.name);
+            if sel.regions.contains(&r.id) {
+                l.push_str(" [selected]");
+            }
+            if let Some(st) = status(&r.id) {
+                l.push_str(&format!(" ({st})"));
+            }
+            l
+        })
+        .collect();
+    let total = lines.len();
+    lines.truncate(MAX_LINES - 1);
+    if total > lines.len() {
+        lines.push(format!("… {} more; narrow the query.", total - lines.len()));
+    }
+    if lines.is_empty() {
+        return match q {
+            Some(_) => "No region matches.".into(),
+            None => format!(
+                "{} regions in the catalog, none selected. Search with `query`.",
+                cat.len()
+            ),
+        };
+    }
+    lines.join("\n")
+}
+
+fn job_line(s: &AppState) -> String {
+    let snap = s.jobs.snapshot();
+    let p = &snap.progress;
+    let state = match &snap.state {
+        JobState::Idle => "idle".to_string(),
+        JobState::Running => "running".into(),
+        JobState::Interrupted => "interrupted (resume on the Maps page)".into(),
+        JobState::Done => "done".into(),
+        JobState::Failed(r) => format!("failed: {r}"),
+    };
+    let eta = p
+        .eta_secs
+        .map(|e| format!(", about {e} s left"))
+        .unwrap_or_default();
+    format!(
+        "{state}; regions {}/{}; {:.0} %{eta}",
+        p.regions_done, p.regions_total, p.percent
+    )
+}

@@ -8,23 +8,139 @@ pub mod estimate;
 pub mod http;
 pub mod job;
 pub mod manifest;
+pub mod mcp;
 pub mod progress;
 pub mod selection;
 pub mod tiles;
 
+use catalog::Region;
 use config::Config;
+use error::MapsError;
+use job::{EventSink, Jobs, NoEvents};
+use selection::Selection;
+use serde::Serialize;
+use std::sync::{Arc, RwLock};
+use tiles::TileStore;
+
+/// State of the last catalog refresh.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase", tag = "state", content = "reason")]
+pub enum Refresh {
+    #[default]
+    Idle,
+    Running,
+    Failed(String),
+}
 
 /// Shared state of the service.
 pub struct AppState {
     pub cfg: Config,
-    pub tiles: tiles::TileStore,
+    pub tiles: Arc<TileStore>,
+    pub jobs: Arc<Jobs>,
+    pub catalog: RwLock<Vec<Region>>,
+    pub refresh: RwLock<Refresh>,
+}
+
+/// Size estimate of a selection.
+#[derive(Debug, Clone, Serialize)]
+pub struct Estimate {
+    pub regions: Vec<String>,
+    pub bytes: u64,
+    pub free: u64,
 }
 
 impl AppState {
+    /// No events (tests, no broker).
     pub fn new(cfg: Config) -> Self {
+        Self::with_sink(cfg, Arc::new(NoEvents))
+    }
+
+    pub fn with_sink(cfg: Config, sink: Arc<dyn EventSink>) -> Self {
+        let tiles = Arc::new(TileStore::default());
+        let jobs = Jobs::new(&cfg, tiles.clone(), sink);
+        jobs.recover();
+        let catalog = catalog::load(&cfg).unwrap_or_else(|e| {
+            eprintln!("rustmad-maps: {e}; update the catalog");
+            Vec::new()
+        });
         AppState {
             cfg,
-            tiles: tiles::TileStore::default(),
+            tiles,
+            jobs,
+            catalog: RwLock::new(catalog),
+            refresh: RwLock::new(Refresh::Idle),
         }
+    }
+
+    pub fn catalog(&self) -> Vec<Region> {
+        self.catalog.read().unwrap().clone()
+    }
+
+    pub fn estimate(&self, sel: &Selection) -> Result<Estimate, MapsError> {
+        let cat = self.catalog();
+        sel.validate(&cat)?;
+        let regions = catalog::expand(&cat, &sel.regions);
+        let picked: Vec<&Region> = cat.iter().filter(|r| regions.contains(&r.id)).collect();
+        std::fs::create_dir_all(&self.cfg.dir)?;
+        Ok(Estimate {
+            bytes: estimate::estimate(&picked, sel.max_zoom, &self.cfg.ratio),
+            free: estimate::free_bytes(&self.cfg.dir)?,
+            regions,
+        })
+    }
+
+    /// Validate and store a new selection; refused while a job runs.
+    pub fn select(&self, sel: &Selection) -> Result<Estimate, MapsError> {
+        if self.jobs.snapshot().state == job::JobState::Running {
+            return Err(MapsError::Busy);
+        }
+        let e = self.estimate(sel)?;
+        sel.save(&self.cfg.dir)?;
+        Ok(e)
+    }
+
+    /// Start the download of the stored selection.
+    pub fn download(&self, confirm: bool) -> Result<(), MapsError> {
+        let sel = Selection::load(&self.cfg.dir)?;
+        self.jobs.start(sel, &self.catalog(), confirm)
+    }
+
+    /// Refresh the catalog in the background.
+    pub fn refresh_catalog(self: &Arc<Self>) -> Result<(), MapsError> {
+        {
+            let mut r = self.refresh.write().unwrap();
+            if *r == Refresh::Running {
+                return Err(MapsError::Busy);
+            }
+            *r = Refresh::Running;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let next = match catalog::refresh(&me.cfg)
+                .await
+                .and_then(|_| catalog::load(&me.cfg))
+            {
+                Ok(c) => {
+                    *me.catalog.write().unwrap() = c;
+                    Refresh::Idle
+                }
+                Err(e) => Refresh::Failed(e.to_string()),
+            };
+            *me.refresh.write().unwrap() = next;
+        });
+        Ok(())
+    }
+}
+
+/// `1.5 MB`, `320 KB`, `2.1 GB`.
+pub fn human_bytes(b: u64) -> String {
+    const K: f64 = 1000.0;
+    let f = b as f64;
+    if f >= K * K * K {
+        format!("{:.1} GB", f / (K * K * K))
+    } else if f >= K * K {
+        format!("{:.1} MB", f / (K * K))
+    } else {
+        format!("{:.0} KB", (f / K).max(1.0))
     }
 }

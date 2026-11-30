@@ -1,11 +1,14 @@
 //! HTTP of the maps component. Everything except `/health` needs the component token
 //! (the core adds it; `/public/*` is open to browsers through the core).
 
+use crate::error::MapsError;
+use crate::selection::Selection;
 use crate::AppState;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use std::sync::Arc;
 
@@ -17,14 +20,75 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(|| async { Json(serde_json::json!({ "ok": true })) }),
         )
         .route("/api/state", get(api_state))
+        .route("/api/catalog", get(api_catalog))
+        .route("/api/catalog/refresh", post(api_refresh))
+        .route("/api/selection", get(api_selection).put(api_select))
+        .route("/api/estimate", post(api_estimate))
+        .route("/api/download", post(api_download))
+        .route("/api/resume", post(api_resume))
         .route("/public/tiles/{z}/{x}/{y}", get(tile))
         .route("/public/assets/{*path}", get(asset))
-        .with_state(state);
+        .with_state(state.clone())
+        .merge(crate::mcp::router(state));
     rustmad_component::auth::require_token(app, token, "/health")
 }
 
-async fn api_state() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "state": "idle" }))
+async fn api_state(State(s): State<Arc<AppState>>) -> Json<crate::job::Snapshot> {
+    Json(s.jobs.snapshot())
+}
+
+async fn api_catalog(State(s): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let cat = s.catalog();
+    Json(serde_json::json!({
+        "regions_total": cat.len(),
+        "tree": crate::catalog::tree(&cat),
+        "refresh": *s.refresh.read().unwrap(),
+    }))
+}
+
+async fn api_refresh(State(s): State<Arc<AppState>>) -> Result<StatusCode, MapsError> {
+    s.refresh_catalog()?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn api_selection(State(s): State<Arc<AppState>>) -> Result<Json<Selection>, MapsError> {
+    Ok(Json(Selection::load(&s.cfg.dir)?))
+}
+
+async fn api_select(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<Selection>, JsonRejection>,
+) -> Result<Json<crate::Estimate>, MapsError> {
+    let Json(sel) = body.map_err(|e| MapsError::Invalid(e.body_text()))?;
+    Ok(Json(s.select(&sel)?))
+}
+
+async fn api_estimate(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<Selection>, JsonRejection>,
+) -> Result<Json<crate::Estimate>, MapsError> {
+    let Json(sel) = body.map_err(|e| MapsError::Invalid(e.body_text()))?;
+    Ok(Json(s.estimate(&sel)?))
+}
+
+#[derive(serde::Deserialize)]
+struct Confirm {
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn api_download(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<Confirm>, JsonRejection>,
+) -> Result<StatusCode, MapsError> {
+    let Json(c) = body.map_err(|e| MapsError::Invalid(e.body_text()))?;
+    s.download(c.confirm)?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn api_resume(State(s): State<Arc<AppState>>) -> Result<StatusCode, MapsError> {
+    s.jobs.resume()?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn tile(

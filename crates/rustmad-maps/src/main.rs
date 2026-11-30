@@ -1,5 +1,7 @@
 //! `rustmad-maps [config]` — the maps component service.
 
+use rustmad_component::presence::Presence;
+use rustmad_maps::job::{EventSink, NoEvents};
 use rustmad_maps::{config, http, manifest, AppState};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,7 +27,7 @@ async fn main() {
         )
         .await
         {
-            Ok(p) => Some(p),
+            Ok(p) => Some(Arc::new(p)),
             Err(e) => {
                 eprintln!("rustmad-maps: presence: {e}");
                 std::process::exit(2);
@@ -44,13 +46,19 @@ async fn main() {
         }
     };
     eprintln!("rustmad-maps: listening on {}", cfg.listen);
-    let state = Arc::new(AppState::new(cfg));
+    let sink: Arc<dyn EventSink> = match &presence {
+        Some(p) => Arc::new(PresenceSink(p.clone())),
+        None => Arc::new(NoEvents),
+    };
+    let state = Arc::new(AppState::with_sink(cfg, sink));
     state.tiles.reload(&state.cfg.dir).await;
+    let state_guard = state.clone();
     let app = http::router(state);
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await;
-    if let Some(p) = presence {
+    drop(state_guard);
+    if let Some(p) = presence.and_then(|p| Arc::try_unwrap(p).ok()) {
         p.shutdown().await;
     }
     if let Err(e) = served {
@@ -71,4 +79,19 @@ async fn shutdown_signal() {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Job events → MQTT `rustmad/maps/events/<name>` (QoS 0, never blocks the job).
+struct PresenceSink(Arc<Presence>);
+
+impl EventSink for PresenceSink {
+    fn publish(&self, name: &str, data: serde_json::Value) {
+        let p = self.0.clone();
+        let name = name.to_string();
+        tokio::spawn(async move {
+            if let Err(e) = p.publish_event(&name, data).await {
+                eprintln!("rustmad-maps: event {name}: {e}");
+            }
+        });
+    }
 }
