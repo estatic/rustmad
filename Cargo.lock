@@ -3109,6 +3109,7 @@ dependencies = [
  "rumqttd",
  "rust-stemmers",
  "rustmad-component",
+ "rustmad-proc",
  "scraper",
  "serde",
  "serde_json",
@@ -3131,6 +3132,31 @@ dependencies = [
  "rustmad-core",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "rustmad-maps"
+version = "0.1.0"
+dependencies = [
+ "axum 0.8.9",
+ "reqwest",
+ "rustmad-component",
+ "rustmad-proc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "rustmad-proc"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

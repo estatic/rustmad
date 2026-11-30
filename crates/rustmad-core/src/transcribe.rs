@@ -5,7 +5,6 @@
 
 use crate::config::TranscribeCfg;
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TranscribeError {
@@ -32,68 +31,21 @@ impl Drop for TempFiles {
     }
 }
 
-/// Группа процессов программы. Сброс до завершения (тайм-аут, отмена) — SIGKILL всей
-/// группе: обёртки-скрипты запускают ffmpeg/whisper дочерними процессами.
-struct GroupKill(Option<i32>);
-
-impl Drop for GroupKill {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pgid) = self.0 {
-            // SAFETY: kill(2) без указателей; отрицательный pid — группа pgid.
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
+impl From<rustmad_proc::ProcError> for TranscribeError {
+    fn from(e: rustmad_proc::ProcError) -> Self {
+        use rustmad_proc::ProcError as P;
+        match e {
+            P::Missing(p) => TranscribeError::Missing(p),
+            P::Failed { program, stderr } => TranscribeError::Failed { program, stderr },
+            P::Timeout(s) => TranscribeError::Timeout(s),
+            P::Io(e) => TranscribeError::Io(e),
         }
-        // Windows: no process groups here; `kill_on_drop` stops the direct child.
-        #[cfg(not(unix))]
-        let _ = self.0;
     }
 }
 
+/// Run a program in its own process group (see `rustmad-proc`).
 async fn run(program: &Path, args: &[&std::ffi::OsStr]) -> Result<(), TranscribeError> {
-    let name = program.display().to_string();
-    let mut cmd = Command::new(program);
-    #[cfg(unix)]
-    cmd.process_group(0);
-    let child = cmd
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                TranscribeError::Missing(name.clone())
-            }
-            _ => TranscribeError::Io(e.to_string()),
-        })?;
-    let mut group = GroupKill(child.id().and_then(|p| i32::try_from(p).ok()));
-    let out = child
-        .wait_with_output()
-        .await
-        .map_err(|e| TranscribeError::Io(e.to_string()))?;
-    // Программа завершилась сама: группу не трогать (её номер может занять другой процесс).
-    group.0 = None;
-    if out.status.success() {
-        return Ok(());
-    }
-    // Хвост stderr: последние 300 символов.
-    let err = String::from_utf8_lossy(&out.stderr);
-    let tail: String = err
-        .trim()
-        .chars()
-        .rev()
-        .take(300)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    Err(TranscribeError::Failed {
-        program: name,
-        stderr: tail,
-    })
+    Ok(rustmad_proc::run(program, args).await?)
 }
 
 /// Временный файл расшифровки: `rustmad-tr-<32 hex>.wav|txt`.

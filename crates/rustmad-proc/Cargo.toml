@@ -1,0 +1,14 @@
+[package]
+name = "rustmad-proc"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Run external programs in their own process group (kill the whole group on drop or timeout)"
+
+[dependencies]
+tokio = { version = "1", features = ["process", "io-util"] }
+thiserror = "2"
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process"] }

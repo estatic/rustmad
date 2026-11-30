@@ -26,7 +26,7 @@ pdf-extract = "0.12.1"
 rustmad-component = { path = "../rustmad-component" }
 rumqttc = "0.25"
 tokio-tungstenite = "0.29"
-libc = "0.2"
+rustmad-proc = { path = "../rustmad-proc" }
 redb = "5"
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
 
@@ -36,3 +36,4 @@ wiremock = "0.6"
 axum = { version = "0.8", features = ["ws"] }
 rumqttd = "0.20"
 rustmad-component = { path = "../rustmad-component", features = ["example"] }
+libc = "0.2"
