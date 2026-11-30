@@ -228,3 +228,28 @@ Result: `docs/maps-spike-versatiles.md`.
 - Exact estimate ratios and penalties (from measurements).
 - File formats for places, routes and blockages (FlatGeobuf or own JSON).
 - Names and texts in the locale catalogs (en, ru first).
+
+## 10. Part 2a — first route (approved 2026-11-30)
+
+Split of part 2 (user): **2a** first route; **2b** blockages and re-routing, chokepoint
+report with fallback crossings, "avoid people", print. Spike: `docs/maps-spike-cch.md`
+(crate `cch`, chain compression required).
+
+- **Layer "Routing"** in the selection (`routing: true`): for every selected region the
+  job also downloads the Geofabrik PBF (resume with HTTP Range, `.md5` check) into
+  `<dir>/pbf/`, then builds one graph from all PBFs (border nodes match by OSM id).
+- **Graph build** (background, with progress): car profile (**Claude's call**; walking and
+  cycling later): `highway` motorway … residential, living_street, service, track, *_link,
+  `route=ferry`; drops `access`/`motor_vehicle` = no/private; `oneway` (yes/1/-1,
+  roundabouts). Chains are compressed: graph nodes are way ends and junctions; an arc keeps
+  its geometry, length, class, flags (bridge, tunnel, ferry, track) and a default speed by
+  class. Files in `<dir>/graph/`; the contraction order is stored, the CCH is rebuilt on
+  load (about a second).
+- **Route:** points (start, via, finish) snap to the nearest road vertex (R-tree `rstar`).
+  Settings per request, each `allow | little | strong | forbid` (×1, ×2, ×5, ∞):
+  motorway, trunk, primary, ferry, tunnel, bridge, track. Weight = travel time × factors;
+  a metric per settings set is cached (customization ≈ 0.1 s). Answer: GeoJSON line,
+  length, time, counts of bridges / tunnels / ferries on the route.
+- **UI:** "Routing" check box next to the zoom; on the map a click adds a point, "Clear"
+  removes them, settings in a panel; the route is drawn with its length and time.
+- **MCP:** `maps_route` (read): points as `[lon, lat]`, settings; short text answer.
