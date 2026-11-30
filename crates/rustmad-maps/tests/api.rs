@@ -47,7 +47,7 @@ async fn selection_roundtrip_and_validation() {
         .await;
     assert_eq!(ok.status(), 200);
     let v: Value = s.get("/api/selection").await.json().await.unwrap();
-    assert_eq!(v, json!({"regions": ["monaco"], "max_zoom": 12}));
+    assert_eq!(v, json!({"regions": ["monaco"], "max_zoom": 12, "routing": false}));
 }
 
 #[tokio::test]
