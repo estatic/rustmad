@@ -491,3 +491,26 @@ async fn files_table_updates_in_place_from_events() {
         "текст меняется только при изменении"
     );
 }
+
+#[tokio::test]
+async fn status_page_has_background_tasks() {
+    let app = spawn().await;
+    let html = reqwest::get(format!("{app}/ui/status"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("id=\"tasks-list\""), "no task list");
+    let js = reqwest::get(format!("{app}/static/ops.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(js.contains("/ops/jobs"), "ops.js does not read /ops/jobs");
+    assert!(
+        js.contains("<progress>") || js.contains("\"progress\""),
+        "no progress bar"
+    );
+}

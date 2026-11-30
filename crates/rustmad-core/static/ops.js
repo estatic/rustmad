@@ -72,6 +72,7 @@
     setToken(f.value.trim());
     f.value = "";
     refreshStatus();
+  refreshTasks();
     refreshPending();
     refreshSettings();
     refreshFiles();
@@ -94,6 +95,45 @@
     });
   }
   $("status-refresh").addEventListener("click", refreshStatus);
+
+  // --- Background tasks: core jobs, component jobs, index migration (every 5 s).
+  var KINDS = { index: "@@js.t104@@", reindex: "@@js.t105@@", curate: "@@js.t106@@",
+    translate: "@@js.t107@@", component: "@@js.t108@@", migrate: "@@js.t109@@" };
+  var STATES = { running: "@@js.t097@@", done: "@@js.t098@@", failed: "@@js.t099@@",
+    stalled: "@@js.t100@@" };
+  function duration(s) {
+    if (s >= 3600) return Math.floor(s / 3600) + " @@js.t101@@ " + Math.floor((s % 3600) / 60) + " @@js.t102@@";
+    if (s >= 60) return Math.floor(s / 60) + " @@js.t102@@";
+    return s + " @@js.t103@@";
+  }
+  function refreshTasks() {
+    var list = $("tasks-list");
+    if (!list || !authed()) return;
+    ops("GET", "/ops/jobs").then(function (r) {
+      clear(list);
+      if (!r.ok) { list.appendChild(li("@@js.t001@@ " + errText(r))); return; }
+      var jobs = r.body.jobs || [];
+      if (!jobs.length) { list.appendChild(li("@@js.t095@@")); return; }
+      jobs.forEach(function (t) {
+        var x = document.createElement("li");
+        x.className = "task-" + t.state;
+        var head = (KINDS[t.kind] || t.kind) + ": " + t.title + " — " + (STATES[t.state] || t.state);
+        x.appendChild(document.createTextNode(head + " "));
+        var bar = document.createElement("progress");
+        bar.max = 100;
+        bar.value = t.percent || 0;
+        x.appendChild(bar);
+        var tail = " " + Math.floor(t.percent || 0) + " %";
+        if (t.total) tail += " (" + t.done + "/" + t.total + ")";
+        if (t.state === "running" && t.eta_secs != null) tail += ", @@js.t096@@ " + duration(t.eta_secs);
+        x.appendChild(document.createTextNode(tail));
+        list.appendChild(x);
+      });
+    });
+  }
+  if ($("tasks-list")) {
+    setInterval(function () { if (!$("status").hidden) refreshTasks(); }, 5000);
+  }
 
   // --- Indexing job: poll until done.
   var JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -513,6 +553,7 @@
   });
   say($("ops-auth-state"), token ? "@@js.t011@@" : "@@js.t012@@");
   refreshStatus();
+  refreshTasks();
   refreshPending();
   refreshFiles();
   // Menu navigation: open and focus the section from the address.

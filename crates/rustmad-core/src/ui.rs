@@ -318,6 +318,8 @@ const OPS_BODY: &str = concat!(
     "  <h2 id=\"h-status\">@@ui.t020@@</h2>\n",
     "  <button type=\"button\" id=\"status-refresh\">@@ui.t033@@</button>\n",
     "  <ul id=\"status-list\" class=\"status-list\"></ul>\n",
+    "  <h3 id=\"h-tasks\">@@ui.t088@@</h3>\n",
+    "  <ul id=\"tasks-list\" class=\"tasks-list\" aria-live=\"polite\"></ul>\n",
     "</section>\n",
     "<section id=\"files\" aria-labelledby=\"h-files\">\n",
     "  <h2 id=\"h-files\">@@ui.t016@@</h2>\n",
