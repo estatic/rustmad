@@ -59,19 +59,29 @@ pub fn spawn_group(program: &Path, args: &[&OsStr]) -> Result<GroupChild, ProcEr
     let mut cmd = Command::new(program);
     #[cfg(unix)]
     cmd.process_group(0);
-    let child = cmd
-        .args(args)
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                ProcError::Missing(name.clone())
+        .kill_on_drop(true);
+    // ETXTBSY: a script that was just written can be held open for writing for a moment
+    // by another thread's fork (before its exec). A short retry is the usual cure.
+    let mut tries = 0;
+    let spawned = loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(26) && tries < 3 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            _ => ProcError::Io(e.to_string()),
-        })?;
+            other => break other,
+        }
+    };
+    let child = spawned.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+            ProcError::Missing(name.clone())
+        }
+        _ => ProcError::Io(e.to_string()),
+    })?;
     let group = GroupKill(child.id().and_then(|p| i32::try_from(p).ok()));
     Ok(GroupChild { name, child, group })
 }
