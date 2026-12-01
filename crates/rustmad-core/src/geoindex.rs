@@ -345,14 +345,46 @@ impl GeoIndex {
             }
             along += seg;
         }
-        let mut hits: Vec<GeoHit> = best
+        let hits: Vec<GeoHit> = best
             .into_iter()
             .map(|(i, (d, at))| self.hit(i, d, Some(at)))
             .collect();
-        hits.sort_by(|a, b| a.at_km.unwrap_or(0.0).total_cmp(&b.at_km.unwrap_or(0.0)));
-        hits.truncate(limit);
-        Ok(hits)
+        Ok(spread(hits, along / 1000.0, limit))
     }
+}
+
+/// At most `limit` hits in route order. With more hits than `limit`, the route is cut
+/// into `limit` equal parts and the parts give hits in turns (nearest to the line
+/// first), so a dense city at the start does not hide the rest of the route.
+fn spread(mut hits: Vec<GeoHit>, len_km: f64, limit: usize) -> Vec<GeoHit> {
+    let at = |h: &GeoHit| h.at_km.unwrap_or(0.0);
+    if hits.len() > limit && limit > 0 {
+        let mut parts: Vec<Vec<GeoHit>> = vec![Vec::new(); limit];
+        for h in hits.drain(..) {
+            let k = if len_km > 0.0 {
+                ((at(&h) / len_km * limit as f64) as usize).min(limit - 1)
+            } else {
+                0
+            };
+            parts[k].push(h);
+        }
+        for p in &mut parts {
+            // Farthest last: `pop` takes the nearest.
+            p.sort_by_key(|h| std::cmp::Reverse(h.dist_m));
+        }
+        while hits.len() < limit {
+            for p in &mut parts {
+                if hits.len() < limit {
+                    if let Some(h) = p.pop() {
+                        hits.push(h);
+                    }
+                }
+            }
+        }
+    }
+    hits.truncate(limit);
+    hits.sort_by(|a, b| at(a).total_cmp(&at(b)));
+    hits
 }
 
 /// Limits of `along` (request size and work).

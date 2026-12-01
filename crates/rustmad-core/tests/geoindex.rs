@@ -103,6 +103,41 @@ mod index {
         assert!(hits[0].dist_m < 2_000);
     }
 
+    /// A dense city at the start must not eat the whole limit: with more hits than
+    /// `limit`, the answer covers the whole route (found on ruwiki: 100 of 100 hits in
+    /// the first 68 km of a 300 km route, Split missing).
+    #[test]
+    fn along_limit_spreads_over_the_route() {
+        let d = dir("spread");
+        let mut lines: Vec<String> = (0..50)
+            .map(|i| {
+                format!(
+                    r#"{{"lat":{},"lon":15.9775,"path":"A/Z{i}","title":"Z{i}"}}"#,
+                    45.8131 + i as f64 * 0.0001
+                )
+            })
+            .collect();
+        lines
+            .push(r#"{"lat":45.4929,"lon":15.5553,"path":"A/Karlovac","title":"Karlovac"}"#.into());
+        lines.push(r#"{"lat":43.5081,"lon":16.4402,"path":"A/Split","title":"Split"}"#.into());
+        std::fs::write(d.join("geo/dense.jsonl"), lines.join("\n")).unwrap();
+        let g = GeoIndex::load(&d);
+        let line = [[15.9775, 45.8131], [15.5553, 45.4929], [16.4402, 43.5081]];
+        let hits = g.along(&line, 5_000.0, 10).unwrap();
+        assert_eq!(hits.len(), 10);
+        let titles: Vec<&str> = hits.iter().map(|h| h.title.as_str()).collect();
+        assert!(
+            titles.contains(&"Karlovac") && titles.contains(&"Split"),
+            "{titles:?}"
+        );
+        assert!(
+            hits.windows(2).all(|w| w[0].at_km <= w[1].at_km),
+            "route order"
+        );
+        // Fewer hits than the limit: all of them.
+        assert_eq!(g.along(&line, 5_000.0, 100).unwrap().len(), 52);
+    }
+
     #[test]
     fn along_in_route_order() {
         let d = dir("along");
