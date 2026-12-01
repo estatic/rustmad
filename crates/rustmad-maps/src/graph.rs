@@ -47,7 +47,13 @@ pub struct Place {
     pub name: String,
     pub population: u64,
     pub kind: String,
+    /// Other names (`name:ru`, `name:en`, …) for search.
+    #[serde(default)]
+    pub names: Vec<String>,
 }
+
+/// `place` values kept as named places (population optional).
+pub const PLACE_KINDS: [&str; 5] = ["city", "town", "village", "hamlet", "suburb"];
 
 /// `767 131`, `12,500`, `3000;3100` → the first number.
 fn population(v: &str) -> Option<u64> {
@@ -297,18 +303,21 @@ pub fn build(
                     _ => {}
                 }
             }
-            if let (Some(kind), Some(name), Some(pop)) = (
-                tag(&tags, "place"),
-                tag(&tags, "name"),
-                tag(&tags, "population").and_then(population),
-            ) {
-                if place_ids.insert(id) {
+            if let (Some(kind), Some(name)) = (tag(&tags, "place"), tag(&tags, "name")) {
+                if PLACE_KINDS.contains(&kind) && place_ids.insert(id) {
+                    let names = ["name:ru", "name:en", "name:pl", "name:de", "int_name"]
+                        .iter()
+                        .filter_map(|k| tag(&tags, k))
+                        .filter(|n| *n != name)
+                        .map(str::to_string)
+                        .collect();
                     places.push(Place {
                         lat,
                         lon,
                         name: name.to_string(),
-                        population: pop,
+                        population: tag(&tags, "population").and_then(population).unwrap_or(0),
                         kind: kind.to_string(),
+                        names,
                     });
                 }
             }

@@ -69,6 +69,7 @@ fn people_mask(g: &RoadGraph) -> Vec<bool> {
         .places
         .iter()
         .enumerate()
+        .filter(|(_, p)| p.population > 0)
         .map(|(i, p)| {
             let r = zone_radius_m(p.population);
             let dlat = r / 111_320.0;
@@ -132,6 +133,15 @@ pub struct Chokepoint {
     /// None with `fallback_checked` — no way around.
     pub fallback: Option<Fallback>,
     pub fallback_checked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlaceHit {
+    pub name: String,
+    pub kind: String,
+    pub population: u64,
+    pub lat: f64,
+    pub lon: f64,
 }
 
 /// A part of the route on one road.
@@ -750,6 +760,50 @@ impl Router {
             places,
             chokepoints,
         })
+    }
+
+    /// Places by name (any of their names), folded: exact, then prefix, then contains;
+    /// bigger places first within a class.
+    pub fn find_place(&self, q: &str, limit: usize) -> Vec<PlaceHit> {
+        let q = crate::geo::fold(q);
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(u8, u64, &crate::graph::Place)> = self
+            .g
+            .places
+            .iter()
+            .filter_map(|p| {
+                let class = std::iter::once(&p.name)
+                    .chain(p.names.iter())
+                    .map(|n| {
+                        let f = crate::geo::fold(n);
+                        if f == q {
+                            0
+                        } else if f.starts_with(&q) {
+                            1
+                        } else if f.contains(&q) {
+                            2
+                        } else {
+                            3
+                        }
+                    })
+                    .min()
+                    .unwrap_or(3);
+                (class < 3).then_some((class, p.population, p))
+            })
+            .collect();
+        hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        hits.into_iter()
+            .take(limit)
+            .map(|(_, _, p)| PlaceHit {
+                name: p.name.clone(),
+                kind: p.kind.clone(),
+                population: p.population,
+                lat: p.lat,
+                lon: p.lon,
+            })
+            .collect()
     }
 
     fn tail_of(&self, a: usize) -> u32 {

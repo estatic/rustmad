@@ -315,8 +315,9 @@ mod v2 {
             &[("shop", "bakery"), ("population", "5")],
         ));
         let g = graph(vec![way(1, &[1, 2], &[("highway", "residential")])], n);
-        assert_eq!(g.places.len(), 1);
-        let p = &g.places[0];
+        // The village without a population is kept for search (population 0).
+        assert_eq!(g.places.len(), 2);
+        let p = g.places.iter().find(|p| p.name == "Zagreb").unwrap();
         assert_eq!(
             (p.name.as_str(), p.population, p.kind.as_str()),
             ("Zagreb", 767_131, "city")

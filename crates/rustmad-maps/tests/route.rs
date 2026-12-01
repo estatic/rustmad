@@ -682,3 +682,121 @@ mod sheet_names {
         assert_eq!(kinds, ["town", "village"]);
     }
 }
+
+mod places3a {
+    use super::*;
+    use rustmad_maps::geo::fold;
+
+    fn pl(id: i64, lat: f64, lon: f64, tags: &[(&str, &str)]) -> Elem {
+        Elem::Node {
+            id,
+            lat,
+            lon,
+            tags: tags
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    fn rt() -> Router {
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.02),
+            pl(
+                90,
+                45.81,
+                15.98,
+                &[
+                    ("place", "city"),
+                    ("name", "Zagreb"),
+                    ("name:ru", "Загреб"),
+                    ("population", "767131"),
+                ],
+            ),
+            pl(
+                91,
+                43.51,
+                16.44,
+                &[
+                    ("place", "city"),
+                    ("name", "Split"),
+                    ("name:ru", "Сплит"),
+                    ("population", "160577"),
+                ],
+            ),
+            pl(
+                92,
+                45.0,
+                15.01,
+                &[("place", "hamlet"), ("name", "Splitovac")],
+            ),
+            pl(
+                93,
+                45.5,
+                15.5,
+                &[("place", "village"), ("name", "Gornji Split")],
+            ),
+            pl(
+                94,
+                45.2,
+                15.2,
+                &[
+                    ("place", "village"),
+                    ("name", "Đakovo Malo"),
+                    ("population", "120"),
+                ],
+            ),
+            pl(
+                95,
+                45.3,
+                15.3,
+                &[("shop", "bakery"), ("name", "Split Bakery")],
+            ),
+        ];
+        let ways = [way(1, &[1, 2], &[("highway", "residential")])];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
+    #[test]
+    fn places_without_population_kept() {
+        let r = rt();
+        let names: Vec<&str> = r.graph().places.iter().map(|p| p.name.as_str()).collect();
+        assert!(
+            names.contains(&"Splitovac") && names.contains(&"Gornji Split"),
+            "{names:?}"
+        );
+        assert!(!names.contains(&"Split Bakery"));
+    }
+
+    #[test]
+    fn fold_removes_marks() {
+        assert_eq!(fold("Đakovo  Malo"), "dakovo malo");
+        assert_eq!(fold("Łódź"), "lodz");
+        assert_eq!(fold("ZÜRICH"), "zurich");
+        assert_eq!(fold("Сплит"), "сплит");
+    }
+
+    #[test]
+    fn find_by_russian_and_folded_names() {
+        let r = rt();
+        assert_eq!(r.find_place("сплит", 5)[0].name, "Split");
+        assert_eq!(r.find_place("dakovo", 5)[0].name, "Đakovo Malo");
+        assert!(r.find_place("atlantis", 5).is_empty());
+    }
+
+    #[test]
+    fn ranking_exact_prefix_contains_population() {
+        let hits: Vec<String> = rt()
+            .find_place("split", 10)
+            .into_iter()
+            .map(|h| h.name)
+            .collect();
+        assert_eq!(hits, ["Split", "Splitovac", "Gornji Split"]);
+    }
+}
