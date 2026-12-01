@@ -200,6 +200,21 @@ fn real_route() {
                 ..Settings::default()
             },
         ),
+        (
+            "strong people",
+            Settings {
+                people: Level::Strong,
+                ..Settings::default()
+            },
+        ),
+        (
+            "forbid people, no motorway",
+            Settings {
+                people: Level::Forbid,
+                motorway: Level::Forbid,
+                ..Settings::default()
+            },
+        ),
     ] {
         let t = std::time::Instant::now();
         let x = r.route(&[zagreb, split], &s).unwrap();
@@ -428,4 +443,80 @@ fn real_report() {
         rep.route.length_m / 1000,
         rep.route.time_s / 60
     );
+}
+
+mod people {
+    use super::*;
+    use rustmad_maps::route::zone_radius_m;
+
+    fn town(pop: &str) -> Router {
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.03),
+            n(3, 45.0, 15.015),
+            n(7, 45.03, 15.0),
+            n(8, 45.03, 15.03),
+            Elem::Node {
+                id: 60,
+                lat: 45.0,
+                lon: 15.015,
+                tags: vec![
+                    ("place".into(), "town".into()),
+                    ("name".into(), "Town".into()),
+                    ("population".into(), pop.into()),
+                ],
+            },
+        ];
+        let ways = [
+            way(1, &[1, 3, 2], &[("highway", "residential")]),
+            way(2, &[1, 7, 8, 2], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
+    #[test]
+    fn zone_radius_grows_with_population() {
+        assert!((zone_radius_m(1_000) - 1_000.0).abs() < 1.0);
+        assert!((zone_radius_m(100_000) - 6_310.0).abs() < 20.0);
+        assert_eq!(zone_radius_m(10), 500.0);
+        assert_eq!(zone_radius_m(5_000_000), 15_000.0);
+    }
+
+    #[test]
+    fn strong_people_takes_the_loop_around_town() {
+        let rt = town("2000");
+        let s = Settings {
+            people: Level::Strong,
+            ..Settings::default()
+        };
+        let r = rt.route(&[A, B], &s).unwrap();
+        assert!(!passes(&r.geometry, N3), "loop around the town");
+        assert!(r.length_m > 8000);
+    }
+
+    #[test]
+    fn little_people_keeps_the_short_way() {
+        let rt = town("2000");
+        let s = Settings {
+            people: Level::Little,
+            ..Settings::default()
+        };
+        assert!(passes(&rt.route(&[A, B], &s).unwrap().geometry, N3));
+    }
+
+    #[test]
+    fn forbid_people_still_reaches_a_town() {
+        let rt = town("2000");
+        let s = Settings {
+            people: Level::Forbid,
+            ..Settings::default()
+        };
+        // The finish is inside the town: a route exists.
+        assert!(rt.route(&[[15.0, 45.03], N3], &s).is_ok());
+    }
 }

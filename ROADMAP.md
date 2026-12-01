@@ -51,7 +51,8 @@
   - 📋 Part 1b: relief, population, satellite layers
   - ✅ Part 2a: car routes — road graph from Geofabrik PBF (chain compression, CCH), settings per road kind, route on the map, `maps_route` for the assistant; checked in the browser on Croatia
   - ✅ Part 2b step 1: blockages with detours, chokepoint report with fallback crossings (checked on Croatia: tunnels Mala Kapela, Sveti Rok)
-  - 📋 Part 2b: "avoid people", print-out
+  - ✅ Part 2b step 2: "avoid people" — zones around populated places by population, a route setting with four levels
+  - 📋 Part 2b step 3: print-out (route sheet, map pages with a UTM/MGRS grid)
   - 📋 Part 3: Wikipedia articles along the route, assistant skill
   - 📋 Sea charts, dead reckoning
 - 📋 Radio: work with RTL-SDR receivers

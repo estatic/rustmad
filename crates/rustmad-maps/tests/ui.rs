@@ -100,6 +100,7 @@ async fn fragment_has_routing_controls() {
         "maps-route-info",
         "route-motorway",
         "route-track",
+        "route-people",
     ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "no {id}");
     }

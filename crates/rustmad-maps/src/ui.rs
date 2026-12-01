@@ -98,7 +98,7 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
 fn route_settings(t: &BTreeMap<String, String>) -> String {
     let levels = ["allow", "little", "strong", "forbid"];
     [
-        "motorway", "trunk", "primary", "ferry", "tunnel", "bridge", "track",
+        "motorway", "trunk", "primary", "ferry", "tunnel", "bridge", "track", "people",
     ]
     .iter()
     .map(|k| {

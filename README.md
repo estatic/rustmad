@@ -28,7 +28,7 @@ rustmad is written in Rust, runs as a few small services, and needs no cloud acc
 | Wiki | Topic pages curated by the assistant from library articles, editable by people (Sausagewiki); a catalog of topics. |
 | Translation | Machine translation of articles into another language, cached and searchable. |
 | Web (optional) | Web search through SearXNG, page summaries, import of pages into the library with de-duplication. |
-| Maps (component) | Offline maps: pick regions in a tree, see the size, download with a progress bar; the map works without the internet. Car routes with settings (avoid motorways, ferries, tunnels, bridges, tracks — four levels each), blockages with detours, a chokepoint report with fallback crossings. |
+| Maps (component) | Offline maps: pick regions in a tree, see the size, download with a progress bar; the map works without the internet. Car routes with settings (avoid motorways, ferries, tunnels, bridges, tracks, towns and villages — four levels each), blockages with detours, a chokepoint report with fallback crossings. |
 | Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. |
 | Interface | Keyboard-first, themeable (default: green terminal theme); languages: English (default), Russian (Polish and German prepared). |
 

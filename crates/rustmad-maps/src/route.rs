@@ -53,6 +53,54 @@ pub struct Settings {
     pub tunnel: Level,
     pub bridge: Level,
     pub track: Level,
+    /// Roads inside zones around populated places.
+    pub people: Level,
+}
+
+/// Zone radius around a place: `(population / 1000)^0.4` km, 0.5…15 km.
+pub fn zone_radius_m(population: u64) -> f64 {
+    ((population as f64 / 1000.0).powf(0.4) * 1000.0).clamp(500.0, 15_000.0)
+}
+
+/// Mark arcs whose middle geometry point lies in a place zone.
+fn people_mask(g: &RoadGraph) -> Vec<bool> {
+    use rstar::AABB;
+    let zones: Vec<GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, usize>> = g
+        .places
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let r = zone_radius_m(p.population);
+            let dlat = r / 111_320.0;
+            let dlon = dlat / p.lat.to_radians().cos().max(0.01);
+            GeomWithData::new(
+                rstar::primitives::Rectangle::from_corners(
+                    [p.lon - dlon, p.lat - dlat],
+                    [p.lon + dlon, p.lat + dlat],
+                ),
+                i,
+            )
+        })
+        .collect();
+    if zones.is_empty() {
+        return vec![false; g.head.len()];
+    }
+    let tree = RTree::bulk_load(zones);
+    (0..g.head.len())
+        .map(|a| {
+            let (s, e) = (
+                g.arc_geom_first[a] as usize,
+                g.arc_geom_first[a + 1] as usize,
+            );
+            let m = s + (e - s) / 2;
+            let pt = [g.geom_lon[m] as f64, g.geom_lat[m] as f64];
+            tree.locate_in_envelope_intersecting(&AABB::from_point(pt))
+                .any(|z| {
+                    let p = &g.places[z.data];
+                    haversine(p.lat, p.lon, pt[1], pt[0]) <= zone_radius_m(p.population)
+                })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -191,6 +239,8 @@ pub struct Router {
     nodes: RTree<NodePoint>,
     /// Node is in the largest strongly connected component.
     main: Vec<bool>,
+    /// Arc lies in a populated-place zone.
+    people: Vec<bool>,
     /// Travel time in deciseconds per arc (no factors).
     time_ds: Vec<u32>,
     cache: Mutex<Vec<((Settings, u64), Weighted)>>,
@@ -232,9 +282,11 @@ impl Router {
             .map(|i| GeomWithData::new([g.node_lon[i] as f64, g.node_lat[i] as f64], i as u32))
             .collect();
         let main = main_component(&g);
+        let people = people_mask(&g);
         let r = Router {
             nodes: RTree::bulk_load(pts),
             main,
+            people,
             g,
             cch,
             time_ds,
@@ -323,6 +375,15 @@ impl Router {
                 }
                 if flags & FLAG_TRACK != 0 {
                     levels.push(s.track);
+                }
+                if self.people.get(a).copied().unwrap_or(false) {
+                    // "forbid" is a heavy penalty: start and finish usually lie in towns.
+                    f *= match s.people {
+                        Level::Allow => 1,
+                        Level::Little => 2,
+                        Level::Strong => 5,
+                        Level::Forbid => 20,
+                    };
                 }
                 for l in levels {
                     match l.factor() {
