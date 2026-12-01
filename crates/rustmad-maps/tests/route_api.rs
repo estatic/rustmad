@@ -348,3 +348,117 @@ async fn grid_api() {
     );
     assert_eq!(s.get("/public/grid?bbox=x&step=1000").await.status(), 400);
 }
+
+fn with_places(s: &common::Svc) {
+    let w = |id: i64, refs: &[i64]| Elem::Way {
+        id,
+        refs: refs.to_vec(),
+        tags: vec![("highway".into(), "primary".into())],
+    };
+    let place = |id: i64, lat: f64, lon: f64, name: &str, ru: &str| Elem::Node {
+        id,
+        lat,
+        lon,
+        tags: vec![
+            ("place".into(), "town".into()),
+            ("name".into(), name.into()),
+            ("name:ru".into(), ru.into()),
+            ("population".into(), "5000".into()),
+        ],
+    };
+    let nodes = [
+        Elem::Node {
+            id: 1,
+            lat: 45.0,
+            lon: 15.0,
+            tags: vec![],
+        },
+        Elem::Node {
+            id: 2,
+            lat: 45.0,
+            lon: 15.02,
+            tags: vec![],
+        },
+        place(10, 45.0005, 15.0, "Westtown", "Вестаун"),
+        place(11, 45.0005, 15.02, "Easttown", "Истаун"),
+    ];
+    let ways = [w(1, &[1, 2])];
+    let g = build(
+        |f| ways.iter().cloned().for_each(&mut *f),
+        |f| nodes.iter().cloned().for_each(&mut *f),
+        &|_| {},
+    );
+    *s.state.jobs.router().write().unwrap() = Some(Arc::new(Router::new(g, None).0));
+}
+
+#[tokio::test]
+async fn route_by_place_names() {
+    let s = serve(false).await;
+    with_places(&s);
+    let r = s
+        .send(
+            "POST",
+            "/api/route",
+            json!({"points": ["Westtown", "истаун"]}),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let mixed = s
+        .send(
+            "POST",
+            "/api/route",
+            json!({"points": [[15.0, 45.0], "Easttown"]}),
+        )
+        .await;
+    assert_eq!(mixed.status(), 200);
+    let unknown = s
+        .send(
+            "POST",
+            "/api/route",
+            json!({"points": ["Westtown", "Atlantis"]}),
+        )
+        .await;
+    assert_eq!(unknown.status(), 400);
+    let v: Value = unknown.json().await.unwrap();
+    assert!(v["error"].as_str().unwrap().contains("Atlantis"), "{v}");
+}
+
+#[tokio::test]
+async fn places_api_and_mcp() {
+    let s = serve(false).await;
+    assert_eq!(s.get("/api/places?q=west").await.status(), 503);
+    with_places(&s);
+    let v: Value = s
+        .get("/api/places?q=west&limit=5")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v[0]["name"], "Westtown");
+    assert_eq!(
+        s.get("/api/places?q=&limit=5")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    let r = s
+        .mcp(
+            "tools/call",
+            json!({"name": "find_place", "arguments": {"query": "вестаун"}}),
+        )
+        .await;
+    let text = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("Westtown") && text.contains("45.0005"),
+        "{text}"
+    );
+    let route = s
+        .mcp(
+            "tools/call",
+            json!({"name": "route", "arguments": {"points": ["Westtown", "Easttown"]}}),
+        )
+        .await;
+    assert_eq!(route["result"]["isError"], json!(false), "{route}");
+}

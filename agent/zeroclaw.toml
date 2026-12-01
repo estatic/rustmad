@@ -43,6 +43,7 @@ auto_approve = [
   "rustmad__maps_regions",
   "rustmad__maps_job",
   "rustmad__maps_route",
+  "rustmad__maps_find_place",
   "rustmad__maps_blockages",
 ]
 # Limit the agent to the library tools: the built-in ones (shell, glob, file and so on)
@@ -54,6 +55,7 @@ allowed_tools = [
   "rustmad__maps_regions",
   "rustmad__maps_job",
   "rustmad__maps_route",
+  "rustmad__maps_find_place",
   "rustmad__maps_blockages",
 ]
 
@@ -96,6 +98,7 @@ auto_approve = [
   "rustmad_ops__maps_regions",
   "rustmad_ops__maps_job",
   "rustmad_ops__maps_route",
+  "rustmad_ops__maps_find_place",
   "rustmad_ops__maps_blockages",
   "rustmad_ops__maps_block_add",
   "rustmad_ops__maps_block_remove",
@@ -117,6 +120,7 @@ allowed_tools = [
   "rustmad_ops__maps_regions",
   "rustmad_ops__maps_job",
   "rustmad_ops__maps_route",
+  "rustmad_ops__maps_find_place",
   "rustmad_ops__maps_blockages",
   "rustmad_ops__maps_block_add",
   "rustmad_ops__maps_block_remove",

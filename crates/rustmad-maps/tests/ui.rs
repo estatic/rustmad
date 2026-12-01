@@ -145,3 +145,12 @@ async fn print_page_and_button() {
     assert_eq!(s.get("/static/print.js").await.status(), 200);
     assert_eq!(s.get("/static/print.css").await.status(), 200);
 }
+
+#[tokio::test]
+async fn fragment_has_place_search() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    assert!(
+        html.contains("id=\"maps-place-search\"") && html.contains("id=\"maps-place-results\"")
+    );
+}

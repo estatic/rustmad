@@ -106,8 +106,8 @@ Both assistants run in ZeroClaw. Write in any language; the assistant answers in
 | Chat model | `Use the model qwen3:14b for answers.` |
 | Auto-indexing | `Turn on auto-indexing of uploaded files.` |
 | Map regions (maps component) | `Which map regions are downloaded?` / `Download maps of Monaco up to zoom 14.` |
-| Route (maps component) | `Route from [15.98, 45.81] to [16.44, 43.51] without motorways.` |
-| Chokepoints (maps component) | `Which chokepoints are on the route from [15.98, 45.81] to [16.44, 43.51], and is there a way around?` |
+| Route (maps component) | `Route from Zagreb to Split without motorways.` |
+| Chokepoints (maps component) | `Which chokepoints are on the route from Zagreb to Split, and is there a way around?` |
 | Blockage (maps component) | `The tunnel at [15.23, 45.05] is closed: add a blockage of 500 m.` (you confirm it) |
 
 Secrets (tokens, provider addresses) are never changed through the assistant: edit `rustmad.toml` by hand.

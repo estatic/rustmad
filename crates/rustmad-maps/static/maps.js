@@ -370,6 +370,39 @@ async function addBlockage(lngLat) {
   route();
 }
 
+// --- Place search: a click adds the place as a route point.
+
+let searchTimer = null;
+$("maps-place-search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    const q = $("maps-place-search").value.trim();
+    const ul = $("maps-place-results");
+    ul.textContent = "";
+    if (q.length < 2) return;
+    let hits = [];
+    try {
+      hits = await api("GET", "/places?limit=8&q=" + encodeURIComponent(q));
+    } catch (err) {
+      const li = document.createElement("li");
+      li.textContent = err.message;
+      ul.append(li);
+      return;
+    }
+    hits.forEach((h) => {
+      const li = document.createElement("li");
+      li.textContent = h.population ? `${h.name} (${h.population.toLocaleString(LANG)})` : h.name;
+      li.addEventListener("click", () => {
+        if (map) map.flyTo({ center: [h.lon, h.lat], zoom: Math.max(map.getZoom(), 9) });
+        addPoint({ lng: h.lon, lat: h.lat });
+        ul.textContent = "";
+        $("maps-place-search").value = "";
+      });
+      ul.append(li);
+    });
+  }, 300);
+});
+
 // --- Print: the print view gets points, settings and scale in its address.
 
 $("maps-print-open").addEventListener("click", () => {

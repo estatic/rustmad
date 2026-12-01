@@ -27,6 +27,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/download", post(api_download))
         .route("/api/resume", post(api_resume))
         .route("/api/route", post(api_route))
+        .route("/api/places", get(api_places))
         .route("/api/route/report", post(api_report))
         .route("/api/route/sheet", post(api_sheet))
         .route("/public/grid", get(public_grid))
@@ -118,7 +119,9 @@ fn route_error(e: crate::route::RouteError) -> Response {
     let code = match e {
         E::NotReady => StatusCode::SERVICE_UNAVAILABLE,
         E::NoRoute | E::Blocked(_) => StatusCode::NOT_FOUND,
-        E::NoRoadNear(_) | E::TooFewPoints | E::TooManyPoints => StatusCode::BAD_REQUEST,
+        E::NoRoadNear(_) | E::TooFewPoints | E::TooManyPoints | E::UnknownPlace(_) => {
+            StatusCode::BAD_REQUEST
+        }
     };
     (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
 }
@@ -156,7 +159,7 @@ pub const SCALES: [f64; 4] = [50_000.0, 100_000.0, 200_000.0, 500_000.0];
 
 #[derive(serde::Deserialize)]
 struct SheetRequest {
-    points: Vec<[f64; 2]>,
+    points: Vec<crate::PointArg>,
     #[serde(default)]
     settings: crate::route::Settings,
     #[serde(default = "default_scale")]
@@ -218,6 +221,18 @@ async fn public_grid(
         return Err(MapsError::Invalid("bbox=w,s,e,n".into()));
     };
     Ok(Json(crate::print::grid([w, s, e, n], step)?))
+}
+
+async fn api_places(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    let query = q.get("q").map(String::as_str).unwrap_or("");
+    let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(10);
+    match s.find_place(query, limit) {
+        Ok(h) => Json(h).into_response(),
+        Err(e) => route_error(e),
+    }
 }
 
 async fn api_blockages(State(s): State<Arc<AppState>>) -> Json<Vec<crate::blockages::Blockage>> {

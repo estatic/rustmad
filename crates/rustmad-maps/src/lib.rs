@@ -54,10 +54,33 @@ pub struct AppState {
     blockage_lock: std::sync::Mutex<()>,
 }
 
+/// A route point: `[lon, lat]` or a place name (the best search hit is used).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PointArg {
+    Coord([f64; 2]),
+    Name(String),
+}
+
+/// Place names → coordinates of the best hit.
+fn resolve(r: &route::Router, points: &[PointArg]) -> Result<Vec<[f64; 2]>, route::RouteError> {
+    points
+        .iter()
+        .map(|p| match p {
+            PointArg::Coord(c) => Ok(*c),
+            PointArg::Name(n) => r
+                .find_place(n, 1)
+                .first()
+                .map(|h| [h.lon, h.lat])
+                .ok_or_else(|| route::RouteError::UnknownPlace(n.chars().take(80).collect())),
+        })
+        .collect()
+}
+
 /// A route request: `[lon, lat]` points in order and the settings.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct RouteRequest {
-    pub points: Vec<[f64; 2]>,
+    pub points: Vec<PointArg>,
     #[serde(default)]
     pub settings: route::Settings,
 }
@@ -130,7 +153,8 @@ impl AppState {
             .map_err(|_| route::RouteError::NotReady)?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            r.route(&req.points, &req.settings)
+            let pts = resolve(&r, &req.points)?;
+            r.route(&pts, &req.settings)
         })
         .await
         .unwrap_or(Err(route::RouteError::NoRoute))
@@ -150,7 +174,8 @@ impl AppState {
             .map_err(|_| route::RouteError::NotReady)?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            r.report(&req.points, &req.settings)
+            let pts = resolve(&r, &req.points)?;
+            r.report(&pts, &req.settings)
         })
         .await
         .unwrap_or(Err(route::RouteError::NoRoute))
@@ -170,7 +195,8 @@ impl AppState {
             .map_err(|_| route::RouteError::NotReady)?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            r.sheet(&req.points, &req.settings)
+            let pts = resolve(&r, &req.points)?;
+            r.sheet(&pts, &req.settings)
         })
         .await
         .unwrap_or(Err(route::RouteError::NoRoute))
@@ -210,6 +236,16 @@ impl AppState {
             r.set_blockages(&list);
         }
         Ok(true)
+    }
+
+    /// Place search (needs the routing layer: places come from the road data).
+    pub fn find_place(
+        &self,
+        q: &str,
+        limit: usize,
+    ) -> Result<Vec<route::PlaceHit>, route::RouteError> {
+        let r = self.router().ok_or(route::RouteError::NotReady)?;
+        Ok(r.find_place(q, limit.clamp(1, 50)))
     }
 
     /// The router, once a graph is built or loaded.

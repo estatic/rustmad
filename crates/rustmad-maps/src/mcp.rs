@@ -23,7 +23,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
     let s5 = state.clone();
     let s6 = state.clone();
     let s7 = state.clone();
-    let s8 = state;
+    let s8 = state.clone();
+    let s9 = state;
     Server::new("Maps", INSTRUCTIONS)
         .tool(
             "regions",
@@ -83,9 +84,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         )
         .tool(
             "route",
-            "Car route through points given as [lon, lat] (start, optional via points, finish). Settings per road kind: allow, little, strong or forbid for motorway, trunk, primary, ferry, tunnel, bridge, track, people (roads near towns; forbid = avoid at almost any cost).",
+            "Car route through points given as [lon, lat] or place names (start, optional via points, finish). Settings per road kind: allow, little, strong or forbid for motorway, trunk, primary, ferry, tunnel, bridge, track, people (roads near towns; forbid = avoid at almost any cost).",
             json!({"type": "object", "required": ["points"], "properties": {
-                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "maxItems": crate::route::MAX_POINTS},
+                "points": {"type": "array", "description": "Each point is [lon, lat] or a place name (\"Split\", \"Загреб\").", "items": {}, "minItems": 2, "maxItems": crate::route::MAX_POINTS},
                 "settings": {"type": "object"},
                 "report": {"type": "boolean", "description": "Also list chokepoints (bridges, tunnels, ferries, borders, tolls) with fallback crossings."}}}),
             true,
@@ -131,6 +132,28 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
                         out.push(format!("… {} more chokepoints", rep.chokepoints.len() - 15));
                     }
                     Ok(out.join("\n"))
+                })
+            },
+        )
+        .tool(
+            "find_place",
+            "Find a town or village by name in any language (no diacritics needed). Returns name, kind, population and [lon, lat].",
+            json!({"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}}}),
+            true,
+            move |args| {
+                let s = s9.clone();
+                Box::pin(async move {
+                    let q = args["query"].as_str().ok_or("query is required")?;
+                    let limit = args["limit"].as_u64().unwrap_or(5) as usize;
+                    let hits = s.find_place(q, limit.min(20)).map_err(|e| e.to_string())?;
+                    if hits.is_empty() {
+                        return Ok(format!("No place matches \"{q}\"."));
+                    }
+                    Ok(hits
+                        .iter()
+                        .map(|h| format!("{} ({}, {}) at [{:.4}, {:.4}]", h.name, h.kind, h.population, h.lon, h.lat))
+                        .collect::<Vec<_>>()
+                        .join("\n"))
                 })
             },
         )

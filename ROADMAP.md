@@ -53,7 +53,8 @@
   - ✅ Part 2b step 1: blockages with detours, chokepoint report with fallback crossings (checked on Croatia: tunnels Mala Kapela, Sveti Rok)
   - ✅ Part 2b step 2: "avoid people" — zones around populated places by population, a route setting with four levels
   - ✅ Part 2b step 3: print-out — route sheet and map pages with a UTM grid and MGRS corners (checked as a PDF on Zagreb–Split)
-  - 📋 Part 3: Wikipedia articles along the route, assistant skill
+  - ✅ Part 3a: place search by name (any language, no diacritics needed); routes between place names
+  - 📋 Part 3b: Wikipedia articles along the route; 3c: navigator skill for the assistant
   - 📋 Sea charts, dead reckoning
 - 📋 Radio: work with RTL-SDR receivers
 - 📋 Learning (Kolibri)

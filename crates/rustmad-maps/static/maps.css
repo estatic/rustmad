@@ -54,3 +54,7 @@
 .maps-critical {
   color: #ff5555;
 }
+.maps-places li {
+  cursor: pointer;
+  margin: 0.15rem 0;
+}

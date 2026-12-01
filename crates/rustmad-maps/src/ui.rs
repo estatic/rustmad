@@ -61,6 +61,9 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
     <section id="maps-route-settings">
       <h3>{route}</h3>
       <p class="maps-hint">{route_hint}</p>
+      <label>{place_search} <input id="maps-place-search" type="search" autocomplete="off" placeholder="Split, Загреб…"></label>
+      <p class="maps-hint">{place_hint}</p>
+      <ul id="maps-place-results" class="maps-places"></ul>
       {settings}
       <button id="maps-route-clear" type="button">{route_clear}</button>
       <p id="maps-route-info" aria-live="polite"></p>
@@ -87,6 +90,8 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
         routing_layer = esc(&t["routing_layer"]),
         route = esc(&t["route"]),
         route_hint = esc(&t["route_hint"]),
+        place_search = esc(&t["place_search"]),
+        place_hint = esc(&t["place_hint"]),
         route_clear = esc(&t["route_clear"]),
         report_btn = esc(&t["report_btn"]),
         print_scale = esc(&t["print_scale"]),

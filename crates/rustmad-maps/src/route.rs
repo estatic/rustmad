@@ -198,6 +198,8 @@ pub enum RouteError {
     TooManyPoints,
     #[error("a route point is inside the blockage \"{0}\"")]
     Blocked(String),
+    #[error("unknown place: {0}")]
+    UnknownPlace(String),
 }
 
 type NodePoint = GeomWithData<[f64; 2], u32>;
