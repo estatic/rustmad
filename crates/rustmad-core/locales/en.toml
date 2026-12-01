@@ -96,6 +96,10 @@ t085 = "Topics the assistant collected from library articles."
 t086 = "Edit the pages in the"
 t087 = "Source:"
 t088 = "Background tasks"
+t089 = "Agent"
+t090 = "Assistant"
+t091 = "Navigator"
+t092 = "Assistant: the library. Navigator: routes and places. Alt+N switches."
 
 [js]
 t001 = "Error:"

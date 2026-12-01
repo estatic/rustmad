@@ -187,6 +187,31 @@ async fn main_page_splits_chat_and_results() {
     assert!(pane.contains("role=\"search\""), "{pane}");
 }
 
+/// Maps 3c: the chat form has the "Assistant / Navigator" switch; chat.js sends `agent`
+/// and keeps the mode per session.
+#[tokio::test]
+async fn chat_has_agent_switch() {
+    let app = spawn().await;
+    let html = main_html(&app).await;
+    let form = &html[html.find("<form id=\"chat-form\"").unwrap()..];
+    let form = &form[..form.find("</form>").unwrap()];
+    assert!(form.contains("<select id=\"chat-agent\""), "{form}");
+    assert!(form.contains("<option value=\"assistant\""), "{form}");
+    assert!(form.contains("<option value=\"navigator\""), "{form}");
+    assert!(!form.contains("@@"), "translated: {form}");
+    let js = reqwest::get(format!("{app}/static/chat.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("agent: s.agent"),
+        "request sends the session agent"
+    );
+    assert!(js.contains("chat-agent"), "switch is wired");
+}
+
 /// B.5: в левой колонке — список сессий и кнопка новой сессии.
 #[tokio::test]
 async fn main_page_has_session_controls() {

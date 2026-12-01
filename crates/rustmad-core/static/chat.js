@@ -13,6 +13,9 @@
   var srcLog = document.getElementById("sources-log") || log;
   var list = document.getElementById("session-list");
   var newBtn = document.getElementById("session-new");
+  // Agent switch (maps 3c): "assistant" or "navigator", kept per session.
+  var agentSel = document.getElementById("chat-agent");
+  var AGENTS = ["assistant", "navigator"];
 
   var STORE = "rustmad-chat-sessions";
   var CURRENT = "rustmad-chat-current";
@@ -50,8 +53,8 @@
   function remember(id) {
     try { sessionStorage.setItem(CURRENT, id); } catch (e) { /* no storage */ }
   }
-  function fresh() {
-    return { id: newId(), title: "", at: 0, items: [] };
+  function fresh(agent) {
+    return { id: newId(), title: "", at: 0, items: [], agent: agent || "assistant" };
   }
 
   var sessions = load();
@@ -61,6 +64,41 @@
     sessions.forEach(function (s) { if (s.id === cid) current = s; });
   } catch (e) { /* no storage */ }
   if (!current) current = fresh();
+  // Sessions saved before the switch are assistant sessions.
+  sessions.forEach(function (s) {
+    if (AGENTS.indexOf(s.agent) < 0) s.agent = "assistant";
+  });
+  if (AGENTS.indexOf(current.agent) < 0) current.agent = "assistant";
+
+  function showAgent() {
+    if (agentSel) agentSel.value = current.agent;
+  }
+  // A new mode starts a new session: the agents do not share a conversation.
+  function setAgent(agent) {
+    if (AGENTS.indexOf(agent) < 0 || agent === current.agent) return showAgent();
+    if (current.items.length) {
+      current = fresh(agent);
+      remember(current.id);
+      render();
+      renderList();
+    } else {
+      current.agent = agent;
+    }
+    showAgent();
+  }
+  if (agentSel) {
+    agentSel.addEventListener("change", function () {
+      setAgent(agentSel.value);
+      input.focus();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "n" || e.key === "N" || e.code === "KeyN")) {
+        e.preventDefault();
+        setAgent(current.agent === "navigator" ? "assistant" : "navigator");
+        input.focus();
+      }
+    });
+  }
 
   // A session with a message comes first in the list. An empty one is not listed.
   function touch(s, firstText) {
@@ -227,6 +265,7 @@
         remember(s.id);
         render();
         renderList();
+        showAgent();
         input.focus();
       });
       li.appendChild(b);
@@ -237,7 +276,7 @@
   if (newBtn) {
     newBtn.addEventListener("click", function () {
       if (current.items.length) {
-        current = fresh();
+        current = fresh(current.agent);
         remember(current.id);
         render();
         renderList();
@@ -267,7 +306,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ message: text, session: s.id })
+      body: JSON.stringify({ message: text, session: s.id, agent: s.agent })
     })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
@@ -298,4 +337,5 @@
 
   render();
   renderList();
+  showAgent();
 })();
