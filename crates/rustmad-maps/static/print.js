@@ -15,8 +15,8 @@ function el(tag, text, cls) {
 }
 
 function duration(s) {
-  if (s >= 3600) return Math.floor(s / 3600) + " h " + String(Math.round((s % 3600) / 60)).padStart(2, "0") + " min";
-  return Math.max(1, Math.round(s / 60)) + " min";
+  if (s >= 3600) return `${Math.floor(s / 3600)} ${T.print_h} ${String(Math.round((s % 3600) / 60)).padStart(2, "0")} ${T.print_min}`;
+  return `${Math.max(1, Math.round(s / 60))} ${T.print_min}`;
 }
 
 function table(head, rows) {

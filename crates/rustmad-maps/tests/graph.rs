@@ -263,7 +263,7 @@ mod v2 {
             .collect();
         got.sort();
         got.dedup();
-        assert_eq!(got, ["", "D8", "Ilica"]);
+        assert_eq!(got, ["", "D1", "D8"], "primary roads go by their ref");
     }
 
     #[test]
@@ -339,4 +339,37 @@ mod v2 {
         let e = rustmad_maps::graph::load(d.path()).unwrap_err();
         assert!(e.to_string().contains("rebuild"), "{e}");
     }
+}
+
+#[test]
+fn major_roads_named_by_ref() {
+    let g = graph(
+        vec![
+            way(
+                1,
+                &[1, 2],
+                &[
+                    ("highway", "motorway"),
+                    ("oneway", "no"),
+                    ("name", "Drežnik"),
+                    ("bridge", "yes"),
+                    ("ref", "A1"),
+                ],
+            ),
+            way(
+                2,
+                &[2, 3],
+                &[("highway", "residential"), ("name", "Ilica"), ("ref", "x")],
+            ),
+        ],
+        nodes(),
+    );
+    let mut got: Vec<&str> = g
+        .arc_name
+        .iter()
+        .map(|&i| g.names[i as usize].as_str())
+        .collect();
+    got.sort();
+    got.dedup();
+    assert_eq!(got, ["A1", "Ilica"]);
 }

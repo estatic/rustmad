@@ -591,14 +591,18 @@ impl Router {
                 }
                 let first = run[0];
                 let gi = g.arc_geom_first[first] as usize;
-                let name = run
-                    .iter()
-                    .map(|&a| {
-                        g.names
-                            .get(g.arc_name.get(a).copied().unwrap_or(0) as usize)
-                    })
-                    .find_map(|n| n.filter(|n| !n.is_empty()).cloned())
-                    .unwrap_or_default();
+                let pick = |v: &Vec<u32>| {
+                    run.iter()
+                        .filter_map(|&a| v.get(a).and_then(|&i| g.names.get(i as usize)))
+                        .find(|n| !n.is_empty())
+                        .cloned()
+                };
+                let name = match (pick(&g.arc_title), pick(&g.arc_name)) {
+                    (Some(t), Some(r)) if t != r => format!("{t} ({r})"),
+                    (Some(t), _) => t,
+                    (None, Some(r)) => r,
+                    (None, None) => String::new(),
+                };
                 found.push((
                     start,
                     Chokepoint {
@@ -712,7 +716,10 @@ impl Router {
             prev = Some(*p);
             let dlon = dlat / p[1].to_radians().cos().max(0.01);
             let env = AABB::from_corners([p[0] - dlon, p[1] - dlat], [p[0] + dlon, p[1] + dlat]);
-            for z in tree.locate_in_envelope(&env) {
+            for z in tree
+                .locate_in_envelope(&env)
+                .filter(|z| matches!(g.places[z.data].kind.as_str(), "city" | "town" | "village"))
+            {
                 let d = haversine(p[1], p[0], z.geom()[1], z.geom()[0]);
                 if d <= SHEET_PLACE_M {
                     let e = best.entry(z.data).or_insert((f64::MAX, 0.0));

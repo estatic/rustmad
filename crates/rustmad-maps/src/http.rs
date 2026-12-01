@@ -30,7 +30,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/route/report", post(api_report))
         .route("/api/route/sheet", post(api_sheet))
         .route("/public/grid", get(public_grid))
-        .route("/ui/print", get(crate::ui::print_page))
+        .route("/public/print", get(crate::ui::print_page))
         .route("/api/blockages", get(api_blockages).post(api_block_add))
         .route(
             "/api/blockages/{id}",

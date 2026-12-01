@@ -374,7 +374,7 @@ async function addBlockage(lngLat) {
 
 $("maps-print-open").addEventListener("click", () => {
   const q = { points, settings: settings(), scale: Number($("maps-print-scale").value) };
-  window.open("/c/maps/print?q=" + encodeURIComponent(JSON.stringify(q)), "_blank");
+  window.open("/c/maps/public/print?q=" + encodeURIComponent(JSON.stringify(q)), "_blank");
 });
 
 // --- Chokepoint report.

@@ -129,9 +129,15 @@ async fn print_page_and_button() {
     let s = serve(false).await;
     let html = s.get("/ui/").await.text().await.unwrap();
     assert!(html.contains("id=\"maps-print-open\"") && html.contains("id=\"maps-print-scale\""));
-    let p = s.get("/ui/print").await;
+    // A standalone document (no core wrapper): printing is not disturbed by the theme.
+    let p = s.get("/public/print").await;
     assert_eq!(p.status(), 200);
+    assert!(p.headers()["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
     let ph = p.text().await.unwrap();
+    assert!(ph.starts_with("<!doctype html>"), "{}", &ph[..40]);
     for id in ["maps-print", "print-sheet", "print-pages", "print-go"] {
         assert!(ph.contains(&format!("id=\"{id}\"")), "no {id}");
     }

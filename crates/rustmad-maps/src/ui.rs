@@ -129,24 +129,38 @@ fn route_settings(t: &BTreeMap<String, String>) -> String {
     .join("\n      ")
 }
 
-/// Print view: route sheet and map pages (filled by `print.js`).
-pub async fn print_page(State(s): State<Arc<AppState>>) -> Html<String> {
+/// Print view: a standalone document (no core wrapper, so the theme does not disturb
+/// printing): route sheet and map pages, filled by `print.js`.
+pub async fn print_page(State(s): State<Arc<AppState>>) -> Response {
     let lang = s.lang();
     let t = texts(&lang);
     let data = esc(&serde_json::to_string(&t).unwrap_or_default());
-    Html(format!(
-        r#"<link rel="stylesheet" href="/c/maps/public/assets/maplibre/maplibre-gl.css">
+    let body = format!(
+        r#"<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} — rustmad</title>
+<link rel="stylesheet" href="/c/maps/public/assets/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="/c/maps/static/print.css">
+</head>
+<body>
 <section id="maps-print" data-lang="{lang}" data-texts="{data}">
   <div id="print-controls"><button id="print-go" type="button" disabled>{go}</button> <span id="print-status">{loading}</span></div>
   <div id="print-sheet"></div>
   <div id="print-pages"></div>
 </section>
-<script type="module" src="/c/maps/static/print.js"></script>"#,
+<script type="module" src="/c/maps/static/print.js"></script>
+</body>
+</html>
+"#,
         lang = esc(&lang),
+        title = esc(&t["print_title"]),
         go = esc(&t["print_go"]),
         loading = esc(&t["print_loading"]),
-    ))
+    );
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
 pub async fn static_file(UrlPath(name): UrlPath<String>) -> Response {

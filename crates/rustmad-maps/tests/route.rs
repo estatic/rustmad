@@ -555,7 +555,7 @@ mod sheet {
                 lat: 45.012,
                 lon: 15.045,
                 tags: vec![
-                    ("place".into(), "hamlet".into()),
+                    ("place".into(), "village".into()),
                     ("name".into(), "Later".into()),
                     ("population".into(), "20".into()),
                 ],
@@ -608,5 +608,77 @@ mod sheet {
         assert_eq!(names, ["Near", "Later"]);
         assert!(s.places[0].at_km < s.places[1].at_km);
         assert!(s.places.iter().all(|p| p.off_m <= 2000));
+    }
+}
+
+mod sheet_names {
+    use super::*;
+
+    #[test]
+    fn chokepoint_keeps_its_own_name_and_road() {
+        let nodes = [n(1, 45.0, 15.0), n(2, 45.0, 15.02), n(3, 45.0, 15.04)];
+        let ways = [
+            way(
+                1,
+                &[1, 2],
+                &[("highway", "motorway"), ("oneway", "no"), ("ref", "A1")],
+            ),
+            way(
+                2,
+                &[2, 3],
+                &[
+                    ("highway", "motorway"),
+                    ("oneway", "no"),
+                    ("ref", "A1"),
+                    ("tunnel", "yes"),
+                    ("name", "Mala Kapela"),
+                ],
+            ),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        let r = Router::new(g, None)
+            .0
+            .report(&[[15.0, 45.0], [15.04, 45.0]], &Settings::default())
+            .unwrap();
+        assert_eq!(r.chokepoints[0].name, "Mala Kapela (A1)");
+    }
+
+    #[test]
+    fn sheet_lists_towns_and_villages_only() {
+        let place = |id: i64, lat: f64, kind: &str| Elem::Node {
+            id,
+            lat,
+            lon: 15.01,
+            tags: vec![
+                ("place".into(), kind.into()),
+                ("name".into(), kind.into()),
+                ("population".into(), "500".into()),
+            ],
+        };
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.02),
+            place(80, 45.001, "village"),
+            place(81, 45.002, "suburb"),
+            place(82, 45.003, "hamlet"),
+            place(83, 45.004, "town"),
+        ];
+        let ways = [way(1, &[1, 2], &[("highway", "primary")])];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        let s = Router::new(g, None)
+            .0
+            .sheet(&[[15.0, 45.0], [15.02, 45.0]], &Settings::default())
+            .unwrap();
+        let mut kinds: Vec<&str> = s.places.iter().map(|p| p.kind.as_str()).collect();
+        kinds.sort();
+        assert_eq!(kinds, ["town", "village"]);
     }
 }

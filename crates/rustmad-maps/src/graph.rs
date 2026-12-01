@@ -84,6 +84,8 @@ pub struct RoadGraph {
     pub geom_lon: Vec<f32>,
     /// Index into `names` per arc (0 — no name).
     pub arc_name: Vec<u32>,
+    /// Own name of the way (`name` tag: a bridge, a tunnel), index into `names`.
+    pub arc_title: Vec<u32>,
     pub names: Vec<String>,
     pub places: Vec<Place>,
 }
@@ -107,6 +109,7 @@ impl RoadGraph {
 struct Road {
     refs: Vec<i64>,
     name: u32,
+    title: u32,
     class: u8,
     flags: u8,
     speed: u8,
@@ -184,6 +187,7 @@ fn road(refs: Vec<i64>, tags: &[(String, String)], name: u32) -> Option<Road> {
     Some(Road {
         refs,
         name,
+        title: 0,
         class,
         flags,
         speed,
@@ -202,6 +206,7 @@ pub fn haversine(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 
 struct Arc {
     name: u32,
+    title: u32,
     tail: u32,
     head: u32,
     len: u32,
@@ -229,12 +234,28 @@ pub fn build(
             if refs.len() < 2 || !seen.insert(id) {
                 return;
             }
-            let label = tag(&tags, "name")
-                .or_else(|| tag(&tags, "ref"))
-                .unwrap_or("");
-            let name = if label.is_empty() {
-                0
+            // Major roads go by their number (A1), not by the name of a bridge or tunnel.
+            let major = matches!(
+                tag(&tags, "highway"),
+                Some(
+                    "motorway"
+                        | "motorway_link"
+                        | "trunk"
+                        | "trunk_link"
+                        | "primary"
+                        | "primary_link"
+                )
+            );
+            let label = if major {
+                tag(&tags, "ref").or_else(|| tag(&tags, "name"))
             } else {
+                tag(&tags, "name").or_else(|| tag(&tags, "ref"))
+            }
+            .unwrap_or("");
+            let mut intern = |label: &str| -> u32 {
+                if label.is_empty() {
+                    return 0;
+                }
                 *name_ix
                     .entry(label.replace('\n', " "))
                     .or_insert_with_key(|k| {
@@ -242,7 +263,10 @@ pub fn build(
                         (names.len() - 1) as u32
                     })
             };
-            if let Some(r) = road(refs, &tags, name) {
+            let name = intern(label);
+            let title = intern(tag(&tags, "name").unwrap_or(""));
+            if let Some(mut r) = road(refs, &tags, name) {
+                r.title = title;
                 let last = r.refs.len() - 1;
                 for (i, n) in r.refs.iter().enumerate() {
                     let add = if i == 0 || i == last { 2 } else { 1 };
@@ -338,6 +362,7 @@ pub fn build(
             if r.dir >= 0 {
                 arcs.push(Arc {
                     name: r.name,
+                    title: r.title,
                     tail: a,
                     head: b,
                     len,
@@ -352,6 +377,7 @@ pub fn build(
                 g.reverse();
                 arcs.push(Arc {
                     name: r.name,
+                    title: r.title,
                     tail: b,
                     head: a,
                     len,
@@ -384,6 +410,7 @@ pub fn build(
         g.arc_flags.push(a.flags);
         g.arc_speed.push(a.speed);
         g.arc_name.push(a.name);
+        g.arc_title.push(a.title);
         for (la, lo) in a.geom {
             g.geom_lat.push(la);
             g.geom_lon.push(lo);
@@ -469,6 +496,7 @@ pub fn save(g: &RoadGraph, order: &[u32], dir: &std::path::Path) -> std::io::Res
     put(&tmp, "geom_lon.bin", &g.geom_lon, f)?;
     put(&tmp, "order.bin", order, u)?;
     put(&tmp, "arc_name.bin", &g.arc_name, u)?;
+    put(&tmp, "arc_title.bin", &g.arc_title, u)?;
     std::fs::write(tmp.join("names.txt"), g.names.join("\n"))?;
     std::fs::write(
         tmp.join("places.json"),
@@ -520,6 +548,7 @@ pub fn load(dir: &std::path::Path) -> std::io::Result<(RoadGraph, Vec<u32>)> {
         geom_lat: get(&d, "geom_lat.bin", m, 4, f32s)?,
         geom_lon: get(&d, "geom_lon.bin", m, 4, f32s)?,
         arc_name: get(&d, "arc_name.bin", a, 4, u32s)?,
+        arc_title: get(&d, "arc_title.bin", a, 4, u32s)?,
         names: std::fs::read_to_string(d.join("names.txt"))?
             .split('\n')
             .map(str::to_string)
@@ -531,6 +560,7 @@ pub fn load(dir: &std::path::Path) -> std::io::Result<(RoadGraph, Vec<u32>)> {
     if g.head.iter().any(|&h| h as usize >= n)
         || g.first_out.last().copied() != Some(a as u32)
         || g.arc_name.iter().any(|&i| i as usize >= g.names.len())
+        || g.arc_title.iter().any(|&i| i as usize >= g.names.len())
     {
         return Err(std::io::Error::other("graph arrays do not match"));
     }
