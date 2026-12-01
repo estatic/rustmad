@@ -187,6 +187,17 @@ fn tool_specs() -> Vec<Value> {
                 "required": ["book"]}
         }),
         json!({
+            "name": "library_near",
+            "description": "Library articles about places near a point: title, distance, reader link. Use it for \"what is near …\" and to tell about places on a route (get the point with maps_find_place first).",
+            "inputSchema": {"type": "object",
+                "properties": {
+                    "lat": {"type": "number"}, "lon": {"type": "number"},
+                    "radius_km": {"type": "number", "description": "Default 10, at most 100."},
+                    "limit": {"type": "integer", "description": "Default 10, at most 30."}
+                },
+                "required": ["lat", "lon"]}
+        }),
+        json!({
             "name": "library_list",
             "description": "Список книг (ZIM) в библиотеке.",
             "inputSchema": {"type": "object", "properties": {}}
@@ -206,6 +217,7 @@ async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
         "library_search" => library_search(state, args).await,
         "library_get" => library_get(state, args),
         "library_list" => library_list(state).await,
+        "library_near" => library_near(state, args),
         "library_ingest" => library_ingest(state, args),
         other => tool_err(format!("unknown tool: {other}")),
     }
@@ -427,4 +439,33 @@ async fn call_ops_tool(state: &AppState, name: &str, args: &Value) -> Value {
         }
         other => tool_err(format!("unknown tool: {other}")),
     }
+}
+
+fn library_near(state: &AppState, args: &Value) -> Value {
+    let Some(geo) = state.geo() else {
+        return tool_err("geo index is not configured");
+    };
+    let (Some(lat), Some(lon)) = (args["lat"].as_f64(), args["lon"].as_f64()) else {
+        return tool_err("lat and lon are required");
+    };
+    let radius = args["radius_km"].as_f64().unwrap_or(10.0).clamp(0.1, 100.0) * 1000.0;
+    let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
+    let hits = geo.get().near(lat, lon, radius, limit);
+    if hits.is_empty() {
+        return tool_ok("No library articles with coordinates near this point (run the geo index for new books).".to_string());
+    }
+    tool_ok(
+        hits.iter()
+            .map(|h| {
+                format!(
+                    "{} ({}) — {:.1} km — {}",
+                    h.title,
+                    h.book,
+                    h.dist_m as f64 / 1000.0,
+                    crate::geoindex::reader_link(&h.book, &h.path)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }

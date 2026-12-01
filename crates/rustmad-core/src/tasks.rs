@@ -37,6 +37,7 @@ pub fn from_job(j: &JobStatus, now: u64) -> Task {
         "*" => "reindex",
         "curate" => "curate",
         "translate" => "translate",
+        "geo" => "geo",
         _ => "index",
     };
     let title = match kind {

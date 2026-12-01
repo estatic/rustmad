@@ -39,6 +39,7 @@ auto_approve = [
   "rustmad__library_search",
   "rustmad__library_get",
   "rustmad__library_list",
+  "rustmad__library_near",
   # Maps component (read only; present when the maps component is installed).
   "rustmad__maps_regions",
   "rustmad__maps_job",
@@ -52,6 +53,7 @@ allowed_tools = [
   "rustmad__library_search",
   "rustmad__library_get",
   "rustmad__library_list",
+  "rustmad__library_near",
   "rustmad__maps_regions",
   "rustmad__maps_job",
   "rustmad__maps_route",
@@ -85,6 +87,7 @@ skill_bundles = ["ops"]
 [risk_profiles.operator]
 auto_approve = [
   "rustmad__library_list",
+  "rustmad__library_near",
   "rustmad__library_search",
   "rustmad_ops__ops_services",
   "rustmad_ops__ops_job_status",
@@ -107,6 +110,7 @@ auto_approve = [
 ]
 allowed_tools = [
   "rustmad__library_list",
+  "rustmad__library_near",
   "rustmad__library_search",
   "rustmad_ops__ops_services",
   "rustmad_ops__ops_job_status",

@@ -206,6 +206,7 @@ t105 = "Re-index"
 t106 = "Wiki curation"
 t107 = "Translation"
 t108 = "Component"
+t110 = "Geo index of articles"
 t109 = "Index migration"
 
 [srv]

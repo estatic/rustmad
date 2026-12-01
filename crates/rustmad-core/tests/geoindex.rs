@@ -124,3 +124,37 @@ mod hostile {
         assert!(t.elapsed() < std::time::Duration::from_millis(200));
     }
 }
+
+mod dense {
+    use rustmad_core::geoindex::GeoIndex;
+
+    #[test]
+    fn duplicate_points_over_a_dense_area_stay_fast() {
+        let d = std::env::temp_dir().join(format!("rustmad-geo-dense-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("geo")).unwrap();
+        let lines: Vec<String> = (0..50_000)
+            .map(|i| {
+                format!(
+                    r#"{{"lat":{},"lon":{},"path":"A/{i}","title":"T{i}"}}"#,
+                    45.8 + (i % 250) as f64 * 1e-4,
+                    15.97 + (i / 250) as f64 * 1e-4
+                )
+            })
+            .collect();
+        std::fs::write(d.join("geo/b.jsonl"), lines.join("\n")).unwrap();
+        let g = GeoIndex::load(&d);
+        let line = vec![[15.98, 45.81]; 20_000];
+        let t = std::time::Instant::now();
+        let r = g.along(&line, 20_000.0, 10);
+        assert!(
+            t.elapsed() < std::time::Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+        // Either answered (duplicates skipped) or refused by the work budget — never slow.
+        if let Ok(h) = r {
+            assert_eq!(h.len(), 10);
+        }
+    }
+}

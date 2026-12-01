@@ -11,6 +11,8 @@ pub enum Command {
         collection: Option<String>,
         config: PathBuf,
     },
+    /// `geo-index [CONFIG]`: coordinates of library articles.
+    GeoIndex { config: PathBuf },
     /// `migrate-index --from-qdrant [--collection NAME] [CONFIG]`.
     MigrateIndex {
         collection: Option<String>,
@@ -48,6 +50,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("rebuild-index") => {
             let (collection, config) = sub_args(&args[1..])?;
             Ok(Command::RebuildIndex { collection, config })
+        }
+        Some("geo-index") => {
+            let (collection, config) = sub_args(&args[1..])?;
+            if collection.is_some() {
+                return Err("geo-index takes no --collection".into());
+            }
+            Ok(Command::GeoIndex { config })
         }
         Some("migrate-index") => {
             let rest = &args[1..];

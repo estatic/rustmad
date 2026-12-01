@@ -56,6 +56,8 @@ pub struct AppState {
     web: Option<Arc<crate::web::Web>>,
     /// Disk index folder: the migration progress file lives there.
     index_dir: Option<Arc<std::path::PathBuf>>,
+    /// Coordinates of library articles.
+    geo: Option<Arc<crate::geoindex::SharedGeo>>,
     http: reqwest::Client,
 }
 
@@ -87,6 +89,7 @@ impl AppState {
             components: None,
             web: None,
             index_dir: None,
+            geo: None,
             http: reqwest::Client::new(),
         }
     }
@@ -230,6 +233,15 @@ impl AppState {
     }
 
     /// Компоненты: реестр из `components.toml` и шина MQTT.
+    pub fn with_geo(mut self, g: Arc<crate::geoindex::SharedGeo>) -> Self {
+        self.geo = Some(g);
+        self
+    }
+
+    pub(crate) fn geo(&self) -> Option<&Arc<crate::geoindex::SharedGeo>> {
+        self.geo.as_ref()
+    }
+
     pub fn with_index_dir(mut self, dir: std::path::PathBuf) -> Self {
         self.index_dir = Some(Arc::new(dir));
         self
@@ -359,6 +371,9 @@ pub fn router(state: AppState) -> Router {
         .route("/ops/pending/{id}/confirm", post(ops_confirm))
         .route("/ops/pending/{id}/cancel", post(ops_cancel))
         .route("/ops/jobs", get(ops_jobs))
+        .route("/ops/geo/index", post(ops_geo_index))
+        .route("/geo/near", get(geo_near))
+        .route("/geo/along", post(geo_along))
         .route("/ops/jobs/{id}", get(ingest_status))
         .route("/chat", post(chat))
         .route("/web/summary", get(web_summary))
@@ -661,6 +676,8 @@ fn is_public_ui(path: &str, method: &axum::http::Method) -> bool {
         || path == "/reader/wiki"
         || path == "/reader/translation"
         || path == "/reader/file"
+        // Articles near a point (library reading).
+        || path == "/geo/near"
         // Сводка страницы из сети для окна импорта (чтение; запись — `/ops/web/import`).
         || path == "/web/summary"
         || path == "/wiki"
@@ -672,7 +689,8 @@ fn is_public_ui(path: &str, method: &axum::http::Method) -> bool {
 /// Чат публичен, как поиск в UI: агент `assistant` видит только инструменты чтения.
 /// Защита — проверка Origin (выше), Host, длина сообщения и лимит шлюза.
 fn is_public_chat(req: &Request) -> bool {
-    *req.method() == axum::http::Method::POST && req.uri().path() == "/chat"
+    *req.method() == axum::http::Method::POST
+        && (req.uri().path() == "/chat" || req.uri().path() == "/geo/along")
 }
 
 /// Имя хоста без порта, в нижнем регистре: `localhost`, `127.0.0.1`, `[::1]`, а также `allowed`.
@@ -1022,6 +1040,126 @@ async fn start_ingest(
         Ok(id) => (StatusCode::ACCEPTED, Json(json!({ "job_id": id }))).into_response(),
         Err(e @ StartError::Invalid(_)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
         Err(e @ StartError::Busy) => error(StatusCode::CONFLICT, &e.to_string()),
+    }
+}
+
+fn geo_hits(hits: Vec<crate::geoindex::GeoHit>) -> Json<serde_json::Value> {
+    let v: Vec<serde_json::Value> = hits
+        .into_iter()
+        .map(|h| {
+            let mut j = serde_json::json!(h);
+            j["reader"] = crate::geoindex::reader_link(&h.book, &h.path).into();
+            j
+        })
+        .collect();
+    Json(serde_json::Value::Array(v))
+}
+
+async fn geo_near(
+    State(state): State<AppState>,
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    let Some(geo) = state.geo() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "geo index is not configured",
+        );
+    };
+    let num = |k: &str| {
+        q.get(k)
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+    };
+    let (Some(lat), Some(lon)) = (num("lat"), num("lon")) else {
+        return error(StatusCode::BAD_REQUEST, "lat and lon are required");
+    };
+    let radius = num("radius_km").unwrap_or(10.0).clamp(0.1, 100.0) * 1000.0;
+    let limit = num("limit").unwrap_or(20.0).clamp(1.0, 100.0) as usize;
+    geo_hits(geo.get().near(lat, lon, radius, limit)).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct AlongReq {
+    line: Vec<[f64; 2]>,
+    #[serde(default = "default_along_radius")]
+    radius_m: f64,
+    #[serde(default = "default_along_limit")]
+    limit: usize,
+}
+
+fn default_along_radius() -> f64 {
+    3_000.0
+}
+
+fn default_along_limit() -> usize {
+    100
+}
+
+async fn geo_along(
+    State(state): State<AppState>,
+    body: Result<Json<AlongReq>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(geo) = state.geo().cloned() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "geo index is not configured",
+        );
+    };
+    let Ok(Json(r)) = body else {
+        return error(StatusCode::BAD_REQUEST, "line, radius_m");
+    };
+    let limit = r.limit.clamp(1, 500);
+    let res =
+        tokio::task::spawn_blocking(move || geo.get().along(&r.line, r.radius_m, limit)).await;
+    match res {
+        Ok(Ok(hits)) => geo_hits(hits).into_response(),
+        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, &e),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "geo query failed"),
+    }
+}
+
+/// Start the geo index job over the library (operations access).
+async fn ops_geo_index(State(state): State<AppState>) -> Response {
+    let (Some(ingest), Some(geo)) = (state.ingest.clone(), state.geo().cloned()) else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "library is not configured");
+    };
+    let lib = ingest.library_dir().to_path_buf();
+    let started = ingest.start_task("geo", "library", move |progress| async move {
+        let g = geo.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let report = |i: usize, n: usize| {
+                progress.set(&crate::ingest::IngestProgress {
+                    articles_done: i,
+                    articles_total: n,
+                    ..Default::default()
+                })
+            };
+            crate::geoindex::build_library(&lib, g.dir(), &report)
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        geo.reload();
+        match res {
+            Ok(n) => Ok(crate::ingest::IngestProgress {
+                articles_done: n,
+                articles_total: n,
+                ..Default::default()
+            }),
+            Err(e) => Err(crate::ingest::IngestError {
+                resume_offset: 0,
+                progress: Default::default(),
+                cause: crate::ingest::IngestCause::Task(e),
+            }),
+        }
+    });
+    match started {
+        Ok(id) => (
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({ "job_id": id })),
+        )
+            .into_response(),
+        Err(e) => error(StatusCode::CONFLICT, &e.to_string()),
     }
 }
 

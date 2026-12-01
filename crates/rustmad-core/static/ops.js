@@ -98,7 +98,7 @@
 
   // --- Background tasks: core jobs, component jobs, index migration (every 5 s).
   var KINDS = { index: "@@js.t104@@", reindex: "@@js.t105@@", curate: "@@js.t106@@",
-    translate: "@@js.t107@@", component: "@@js.t108@@", migrate: "@@js.t109@@" };
+    translate: "@@js.t107@@", component: "@@js.t108@@", migrate: "@@js.t109@@", geo: "@@js.t110@@" };
   var STATES = { running: "@@js.t097@@", done: "@@js.t098@@", failed: "@@js.t099@@",
     stalled: "@@js.t100@@" };
   function duration(s) {

@@ -162,6 +162,10 @@ impl IngestService {
         Some(s)
     }
 
+    pub fn library_dir(&self) -> &Path {
+        &self.library_dir
+    }
+
     /// All known jobs with live elapsed time and ETA.
     pub fn list(&self) -> Vec<JobStatus> {
         let ids: Vec<String> = self.jobs.lock().unwrap().keys().cloned().collect();

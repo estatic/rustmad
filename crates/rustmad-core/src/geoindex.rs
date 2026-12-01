@@ -257,10 +257,21 @@ impl GeoIndex {
         }
         let mut best: std::collections::HashMap<usize, (f64, f64)> = Default::default();
         let dlat = radius_m / 111_320.0;
-        let mut visit = |p: [f64; 2], at: f64| {
-            let dlon = dlat / p[1].to_radians().cos().max(0.01);
+        // Work budget: envelope candidates examined over all samples.
+        let mut budget = MAX_ALONG_CANDIDATES;
+        let mut last: Option<[f64; 2]> = None;
+        let mut visit = |p: [f64; 2], at: f64| -> Result<(), String> {
+            // A sample closer than `spacing` to the last one adds nothing new.
+            if last.is_some_and(|q| haversine(q[1], q[0], p[1], p[0]) < spacing) {
+                return Ok(());
+            }
+            last = Some(p);
+            let dlon = (dlat / p[1].to_radians().cos().max(0.01)).min(10.0);
             let env = AABB::from_corners([p[0] - dlon, p[1] - dlat], [p[0] + dlon, p[1] + dlat]);
             for z in self.tree.locate_in_envelope(&env) {
+                budget = budget
+                    .checked_sub(1)
+                    .ok_or("too much work for one request")?;
                 let d = haversine(p[1], p[0], z.geom()[1], z.geom()[0]);
                 if d <= radius_m {
                     let e = best.entry(z.data).or_insert((f64::MAX, 0.0));
@@ -269,21 +280,23 @@ impl GeoIndex {
                     }
                 }
             }
+            Ok(())
         };
         let mut along = 0.0;
         if let Some(first) = line.first() {
-            visit(*first, 0.0);
+            visit(*first, 0.0)?;
         }
         for w in line.windows(2) {
             let (q, p) = (w[0], w[1]);
             let seg = haversine(q[1], q[0], p[1], p[0]);
-            let steps = (seg / spacing).ceil().max(1.0) as usize;
+            // A zero-length segment adds no sample.
+            let steps = (seg / spacing).ceil() as usize;
             for k in 1..=steps {
                 let t = k as f64 / steps as f64;
                 visit(
                     [q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t],
                     along + seg * t,
-                );
+                )?;
             }
             along += seg;
         }
@@ -301,6 +314,7 @@ impl GeoIndex {
 pub const MAX_LINE_POINTS: usize = 20_000;
 pub const MAX_ALONG_SAMPLES: usize = 200_000;
 pub const MAX_ALONG_RADIUS_M: f64 = 20_000.0;
+pub const MAX_ALONG_CANDIDATES: usize = 2_000_000;
 
 /// The shared index: loaded on first use, replaced after a geo job.
 #[derive(Default)]
@@ -333,4 +347,63 @@ impl SharedGeo {
     pub fn dir(&self) -> &Path {
         &self.dir
     }
+}
+
+/// Build `<geo_root>/geo/<book>.jsonl` for every `*.zim` in `library_dir`; files of books
+/// no longer in the library are removed. `progress(book, books)`. Returns articles found.
+pub fn build_library(
+    library_dir: &Path,
+    geo_root: &Path,
+    progress: &dyn Fn(usize, usize),
+) -> Result<usize, String> {
+    let mut zims: Vec<std::path::PathBuf> = std::fs::read_dir(library_dir)
+        .map_err(|e| format!("{}: {e}", library_dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "zim"))
+        .collect();
+    zims.sort();
+    let out_dir = geo_root.join("geo");
+    std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    let stems: std::collections::BTreeSet<String> = zims
+        .iter()
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+        .collect();
+    if let Ok(rd) = std::fs::read_dir(&out_dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            if p.extension().is_some_and(|x| x == "jsonl") && !stems.contains(&stem) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let mut n = 0;
+    for (i, zim) in zims.iter().enumerate() {
+        progress(i, zims.len());
+        let stem = zim.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
+        n += build_book(zim, &out_dir.join(format!("{stem}.jsonl")), &|_, _| {})?;
+    }
+    progress(zims.len(), zims.len());
+    Ok(n)
+}
+
+/// Reader link of a hit.
+pub fn reader_link(book: &str, path: &str) -> String {
+    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+    // Unreserved characters stay as they are.
+    const SET: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    format!(
+        "/reader?book={}&path={}",
+        utf8_percent_encode(book, SET),
+        utf8_percent_encode(path, SET)
+    )
 }

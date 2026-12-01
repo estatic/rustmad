@@ -19,6 +19,7 @@ async fn main() -> ExitCode {
         Ok(Command::RebuildIndex { collection, config }) => {
             return rebuild_index(collection.as_deref(), &config).await
         }
+        Ok(Command::GeoIndex { config }) => return geo_index(&config),
         Ok(Command::MigrateIndex { collection, config }) => {
             return migrate_index(collection.as_deref(), &config).await
         }
@@ -122,7 +123,10 @@ async fn main() -> ExitCode {
         .with_services(targets_from_config(&cfg))
         .with_config_path(path.clone())
         .with_lang(cfg.ui.lang)
-        .with_index_dir(cfg.index.dir.clone());
+        .with_index_dir(cfg.index.dir.clone())
+        .with_geo(Arc::new(rustmad_core::geoindex::SharedGeo::new(
+            cfg.index.dir.clone(),
+        )));
     if !cfg.wiki_url.is_empty() {
         state = state
             .with_wiki(Arc::new(WikiProxy::new(&cfg.wiki_url)))
@@ -240,6 +244,28 @@ async fn main() -> ExitCode {
 }
 
 /// `rebuild-index`: обучение центров заново для коллекций дискового индекса.
+/// `geo-index`: coordinates of all library articles into `<index dir>/geo/`.
+fn geo_index(config: &std::path::Path) -> ExitCode {
+    let cfg = match Config::load(config) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("rustmad-core: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let progress = |i: usize, n: usize| eprintln!("geo-index: book {i}/{n}");
+    match rustmad_core::geoindex::build_library(&cfg.library_dir, &cfg.index.dir, &progress) {
+        Ok(n) => {
+            eprintln!("geo-index: {n} articles with coordinates");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("geo-index: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 async fn rebuild_index(only: Option<&str>, config: &std::path::Path) -> ExitCode {
     let cfg = match Config::load(config) {
         Ok(cfg) => cfg,
