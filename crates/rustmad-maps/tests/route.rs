@@ -298,3 +298,81 @@ mod blockages {
         assert_eq!(rustmad_maps::blockages::load(d.path()), list);
     }
 }
+
+mod report {
+    use super::*;
+
+    fn rr() -> Router {
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.02),
+            n(3, 45.0, 15.04),
+            n(4, 45.006, 15.01),
+            n(5, 46.0, 15.0),
+            n(6, 46.0, 15.01),
+        ];
+        let ways = [
+            way(
+                1,
+                &[1, 2],
+                &[
+                    ("highway", "primary"),
+                    ("bridge", "yes"),
+                    ("name", "Old Bridge"),
+                ],
+            ),
+            way(
+                2,
+                &[2, 3],
+                &[
+                    ("highway", "primary"),
+                    ("tunnel", "yes"),
+                    ("name", "Big Tunnel"),
+                ],
+            ),
+            way(
+                3,
+                &[1, 4, 2],
+                &[("highway", "residential"), ("name", "Detour")],
+            ),
+            way(4, &[5, 6], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
+    #[test]
+    fn report_lists_chokepoints_in_order_with_fallbacks() {
+        let r = rr()
+            .report(&[[15.0, 45.0], [15.04, 45.0]], &Settings::default())
+            .unwrap();
+        let kinds: Vec<(&str, &str)> = r
+            .chokepoints
+            .iter()
+            .map(|c| (c.kind.as_str(), c.name.as_str()))
+            .collect();
+        assert_eq!(kinds, [("bridge", "Old Bridge"), ("tunnel", "Big Tunnel")]);
+        let bridge = &r.chokepoints[0];
+        assert!(bridge.fallback_checked);
+        let f = bridge.fallback.as_ref().expect("detour exists");
+        assert!(f.extra_m > 0 && f.extra_s > 0, "{f:?}");
+        let tunnel = &r.chokepoints[1];
+        assert!(
+            tunnel.fallback_checked && tunnel.fallback.is_none(),
+            "no way around the tunnel"
+        );
+        assert!(bridge.length_m > 1000);
+    }
+
+    #[test]
+    fn no_chokepoints_empty() {
+        let r = rr()
+            .report(&[[15.0, 46.0], [15.01, 46.0]], &Settings::default())
+            .unwrap();
+        assert!(r.chokepoints.is_empty());
+    }
+}

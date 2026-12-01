@@ -2,8 +2,8 @@
 //! time × factors); a customized metric per settings set is cached.
 
 use crate::graph::{
-    haversine, RoadGraph, CLASS_MOTORWAY, CLASS_PRIMARY, CLASS_TRUNK, FLAG_BRIDGE, FLAG_FERRY,
-    FLAG_TRACK, FLAG_TUNNEL,
+    haversine, RoadGraph, CLASS_MOTORWAY, CLASS_PRIMARY, CLASS_TRUNK, FLAG_BORDER, FLAG_BRIDGE,
+    FLAG_FERRY, FLAG_TOLL, FLAG_TRACK, FLAG_TUNNEL,
 };
 use cch::{Cch, Metric, INF_WEIGHT};
 use rstar::{primitives::GeomWithData, RTree};
@@ -14,6 +14,10 @@ use std::sync::{Arc, Mutex};
 pub const MAX_SNAP_M: f64 = 5_000.0;
 /// Most points in one request (each leg is a CCH query).
 pub const MAX_POINTS: usize = 25;
+/// Bridges shorter than this are not chokepoints.
+pub const MIN_BRIDGE_M: u64 = 150;
+/// Fallback routes are computed for at most this many chokepoints.
+pub const MAX_FALLBACKS: usize = 10;
 /// Cached metrics (customization ≈ 0.1 s per country).
 const CACHE: usize = 4;
 
@@ -60,6 +64,32 @@ pub struct Route {
     pub bridges: u32,
     pub tunnels: u32,
     pub ferries: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Fallback {
+    /// Extra length and time of the route with this chokepoint forbidden.
+    pub extra_m: i64,
+    pub extra_s: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Chokepoint {
+    /// `bridge`, `tunnel`, `ferry`, `border`, `toll`.
+    pub kind: String,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub length_m: u64,
+    /// None with `fallback_checked` — no way around.
+    pub fallback: Option<Fallback>,
+    pub fallback_checked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Report {
+    pub route: Route,
+    pub chokepoints: Vec<Chokepoint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -345,8 +375,8 @@ impl Router {
         Some(main.unwrap_or(nearest).data)
     }
 
-    /// Route through `points` (`[lon, lat]`) in order.
-    pub fn route(&self, points: &[[f64; 2]], s: &Settings) -> Result<Route, RouteError> {
+    /// Check the points and snap them to graph nodes.
+    fn prepare(&self, points: &[[f64; 2]]) -> Result<Vec<u32>, RouteError> {
         if points.len() < 2 {
             return Err(RouteError::TooFewPoints);
         }
@@ -364,13 +394,27 @@ impl Router {
                 }
             }
         }
-        let ids = points
+        points
             .iter()
             .enumerate()
             .map(|(i, p)| self.snap(*p).ok_or(RouteError::NoRoadNear(i)))
-            .collect::<Result<Vec<u32>, _>>()?;
+            .collect()
+    }
+
+    /// Route through `points` (`[lon, lat]`) in order.
+    pub fn route(&self, points: &[[f64; 2]], s: &Settings) -> Result<Route, RouteError> {
+        let ids = self.prepare(points)?;
         let m = self.metric(s);
-        let (w, metric) = (&m.0, &m.1);
+        Ok(self.query(&ids, &m.0, &m.1)?.0)
+    }
+
+    /// The route over snapped nodes with given weights; also the arcs used, in order.
+    fn query(
+        &self,
+        ids: &[u32],
+        w: &[u32],
+        metric: &Metric,
+    ) -> Result<(Route, Vec<usize>), RouteError> {
         let g = &self.g;
         let mut out = Route {
             geometry: Vec::new(),
@@ -380,6 +424,7 @@ impl Router {
             tunnels: 0,
             ferries: 0,
         };
+        let mut arcs = Vec::new();
         let mut prev_flags = 0u8;
         for leg in ids.windows(2) {
             if leg[0] == leg[1] {
@@ -393,6 +438,7 @@ impl Router {
                     .filter(|&a| g.head[a as usize] == v && w[a as usize] < INF_WEIGHT)
                     .min_by_key(|&a| w[a as usize])
                     .ok_or(RouteError::NoRoute)? as usize;
+                arcs.push(arc);
                 out.length_m += g.arc_len_m[arc] as u64;
                 out.time_s += self.time_ds[arc] as u64;
                 let f = g.arc_flags[arc];
@@ -416,6 +462,104 @@ impl Router {
             }
         }
         out.time_s /= 10;
-        Ok(out)
+        Ok((out, arcs))
+    }
+
+    /// The route plus its chokepoints in order; fallbacks for the biggest ones.
+    pub fn report(&self, points: &[[f64; 2]], s: &Settings) -> Result<Report, RouteError> {
+        let ids = self.prepare(points)?;
+        let m = self.metric(s);
+        let (route, arcs) = self.query(&ids, &m.0, &m.1)?;
+        let g = &self.g;
+        let mut found: Vec<(usize, Chokepoint, Vec<usize>)> = Vec::new();
+        for (bit, kind) in [
+            (FLAG_BRIDGE, "bridge"),
+            (FLAG_TUNNEL, "tunnel"),
+            (FLAG_FERRY, "ferry"),
+            (FLAG_BORDER, "border"),
+            (FLAG_TOLL, "toll"),
+        ] {
+            let mut i = 0;
+            while i < arcs.len() {
+                if g.arc_flags[arcs[i]] & bit == 0 {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < arcs.len() && g.arc_flags[arcs[i]] & bit != 0 {
+                    i += 1;
+                }
+                let run: Vec<usize> = arcs[start..i].to_vec();
+                let len: u64 = run.iter().map(|&a| g.arc_len_m[a] as u64).sum();
+                if bit == FLAG_BRIDGE && len < MIN_BRIDGE_M {
+                    continue;
+                }
+                let first = run[0];
+                let gi = g.arc_geom_first[first] as usize;
+                let name = run
+                    .iter()
+                    .map(|&a| {
+                        g.names
+                            .get(g.arc_name.get(a).copied().unwrap_or(0) as usize)
+                    })
+                    .find_map(|n| n.filter(|n| !n.is_empty()).cloned())
+                    .unwrap_or_default();
+                found.push((
+                    start,
+                    Chokepoint {
+                        kind: kind.into(),
+                        name,
+                        lat: g.geom_lat[gi] as f64,
+                        lon: g.geom_lon[gi] as f64,
+                        length_m: len,
+                        fallback: None,
+                        fallback_checked: false,
+                    },
+                    run,
+                ));
+            }
+        }
+        found.sort_by_key(|(start, _, _)| *start);
+        // Fallbacks for the biggest: ferries, borders, then the longest bridges and tunnels.
+        let rank = |c: &Chokepoint| {
+            let k = match c.kind.as_str() {
+                "ferry" => 0,
+                "border" => 1,
+                "bridge" | "tunnel" => 2,
+                _ => 3,
+            };
+            (k, u64::MAX - c.length_m)
+        };
+        let mut order: Vec<usize> = (0..found.len()).collect();
+        order.sort_by_key(|&i| rank(&found[i].1));
+        for &i in order.iter().take(MAX_FALLBACKS) {
+            let mut w = m.0.clone();
+            let run = &found[i].2;
+            for &a in run {
+                w[a] = INF_WEIGHT;
+                // The same road in the other direction.
+                let (u, v) = (self.tail_of(a), g.head[a]);
+                for b in g.first_out[v as usize]..g.first_out[v as usize + 1] {
+                    if g.head[b as usize] == u {
+                        w[b as usize] = INF_WEIGHT;
+                    }
+                }
+            }
+            let metric = self.cch.customize(&w);
+            found[i].1.fallback_checked = true;
+            found[i].1.fallback = self.query(&ids, &w, &metric).ok().map(|(alt, _)| Fallback {
+                extra_m: alt.length_m as i64 - route.length_m as i64,
+                extra_s: alt.time_s as i64 - route.time_s as i64,
+            });
+        }
+        Ok(Report {
+            route,
+            chokepoints: found.into_iter().map(|(_, c, _)| c).collect(),
+        })
+    }
+
+    fn tail_of(&self, a: usize) -> u32 {
+        // first_out is sorted: the tail is the last node whose first arc is ≤ a.
+        (self.g.first_out.partition_point(|&f| f as usize <= a) - 1) as u32
     }
 }
