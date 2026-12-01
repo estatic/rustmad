@@ -520,3 +520,93 @@ mod people {
         assert!(rt.route(&[[15.0, 45.03], N3], &s).is_ok());
     }
 }
+
+mod sheet {
+    use super::*;
+
+    fn named() -> Router {
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.02),
+            n(3, 45.0, 15.04),
+            n(4, 45.02, 15.04),
+            Elem::Node {
+                id: 70,
+                lat: 45.005,
+                lon: 15.01,
+                tags: vec![
+                    ("place".into(), "village".into()),
+                    ("name".into(), "Near".into()),
+                    ("population".into(), "300".into()),
+                ],
+            },
+            Elem::Node {
+                id: 71,
+                lat: 45.3,
+                lon: 15.3,
+                tags: vec![
+                    ("place".into(), "town".into()),
+                    ("name".into(), "Far".into()),
+                    ("population".into(), "9000".into()),
+                ],
+            },
+            Elem::Node {
+                id: 72,
+                lat: 45.012,
+                lon: 15.045,
+                tags: vec![
+                    ("place".into(), "hamlet".into()),
+                    ("name".into(), "Later".into()),
+                    ("population".into(), "20".into()),
+                ],
+            },
+        ];
+        let ways = [
+            way(1, &[1, 2], &[("highway", "primary"), ("name", "East Road")]),
+            way(2, &[2, 3], &[("highway", "primary"), ("name", "East Road")]),
+            way(3, &[3, 4], &[("highway", "secondary"), ("ref", "D8")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
+    #[test]
+    fn legs_merge_by_road_with_bearings() {
+        let s = named()
+            .sheet(&[[15.0, 45.0], [15.04, 45.02]], &Settings::default())
+            .unwrap();
+        let roads: Vec<&str> = s.legs.iter().map(|l| l.road.as_str()).collect();
+        assert_eq!(roads, ["East Road", "D8"]);
+        assert!(
+            (s.legs[0].bearing - 90.0).abs() < 1.0,
+            "{}",
+            s.legs[0].bearing
+        );
+        assert!(
+            s.legs[1].bearing < 1.0 || s.legs[1].bearing > 359.0,
+            "{}",
+            s.legs[1].bearing
+        );
+        assert_eq!(s.legs[0].start_km, 0.0);
+        assert!((s.legs[1].start_km - s.legs[0].length_m as f64 / 1000.0).abs() < 0.01);
+        assert_eq!(
+            s.legs.iter().map(|l| l.length_m).sum::<u64>(),
+            s.route.length_m
+        );
+    }
+
+    #[test]
+    fn places_near_the_route_in_order() {
+        let s = named()
+            .sheet(&[[15.0, 45.0], [15.04, 45.02]], &Settings::default())
+            .unwrap();
+        let names: Vec<&str> = s.places.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Near", "Later"]);
+        assert!(s.places[0].at_km < s.places[1].at_km);
+        assert!(s.places.iter().all(|p| p.off_m <= 2000));
+    }
+}

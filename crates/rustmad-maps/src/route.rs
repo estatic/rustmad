@@ -134,6 +134,40 @@ pub struct Chokepoint {
     pub fallback_checked: bool,
 }
 
+/// A part of the route on one road.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Leg {
+    pub road: String,
+    pub start_km: f64,
+    pub length_m: u64,
+    /// Initial bearing from the start to the end of the leg, degrees.
+    pub bearing: f64,
+    pub time_s: u64,
+    /// `[lon, lat]` of the leg start.
+    pub start: [f64; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlaceOnRoute {
+    pub name: String,
+    pub population: u64,
+    pub kind: String,
+    pub at_km: f64,
+    /// Distance from the route.
+    pub off_m: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sheet {
+    pub route: Route,
+    pub legs: Vec<Leg>,
+    pub places: Vec<PlaceOnRoute>,
+    pub chokepoints: Vec<Chokepoint>,
+}
+
+/// Places within this distance of the route go on the sheet.
+pub const SHEET_PLACE_M: f64 = 2_000.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     pub route: Route,
@@ -616,6 +650,98 @@ impl Router {
         Ok(Report {
             route,
             chokepoints: found.into_iter().map(|(_, c, _)| c).collect(),
+        })
+    }
+
+    /// Printable route sheet: legs by road, places along the route, chokepoints.
+    pub fn sheet(&self, points: &[[f64; 2]], s: &Settings) -> Result<Sheet, RouteError> {
+        use rstar::AABB;
+        let ids = self.prepare(points)?;
+        let m = self.metric(s);
+        let (route, arcs) = self.query(&ids, &m.0, &m.1)?;
+        let g = &self.g;
+        // Legs: consecutive arcs with the same road name.
+        let mut legs: Vec<Leg> = Vec::new();
+        let mut km = 0.0;
+        let mut i = 0;
+        while i < arcs.len() {
+            let name = g.arc_name.get(arcs[i]).copied().unwrap_or(0);
+            let start = i;
+            while i < arcs.len() && g.arc_name.get(arcs[i]).copied().unwrap_or(0) == name {
+                i += 1;
+            }
+            let first = g.arc_geom_first[arcs[start]] as usize;
+            let last = g.arc_geom_first[arcs[i - 1] + 1] as usize - 1;
+            let length: u64 = arcs[start..i].iter().map(|&a| g.arc_len_m[a] as u64).sum();
+            let time: u64 = arcs[start..i]
+                .iter()
+                .map(|&a| self.time_ds[a] as u64)
+                .sum::<u64>()
+                / 10;
+            legs.push(Leg {
+                road: g.names.get(name as usize).cloned().unwrap_or_default(),
+                start_km: km,
+                length_m: length,
+                bearing: crate::geo::bearing(
+                    g.geom_lat[first] as f64,
+                    g.geom_lon[first] as f64,
+                    g.geom_lat[last] as f64,
+                    g.geom_lon[last] as f64,
+                ),
+                time_s: time,
+                start: [g.geom_lon[first] as f64, g.geom_lat[first] as f64],
+            });
+            km += length as f64 / 1000.0;
+        }
+        // Places near the route: nearest approach and the distance along the route there.
+        let zones: Vec<GeomWithData<[f64; 2], usize>> = g
+            .places
+            .iter()
+            .enumerate()
+            .map(|(i, p)| GeomWithData::new([p.lon, p.lat], i))
+            .collect();
+        let tree = RTree::bulk_load(zones);
+        let mut best: std::collections::HashMap<usize, (f64, f64)> = Default::default();
+        let mut along = 0.0;
+        let mut prev: Option<[f64; 2]> = None;
+        let dlat = SHEET_PLACE_M / 111_320.0;
+        for p in &route.geometry {
+            if let Some(q) = prev {
+                along += haversine(q[1], q[0], p[1], p[0]);
+            }
+            prev = Some(*p);
+            let dlon = dlat / p[1].to_radians().cos().max(0.01);
+            let env = AABB::from_corners([p[0] - dlon, p[1] - dlat], [p[0] + dlon, p[1] + dlat]);
+            for z in tree.locate_in_envelope(&env) {
+                let d = haversine(p[1], p[0], z.geom()[1], z.geom()[0]);
+                if d <= SHEET_PLACE_M {
+                    let e = best.entry(z.data).or_insert((f64::MAX, 0.0));
+                    if d < e.0 {
+                        *e = (d, along / 1000.0);
+                    }
+                }
+            }
+        }
+        let mut places: Vec<PlaceOnRoute> = best
+            .into_iter()
+            .map(|(i, (d, at))| {
+                let p = &g.places[i];
+                PlaceOnRoute {
+                    name: p.name.clone(),
+                    population: p.population,
+                    kind: p.kind.clone(),
+                    at_km: at,
+                    off_m: d.round() as u64,
+                }
+            })
+            .collect();
+        places.sort_by(|a, b| a.at_km.total_cmp(&b.at_km));
+        let chokepoints = self.report(points, s)?.chokepoints;
+        Ok(Sheet {
+            route,
+            legs,
+            places,
+            chokepoints,
         })
     }
 
