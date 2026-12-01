@@ -14,6 +14,7 @@ pub mod job;
 pub mod manifest;
 pub mod mcp;
 pub mod pbf;
+pub mod print;
 pub mod progress;
 pub mod route;
 pub mod selection;
