@@ -93,7 +93,7 @@ The maps component (`rustmad-maps`):
 - Files: `components.toml` (core registry, token) and `maps.toml` (token, broker password), both mode 600.
 - ZeroClaw: the maps tools are already in the agent template (`maps_regions`, `maps_job` for chat; all four for operations — writes still need your confirmation).
 
-Routing ("Routing" check box): the job also downloads the regions' PBF from Geofabrik and builds a road graph. Croatia (PBF 203 MB): about 70 s download, 30 s build, 0.6 GB RAM during the build; bigger countries take more (Poland: several GB of RAM). The graph is stored in the maps folder and loaded at start in about a second.
+Routing ("Routing" check box): the job also downloads the regions' PBF from Geofabrik and builds a road graph. Croatia (PBF 203 MB): about 70 s download, 30 s build, 0.6 GB RAM during the build; bigger countries take more (Poland: several GB of RAM). The graph is stored in the maps folder and loaded at start in about a second. A graph built by an older version must be rebuilt (download again with "Routing" on); until then routes answer "routing is not ready". Blockages are kept in `blockages.json` in the maps folder.
 
 Disk use: an extract is cut from the VersaTiles planet over HTTP ranges, so only the region is downloaded (Liechtenstein at zoom 14: about 6 MB; a country: hundreds of MB to a few GB). The page shows an estimate first; the download starts only after you confirm.
 

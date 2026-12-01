@@ -376,3 +376,56 @@ mod report {
         assert!(r.chokepoints.is_empty());
     }
 }
+
+/// `RUSTMAD_PBF=croatia.osm.pbf cargo test --release -p rustmad-maps --test route real_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_report() {
+    let p = std::path::PathBuf::from(std::env::var("RUSTMAD_PBF").expect("RUSTMAD_PBF"));
+    let g = rustmad_maps::pbf::read_pbf(&[p], &|_| {}).unwrap();
+    println!("places {}, names {}", g.places.len(), g.names.len());
+    let (r, _) = Router::new(g, None);
+    let pts = [[15.98, 45.81], [16.44, 43.51]];
+    let t = std::time::Instant::now();
+    let rep = r.report(&pts, &Settings::default()).unwrap();
+    println!(
+        "report in {:.1}s: {} km, {} chokepoints",
+        t.elapsed().as_secs_f32(),
+        rep.route.length_m / 1000,
+        rep.chokepoints.len()
+    );
+    for c in rep
+        .chokepoints
+        .iter()
+        .filter(|c| c.fallback_checked)
+        .take(6)
+    {
+        println!(
+            "  {} {:?} {} m -> {:?}",
+            c.kind, c.name, c.length_m, c.fallback
+        );
+    }
+    let big = rep
+        .chokepoints
+        .iter()
+        .filter(|c| c.kind == "tunnel" || c.kind == "bridge")
+        .max_by_key(|c| c.length_m)
+        .unwrap();
+    r.set_blockages(&[rustmad_maps::blockages::Blockage {
+        id: "t".into(),
+        lat: big.lat,
+        lon: big.lon,
+        radius_m: 300,
+        label: format!("{} {}", big.kind, big.name),
+    }]);
+    let alt = r.route(&pts, &Settings::default()).unwrap();
+    println!(
+        "blocked {} {:?}: {} km, {} min (was {} km, {} min)",
+        big.kind,
+        big.name,
+        alt.length_m / 1000,
+        alt.time_s / 60,
+        rep.route.length_m / 1000,
+        rep.route.time_s / 60
+    );
+}
