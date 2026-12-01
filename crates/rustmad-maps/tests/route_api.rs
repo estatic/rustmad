@@ -299,3 +299,52 @@ async fn mcp_blockage_tools() {
         "unreachable stays an error"
     );
 }
+
+#[tokio::test]
+async fn sheet_api_with_pages() {
+    let s = serve(false).await;
+    let req = json!({"points": [[15.0, 45.0], [15.02, 45.0]], "scale": 50000});
+    assert_eq!(
+        s.send("POST", "/api/route/sheet", req.clone())
+            .await
+            .status(),
+        503
+    );
+    with_router(&s);
+    let bad = s
+        .send(
+            "POST",
+            "/api/route/sheet",
+            json!({"points": [[15.0, 45.0], [15.02, 45.0]], "scale": 1234}),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    let r = s.send("POST", "/api/route/sheet", req).await;
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    assert!(!v["sheet"]["legs"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(v["sheet"]["route"]["geometry"]["type"], "LineString");
+    assert!(!v["pages"].as_array().unwrap().is_empty());
+    assert!(v["pages"][0]["mgrs_sw"]
+        .as_str()
+        .unwrap()
+        .starts_with("33T"));
+}
+
+#[tokio::test]
+async fn grid_api() {
+    let s = serve(false).await;
+    let ok = s
+        .get("/public/grid?bbox=15.8,45.7,16.2,45.95&step=10000")
+        .await;
+    assert_eq!(ok.status(), 200);
+    let v: Value = ok.json().await.unwrap();
+    assert_eq!(v["type"], "FeatureCollection");
+    assert_eq!(
+        s.get("/public/grid?bbox=10,40,20,50&step=1000")
+            .await
+            .status(),
+        400
+    );
+    assert_eq!(s.get("/public/grid?bbox=x&step=1000").await.status(), 400);
+}

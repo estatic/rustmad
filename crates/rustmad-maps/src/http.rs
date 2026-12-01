@@ -28,6 +28,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/resume", post(api_resume))
         .route("/api/route", post(api_route))
         .route("/api/route/report", post(api_report))
+        .route("/api/route/sheet", post(api_sheet))
+        .route("/public/grid", get(public_grid))
+        .route("/ui/print", get(crate::ui::print_page))
         .route("/api/blockages", get(api_blockages).post(api_block_add))
         .route(
             "/api/blockages/{id}",
@@ -146,6 +149,75 @@ async fn api_report(
         }
         Err(e) => route_error(e),
     }
+}
+
+/// Print scales offered on the page.
+pub const SCALES: [f64; 4] = [50_000.0, 100_000.0, 200_000.0, 500_000.0];
+
+#[derive(serde::Deserialize)]
+struct SheetRequest {
+    points: Vec<[f64; 2]>,
+    #[serde(default)]
+    settings: crate::route::Settings,
+    #[serde(default = "default_scale")]
+    scale: f64,
+}
+
+fn default_scale() -> f64 {
+    200_000.0
+}
+
+async fn api_sheet(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<SheetRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return MapsError::Invalid(e.body_text()).into_response(),
+    };
+    if !SCALES.contains(&req.scale) {
+        return MapsError::Invalid("scale must be 50000, 100000, 200000 or 500000".into())
+            .into_response();
+    }
+    let scale = req.scale;
+    match s
+        .sheet(crate::RouteRequest {
+            points: req.points,
+            settings: req.settings,
+        })
+        .await
+    {
+        Ok(sh) => {
+            let pages = crate::print::pages(&sh.route.geometry, scale);
+            Json(serde_json::json!({
+                "sheet": {
+                    "route": route_json(&sh.route),
+                    "legs": sh.legs,
+                    "places": sh.places,
+                    "chokepoints": sh.chokepoints,
+                },
+                "pages": pages,
+                "scale": scale,
+                "grid_step_m": if scale <= 100_000.0 { 1_000 } else { 10_000 },
+            }))
+            .into_response()
+        }
+        Err(e) => route_error(e),
+    }
+}
+
+async fn public_grid(
+    axum::extract::Query(q): axum::extract::Query<std::collections::BTreeMap<String, String>>,
+) -> Result<Json<serde_json::Value>, MapsError> {
+    let bbox: Vec<f64> = q
+        .get("bbox")
+        .map(|b| b.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+        .unwrap_or_default();
+    let step: f64 = q.get("step").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    let [w, s, e, n] = bbox[..] else {
+        return Err(MapsError::Invalid("bbox=w,s,e,n".into()));
+    };
+    Ok(Json(crate::print::grid([w, s, e, n], step)?))
 }
 
 async fn api_blockages(State(s): State<Arc<AppState>>) -> Json<Vec<crate::blockages::Blockage>> {

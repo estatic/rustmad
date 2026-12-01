@@ -123,3 +123,19 @@ async fn fragment_has_blockage_and_report_controls() {
         assert!(html.contains(&format!("id=\"{id}\"")), "no {id}");
     }
 }
+
+#[tokio::test]
+async fn print_page_and_button() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    assert!(html.contains("id=\"maps-print-open\"") && html.contains("id=\"maps-print-scale\""));
+    let p = s.get("/ui/print").await;
+    assert_eq!(p.status(), 200);
+    let ph = p.text().await.unwrap();
+    for id in ["maps-print", "print-sheet", "print-pages", "print-go"] {
+        assert!(ph.contains(&format!("id=\"{id}\"")), "no {id}");
+    }
+    assert!(!ph.contains("<script>"), "no inline script");
+    assert_eq!(s.get("/static/print.js").await.status(), 200);
+    assert_eq!(s.get("/static/print.css").await.status(), 200);
+}

@@ -370,6 +370,13 @@ async function addBlockage(lngLat) {
   route();
 }
 
+// --- Print: the print view gets points, settings and scale in its address.
+
+$("maps-print-open").addEventListener("click", () => {
+  const q = { points, settings: settings(), scale: Number($("maps-print-scale").value) };
+  window.open("/c/maps/print?q=" + encodeURIComponent(JSON.stringify(q)), "_blank");
+});
+
 // --- Chokepoint report.
 
 $("maps-report").addEventListener("click", async () => {

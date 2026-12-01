@@ -11,6 +11,8 @@ const EN: &str = include_str!("../locales/en.toml");
 const RU: &str = include_str!("../locales/ru.toml");
 const MAPS_JS: &str = include_str!("../static/maps.js");
 const MAPS_CSS: &str = include_str!("../static/maps.css");
+const PRINT_JS: &str = include_str!("../static/print.js");
+const PRINT_CSS: &str = include_str!("../static/print.css");
 
 /// UI texts for a language (`en` for anything without a catalog).
 pub fn texts(lang: &str) -> BTreeMap<String, String> {
@@ -63,6 +65,11 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
       <button id="maps-route-clear" type="button">{route_clear}</button>
       <p id="maps-route-info" aria-live="polite"></p>
       <button id="maps-report" type="button">{report_btn}</button>
+      <label>{print_scale} <select id="maps-print-scale">
+        <option value="50000">1:50 000</option><option value="100000">1:100 000</option>
+        <option value="200000" selected>1:200 000</option><option value="500000">1:500 000</option>
+      </select></label>
+      <button id="maps-print-open" type="button">{print}</button>
       <ul id="maps-report-list" class="maps-report"></ul>
       <h3>{blockages}</h3>
       <p class="maps-hint">{block_hint}</p>
@@ -82,6 +89,8 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
         route_hint = esc(&t["route_hint"]),
         route_clear = esc(&t["route_clear"]),
         report_btn = esc(&t["report_btn"]),
+        print_scale = esc(&t["print_scale"]),
+        print = esc(&t["print"]),
         blockages = esc(&t["blockages"]),
         block_hint = esc(&t["block_hint"]),
         block_radius = esc(&t["block_radius"]),
@@ -120,10 +129,32 @@ fn route_settings(t: &BTreeMap<String, String>) -> String {
     .join("\n      ")
 }
 
+/// Print view: route sheet and map pages (filled by `print.js`).
+pub async fn print_page(State(s): State<Arc<AppState>>) -> Html<String> {
+    let lang = s.lang();
+    let t = texts(&lang);
+    let data = esc(&serde_json::to_string(&t).unwrap_or_default());
+    Html(format!(
+        r#"<link rel="stylesheet" href="/c/maps/public/assets/maplibre/maplibre-gl.css">
+<link rel="stylesheet" href="/c/maps/static/print.css">
+<section id="maps-print" data-lang="{lang}" data-texts="{data}">
+  <div id="print-controls"><button id="print-go" type="button" disabled>{go}</button> <span id="print-status">{loading}</span></div>
+  <div id="print-sheet"></div>
+  <div id="print-pages"></div>
+</section>
+<script type="module" src="/c/maps/static/print.js"></script>"#,
+        lang = esc(&lang),
+        go = esc(&t["print_go"]),
+        loading = esc(&t["print_loading"]),
+    ))
+}
+
 pub async fn static_file(UrlPath(name): UrlPath<String>) -> Response {
     let (body, ct) = match name.as_str() {
         "maps.js" => (MAPS_JS, "text/javascript; charset=utf-8"),
         "maps.css" => (MAPS_CSS, "text/css; charset=utf-8"),
+        "print.js" => (PRINT_JS, "text/javascript; charset=utf-8"),
+        "print.css" => (PRINT_CSS, "text/css; charset=utf-8"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     ([(header::CONTENT_TYPE, ct)], body).into_response()

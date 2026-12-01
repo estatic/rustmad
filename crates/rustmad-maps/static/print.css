@@ -1,0 +1,14 @@
+/* Print view: a sheet table, then one map page per printed page. */
+#maps-print table { border-collapse: collapse; width: 100%; }
+#maps-print th, #maps-print td { border-bottom: 1px solid currentColor; padding: 0.15rem 0.4rem; text-align: left; }
+#maps-print td.n { text-align: right; }
+.print-page h3 { margin: 0.6rem 0 0.2rem; }
+.print-page img { width: 180mm; height: 250mm; display: block; border: 1px solid #000; }
+@media print {
+  @page { size: A4 portrait; margin: 10mm; }
+  body * { visibility: hidden; }
+  #maps-print, #maps-print * { visibility: visible; }
+  #maps-print { position: absolute; left: 0; top: 0; color: #000; background: #fff; font: 10pt sans-serif; }
+  #print-controls { display: none; }
+  .print-page { page-break-before: always; }
+}
