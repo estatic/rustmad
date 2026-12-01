@@ -54,7 +54,8 @@
   - ✅ Part 2b step 2: "avoid people" — zones around populated places by population, a route setting with four levels
   - ✅ Part 2b step 3: print-out — route sheet and map pages with a UTM grid and MGRS corners (checked as a PDF on Zagreb–Split)
   - ✅ Part 3a: place search by name (any language, no diacritics needed); routes between place names
-  - 📋 Part 3b: Wikipedia articles along the route; 3c: navigator skill for the assistant
+  - ✅ Part 3b: library articles with coordinates (geo index from ZIM) — near a point, along the route, on the map and in the print sheet; `library_near` for the assistant
+  - 📋 Part 3c: navigator skill for the assistant
   - 📋 Sea charts, dead reckoning
 - 📋 Radio: work with RTL-SDR receivers
 - 📋 Learning (Kolibri)

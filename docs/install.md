@@ -95,6 +95,8 @@ The maps component (`rustmad-maps`):
 
 Routing ("Routing" check box): the job also downloads the regions' PBF from Geofabrik and builds a road graph. Croatia (PBF 203 MB): about 70 s download, 30 s build, 0.6 GB RAM during the build; bigger countries take more (Poland: several GB of RAM). The graph is stored in the maps folder and loaded at start in about a second. A graph built by an older version must be rebuilt (download again with "Routing" on); until then routes answer "routing is not ready". Blockages are kept in `blockages.json` in the maps folder.
 
+Articles on the map: the core keeps the coordinates of library articles in `<index dir>/geo/<book>.jsonl`. Build them once after adding books — Operations → ask "Build the geo index", `POST /ops/geo/index`, or on the server `rustmad-core geo-index <config>`. It only reads the ZIM files (no embeddings), so it is much faster than indexing; progress is on the Status page.
+
 Disk use: an extract is cut from the VersaTiles planet over HTTP ranges, so only the region is downloaded (Liechtenstein at zoom 14: about 6 MB; a country: hundreds of MB to a few GB). The page shows an estimate first; the download starts only after you confirm.
 
 ## Mode 3 — FreeBSD jails
