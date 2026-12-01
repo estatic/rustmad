@@ -800,3 +800,33 @@ mod places3a {
         assert_eq!(hits, ["Split", "Splitovac", "Gornji Split"]);
     }
 }
+
+/// `RUSTMAD_PBF=croatia.osm.pbf cargo test --release -p rustmad-maps --test route real_places -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_places() {
+    let p = std::path::PathBuf::from(std::env::var("RUSTMAD_PBF").expect("RUSTMAD_PBF"));
+    let g = rustmad_maps::pbf::read_pbf(&[p], &|_| {}).unwrap();
+    println!("places {}", g.places.len());
+    let (r, _) = Router::new(g, None);
+    for q in [
+        "Split",
+        "сплит",
+        "Загреб",
+        "osijek",
+        "Đakovo",
+        "dakovo",
+        "Dubrovnik",
+        "Rijeka",
+    ] {
+        let t = std::time::Instant::now();
+        let h = r.find_place(q, 3);
+        println!(
+            "{q}: {:?} ({:.1} ms)",
+            h.iter()
+                .map(|h| format!("{} {} {}", h.name, h.kind, h.population))
+                .collect::<Vec<_>>(),
+            t.elapsed().as_secs_f64() * 1e3
+        );
+    }
+}
