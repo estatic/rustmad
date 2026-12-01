@@ -82,7 +82,7 @@ ollama pull nomic-embed-text
 3. **Read.** Links open in the reader (Esc closes it). Library shows all books; Wiki shows curated topics.
 4. **Operate.** Operations: ask the operations assistant (“index the book …”, “switch the interface to English”); it proposes an action, you confirm it. Settings and Status are next to it.
 5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status, `m` Maps (with the maps component); `/` search; F1 help.
-6. **Maps.** With the maps component: Maps → "Update catalog" → tick regions → choose the max zoom (tick "Routing" for routes) → see the size → Download. The progress bar shows the time left. Then click the map to add route points; the settings re-route at once. A right click adds a blockage (red circle); "Check chokepoints" lists bridges, tunnels, ferries, borders and tolls with the way around.
+6. **Maps.** With the maps component: Maps → "Update catalog" → tick regions → choose the max zoom (tick "Routing" for routes) → see the size → Download. The progress bar shows the time left. Then click the map to add route points; the settings re-route at once. A right click adds a blockage (red circle); "Check chokepoints" lists bridges, tunnels, ferries, borders and tolls with the way around. "Print" (scale 1:50 000 … 1:500 000) opens a printable route sheet — legs with distance, bearing and time, chokepoints, towns on the way — and map pages along the route with a UTM grid and MGRS corners.
 
 ### Example prompts
 
