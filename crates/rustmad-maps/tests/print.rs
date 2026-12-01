@@ -84,3 +84,18 @@ fn too_dense_grid_refused() {
         "west > east"
     );
 }
+
+#[test]
+fn hostile_bbox_refused_without_allocating() {
+    let t = std::time::Instant::now();
+    assert!(grid([-1e300, 40.0, 1e300, 50.0], 100.0).is_err());
+    assert!(grid([f64::NAN, 40.0, 16.0, 41.0], 1000.0).is_err());
+    assert!(grid([15.0, 40.0, 16.0, 41.0], f64::NAN).is_err());
+    assert!(grid([15.0, 40.0, 16.0, 41.0], f64::INFINITY).is_err());
+    assert!(grid([-200.0, 40.0, -190.0, 41.0], 10_000.0).is_err());
+    assert!(
+        grid([0.0, 0.0, 30.0, 5.0], 100_000.0).is_err(),
+        "wider than 12 degrees"
+    );
+    assert!(t.elapsed() < std::time::Duration::from_millis(100));
+}

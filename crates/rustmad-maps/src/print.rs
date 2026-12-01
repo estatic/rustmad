@@ -10,6 +10,9 @@ pub const PAPER_W_M: f64 = 0.18;
 pub const PAPER_H_M: f64 = 0.25;
 /// Most grid lines in one request.
 pub const MAX_GRID_LINES: usize = 200;
+/// Widest grid area: two UTM zones in longitude, 10 degrees in latitude.
+pub const MAX_SPAN_DEG: f64 = 12.0;
+pub const MAX_LAT_SPAN_DEG: f64 = 10.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Page {
@@ -78,7 +81,16 @@ pub fn pages(geometry: &[[f64; 2]], scale: f64) -> Vec<Page> {
 /// GeoJSON lines with `axis` (`e`/`n`) and a `label` in km.
 pub fn grid(bbox: [f64; 4], step_m: f64) -> Result<Value, MapsError> {
     let [w, s, e, n] = bbox;
-    if !(w < e && s < n && (-80.0..=84.0).contains(&s) && (-80.0..=84.0).contains(&n))
+    let finite = bbox.iter().all(|x| x.is_finite()) && step_m.is_finite();
+    let lon_ok = (-180.0..=180.0).contains(&w) && (-180.0..=180.0).contains(&e);
+    let lat_ok = (-80.0..=84.0).contains(&s) && (-80.0..=84.0).contains(&n);
+    if !(finite
+        && lon_ok
+        && lat_ok
+        && w < e
+        && s < n
+        && e - w <= MAX_SPAN_DEG
+        && n - s <= MAX_LAT_SPAN_DEG)
         || step_m < 100.0
     {
         return Err(MapsError::Invalid("bad bbox or step".into()));
@@ -92,15 +104,15 @@ pub fn grid(bbox: [f64; 4], step_m: f64) -> Result<Value, MapsError> {
     let (n0, n1) = corners.iter().fold((f64::MAX, f64::MIN), |a, c| {
         (a.0.min(c.northing), a.1.max(c.northing))
     });
-    let es: Vec<f64> = ((e0 / step_m).ceil() as i64..=(e1 / step_m).floor() as i64)
-        .map(|k| k as f64 * step_m)
-        .collect();
-    let ns: Vec<f64> = ((n0 / step_m).ceil() as i64..=(n1 / step_m).floor() as i64)
-        .map(|k| k as f64 * step_m)
-        .collect();
-    if es.len() + ns.len() > MAX_GRID_LINES {
+    // Count the lines before building them.
+    let range = |lo: f64, hi: f64| ((lo / step_m).ceil() as i64, (hi / step_m).floor() as i64);
+    let ((ea, eb), (na, nb)) = (range(e0, e1), range(n0, n1));
+    let count = (eb - ea + 1).max(0) + (nb - na + 1).max(0);
+    if count > MAX_GRID_LINES as i64 {
         return Err(MapsError::Invalid("grid too dense for this area".into()));
     }
+    let es: Vec<f64> = (ea..=eb).map(|k| k as f64 * step_m).collect();
+    let ns: Vec<f64> = (na..=nb).map(|k| k as f64 * step_m).collect();
     const SEG: usize = 16;
     let pt = |easting: f64, northing: f64| {
         let (la, lo) = from_utm(&Utm {
