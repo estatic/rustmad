@@ -41,11 +41,19 @@ fn each(paths: &[PathBuf], read: &Arc<AtomicU64>, f: &mut dyn FnMut(Elem)) -> Re
                     id: n.id(),
                     lat: n.lat(),
                     lon: n.lon(),
+                    tags: n
+                        .tags()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
                 }),
                 osmpbf::Element::DenseNode(n) => f(Elem::Node {
                     id: n.id(),
                     lat: n.lat(),
                     lon: n.lon(),
+                    tags: n
+                        .tags()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
                 }),
                 osmpbf::Element::Relation(_) => {}
             })

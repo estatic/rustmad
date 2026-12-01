@@ -13,7 +13,12 @@ fn way(id: i64, refs: &[i64], tags: &[(&str, &str)]) -> Elem {
 }
 
 fn n(id: i64, lat: f64, lon: f64) -> Elem {
-    Elem::Node { id, lat, lon }
+    Elem::Node {
+        id,
+        lat,
+        lon,
+        tags: vec![],
+    }
 }
 
 const A: [f64; 2] = [15.00, 45.00];

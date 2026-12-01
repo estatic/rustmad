@@ -16,21 +16,25 @@ fn small_graph() -> rustmad_maps::graph::RoadGraph {
             id: 1,
             lat: 45.0,
             lon: 15.0,
+            tags: vec![],
         },
         Elem::Node {
             id: 2,
             lat: 45.0,
             lon: 15.02,
+            tags: vec![],
         },
         Elem::Node {
             id: 3,
             lat: 47.0,
             lon: 15.0,
+            tags: vec![],
         },
         Elem::Node {
             id: 4,
             lat: 47.0,
             lon: 15.01,
+            tags: vec![],
         },
     ];
     let ways = [w(1, &[1, 2], "primary"), w(2, &[3, 4], "residential")];

@@ -13,6 +13,7 @@ pub enum Elem {
         id: i64,
         lat: f64,
         lon: f64,
+        tags: Vec<(String, String)>,
     },
     Way {
         id: i64,
@@ -35,6 +36,35 @@ pub const FLAG_BRIDGE: u8 = 1;
 pub const FLAG_TUNNEL: u8 = 2;
 pub const FLAG_FERRY: u8 = 4;
 pub const FLAG_TRACK: u8 = 8;
+pub const FLAG_BORDER: u8 = 16;
+pub const FLAG_TOLL: u8 = 32;
+
+/// A populated place (`place` + `population` + `name`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Place {
+    pub lat: f64,
+    pub lon: f64,
+    pub name: String,
+    pub population: u64,
+    pub kind: String,
+}
+
+/// `767 131`, `12,500`, `3000;3100` → the first number.
+fn population(v: &str) -> Option<u64> {
+    let mut n: u64 = 0;
+    let mut any = false;
+    for c in v.trim().chars() {
+        match c {
+            '0'..='9' => {
+                n = n.checked_mul(10)?.checked_add(c as u64 - '0' as u64)?;
+                any = true;
+            }
+            ' ' | ',' | '.' | '\u{a0}' | '\'' => {}
+            _ => break,
+        }
+    }
+    (any && n > 0).then_some(n)
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RoadGraph {
@@ -52,6 +82,10 @@ pub struct RoadGraph {
     pub arc_geom_first: Vec<u32>,
     pub geom_lat: Vec<f32>,
     pub geom_lon: Vec<f32>,
+    /// Index into `names` per arc (0 — no name).
+    pub arc_name: Vec<u32>,
+    pub names: Vec<String>,
+    pub places: Vec<Place>,
 }
 
 impl RoadGraph {
@@ -72,6 +106,7 @@ impl RoadGraph {
 
 struct Road {
     refs: Vec<i64>,
+    name: u32,
     class: u8,
     flags: u8,
     speed: u8,
@@ -88,7 +123,7 @@ fn yes(v: Option<&str>) -> bool {
 }
 
 /// Car-routable road from way tags; none if cars may not use it.
-fn road(refs: Vec<i64>, tags: &[(String, String)]) -> Option<Road> {
+fn road(refs: Vec<i64>, tags: &[(String, String)], name: u32) -> Option<Road> {
     let hw = tag(tags, "highway");
     let ferry = tag(tags, "route") == Some("ferry");
     let (class, base, link) = match hw.unwrap_or("") {
@@ -148,6 +183,7 @@ fn road(refs: Vec<i64>, tags: &[(String, String)]) -> Option<Road> {
     };
     Some(Road {
         refs,
+        name,
         class,
         flags,
         speed,
@@ -165,6 +201,7 @@ pub fn haversine(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 }
 
 struct Arc {
+    name: u32,
     tail: u32,
     head: u32,
     len: u32,
@@ -185,12 +222,27 @@ pub fn build(
     let mut seen = HashSet::new();
     let mut roads = Vec::new();
     let mut uses: HashMap<i64, u8> = HashMap::new();
+    let mut names: Vec<String> = vec![String::new()];
+    let mut name_ix: HashMap<String, u32> = HashMap::new();
     ways(&mut |e| {
         if let Elem::Way { id, refs, tags } = e {
             if refs.len() < 2 || !seen.insert(id) {
                 return;
             }
-            if let Some(r) = road(refs, &tags) {
+            let label = tag(&tags, "name")
+                .or_else(|| tag(&tags, "ref"))
+                .unwrap_or("");
+            let name = if label.is_empty() {
+                0
+            } else {
+                *name_ix
+                    .entry(label.replace('\n', " "))
+                    .or_insert_with_key(|k| {
+                        names.push(k.clone());
+                        (names.len() - 1) as u32
+                    })
+            };
+            if let Some(r) = road(refs, &tags, name) {
                 let last = r.refs.len() - 1;
                 for (i, n) in r.refs.iter().enumerate() {
                     let add = if i == 0 || i == last { 2 } else { 1 };
@@ -204,10 +256,37 @@ pub fn build(
     progress(0.4);
     // Pass 2: coordinates of the nodes the roads use.
     let mut coord: HashMap<i64, (f32, f32)> = HashMap::with_capacity(uses.len());
+    let mut barrier: HashMap<i64, u8> = HashMap::new();
+    let mut places: Vec<Place> = Vec::new();
+    let mut place_ids = HashSet::new();
     nodes(&mut |e| {
-        if let Elem::Node { id, lat, lon } = e {
+        if let Elem::Node { id, lat, lon, tags } = e {
             if uses.contains_key(&id) {
                 coord.entry(id).or_insert((lat as f32, lon as f32));
+                match tag(&tags, "barrier") {
+                    Some("border_control") => {
+                        barrier.insert(id, FLAG_BORDER);
+                    }
+                    Some("toll_booth") => {
+                        barrier.insert(id, FLAG_TOLL);
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(kind), Some(name), Some(pop)) = (
+                tag(&tags, "place"),
+                tag(&tags, "name"),
+                tag(&tags, "population").and_then(population),
+            ) {
+                if place_ids.insert(id) {
+                    places.push(Place {
+                        lat,
+                        lon,
+                        name: name.to_string(),
+                        population: pop,
+                        kind: kind.to_string(),
+                    });
+                }
             }
         }
     });
@@ -247,6 +326,9 @@ pub fn build(
                 .sum::<f64>()
                 .round()
                 .max(1.0) as u32;
+            let flags = r.refs[s..i]
+                .iter()
+                .fold(r.flags, |f, n| f | barrier.get(n).copied().unwrap_or(0));
             let a = id_of(r.refs[s], coord[&r.refs[s]]);
             let b = id_of(r.refs[i], c);
             start = Some(i);
@@ -255,11 +337,12 @@ pub fn build(
             }
             if r.dir >= 0 {
                 arcs.push(Arc {
+                    name: r.name,
                     tail: a,
                     head: b,
                     len,
                     class: r.class,
-                    flags: r.flags,
+                    flags,
                     speed: r.speed,
                     geom: geom.clone(),
                 });
@@ -268,11 +351,12 @@ pub fn build(
                 let mut g = geom;
                 g.reverse();
                 arcs.push(Arc {
+                    name: r.name,
                     tail: b,
                     head: a,
                     len,
                     class: r.class,
-                    flags: r.flags,
+                    flags,
                     speed: r.speed,
                     geom: g,
                 });
@@ -287,6 +371,8 @@ pub fn build(
         node_lat,
         node_lon,
         first_out: vec![0; n + 1],
+        names,
+        places,
         ..RoadGraph::default()
     };
     g.arc_geom_first.push(0);
@@ -297,6 +383,7 @@ pub fn build(
         g.arc_class.push(a.class);
         g.arc_flags.push(a.flags);
         g.arc_speed.push(a.speed);
+        g.arc_name.push(a.name);
         for (la, lo) in a.geom {
             g.geom_lat.push(la);
             g.geom_lon.push(lo);
@@ -312,7 +399,7 @@ pub fn build(
 
 // --- Storage: `<dir>/graph/` — `graph.json` (format version, sizes) and little-endian arrays.
 
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Meta {
@@ -381,6 +468,12 @@ pub fn save(g: &RoadGraph, order: &[u32], dir: &std::path::Path) -> std::io::Res
     put(&tmp, "geom_lat.bin", &g.geom_lat, f)?;
     put(&tmp, "geom_lon.bin", &g.geom_lon, f)?;
     put(&tmp, "order.bin", order, u)?;
+    put(&tmp, "arc_name.bin", &g.arc_name, u)?;
+    std::fs::write(tmp.join("names.txt"), g.names.join("\n"))?;
+    std::fs::write(
+        tmp.join("places.json"),
+        serde_json::to_vec(&g.places).map_err(std::io::Error::other)?,
+    )?;
     let meta = Meta {
         version: FORMAT_VERSION,
         nodes: g.node_count(),
@@ -409,7 +502,7 @@ pub fn load(dir: &std::path::Path) -> std::io::Result<(RoadGraph, Vec<u32>)> {
         .map_err(std::io::Error::other)?;
     if meta.version != FORMAT_VERSION {
         return Err(std::io::Error::other(format!(
-            "graph format {} (want {FORMAT_VERSION})",
+            "graph format {} — rebuild the routing layer (want {FORMAT_VERSION})",
             meta.version
         )));
     }
@@ -426,9 +519,19 @@ pub fn load(dir: &std::path::Path) -> std::io::Result<(RoadGraph, Vec<u32>)> {
         arc_geom_first: get(&d, "arc_geom_first.bin", a + 1, 4, u32s)?,
         geom_lat: get(&d, "geom_lat.bin", m, 4, f32s)?,
         geom_lon: get(&d, "geom_lon.bin", m, 4, f32s)?,
+        arc_name: get(&d, "arc_name.bin", a, 4, u32s)?,
+        names: std::fs::read_to_string(d.join("names.txt"))?
+            .split('\n')
+            .map(str::to_string)
+            .collect(),
+        places: serde_json::from_slice(&std::fs::read(d.join("places.json"))?)
+            .map_err(std::io::Error::other)?,
     };
     let order = get(&d, "order.bin", n, 4, u32s)?;
-    if g.head.iter().any(|&h| h as usize >= n) || g.first_out.last().copied() != Some(a as u32) {
+    if g.head.iter().any(|&h| h as usize >= n)
+        || g.first_out.last().copied() != Some(a as u32)
+        || g.arc_name.iter().any(|&i| i as usize >= g.names.len())
+    {
         return Err(std::io::Error::other("graph arrays do not match"));
     }
     Ok((g, order))

@@ -1,4 +1,4 @@
-use rustmad_maps::graph::{build, Elem, RoadGraph, FLAG_FERRY};
+use rustmad_maps::graph::{build, Elem, RoadGraph, FLAG_BORDER, FLAG_FERRY, FLAG_TOLL};
 
 fn way(id: i64, refs: &[i64], tags: &[(&str, &str)]) -> Elem {
     Elem::Way {
@@ -12,7 +12,12 @@ fn way(id: i64, refs: &[i64], tags: &[(&str, &str)]) -> Elem {
 }
 
 fn node(id: i64, lat: f64, lon: f64) -> Elem {
-    Elem::Node { id, lat, lon }
+    Elem::Node {
+        id,
+        lat,
+        lon,
+        tags: vec![],
+    }
 }
 
 /// Nodes 1..=9 on a small grid around (45.0, 15.0).
@@ -196,7 +201,7 @@ mod storage {
         let meta = d.path().join("graph/graph.json");
         let s = std::fs::read_to_string(&meta)
             .unwrap()
-            .replace("\"version\":1", "\"version\":0");
+            .replace("\"version\":2", "\"version\":0");
         std::fs::write(&meta, s).unwrap();
         assert!(load(d.path()).is_err(), "old format");
         save(&sample(), &[0, 1, 2, 3, 4], d.path()).unwrap();
@@ -220,4 +225,118 @@ fn real_pbf() {
         t.elapsed().as_secs_f32()
     );
     assert!(g.node_count() > 0);
+}
+
+mod v2 {
+    use super::*;
+
+    fn tagged(id: i64, lat: f64, lon: f64, tags: &[(&str, &str)]) -> Elem {
+        Elem::Node {
+            id,
+            lat,
+            lon,
+            tags: tags
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn names_kept_per_arc() {
+        let g = graph(
+            vec![
+                way(
+                    1,
+                    &[1, 2],
+                    &[("highway", "primary"), ("name", "Ilica"), ("ref", "D1")],
+                ),
+                way(2, &[2, 3], &[("highway", "primary"), ("ref", "D8")]),
+                way(3, &[3, 4], &[("highway", "residential")]),
+            ],
+            nodes(),
+        );
+        let mut got: Vec<&str> = g
+            .arc_name
+            .iter()
+            .map(|&i| g.names[i as usize].as_str())
+            .collect();
+        got.sort();
+        got.dedup();
+        assert_eq!(got, ["", "D8", "Ilica"]);
+    }
+
+    #[test]
+    fn border_and_toll_flag_their_arc() {
+        let mut n = nodes();
+        n.retain(|e| !matches!(e, Elem::Node { id: 2 | 4, .. }));
+        n.push(tagged(2, 45.002, 15.002, &[("barrier", "border_control")]));
+        n.push(tagged(4, 45.004, 15.001, &[("barrier", "toll_booth")]));
+        let g = graph(
+            vec![
+                way(1, &[1, 2, 3], &[("highway", "trunk")]),
+                way(2, &[3, 4, 5], &[("highway", "trunk")]),
+            ],
+            n,
+        );
+        assert_eq!(
+            g.arc_flags.iter().filter(|f| *f & FLAG_BORDER != 0).count(),
+            2
+        );
+        assert_eq!(
+            g.arc_flags.iter().filter(|f| *f & FLAG_TOLL != 0).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn places_with_population_kept() {
+        let mut n = nodes();
+        n.push(tagged(
+            50,
+            45.8,
+            15.98,
+            &[
+                ("place", "city"),
+                ("name", "Zagreb"),
+                ("population", "767 131"),
+            ],
+        ));
+        n.push(tagged(
+            51,
+            45.1,
+            15.1,
+            &[("place", "village"), ("name", "Nowhere")],
+        ));
+        n.push(tagged(
+            52,
+            45.2,
+            15.2,
+            &[("shop", "bakery"), ("population", "5")],
+        ));
+        let g = graph(vec![way(1, &[1, 2], &[("highway", "residential")])], n);
+        assert_eq!(g.places.len(), 1);
+        let p = &g.places[0];
+        assert_eq!(
+            (p.name.as_str(), p.population, p.kind.as_str()),
+            ("Zagreb", 767_131, "city")
+        );
+    }
+
+    #[test]
+    fn format_1_is_not_ready() {
+        let d = tempfile::tempdir().unwrap();
+        let g = graph(
+            vec![way(1, &[1, 2], &[("highway", "residential")])],
+            nodes(),
+        );
+        rustmad_maps::graph::save(&g, &[0, 1], d.path()).unwrap();
+        let meta = d.path().join("graph/graph.json");
+        let s = std::fs::read_to_string(&meta)
+            .unwrap()
+            .replace("\"version\":2", "\"version\":1");
+        std::fs::write(&meta, s).unwrap();
+        let e = rustmad_maps::graph::load(d.path()).unwrap_err();
+        assert!(e.to_string().contains("rebuild"), "{e}");
+    }
 }
