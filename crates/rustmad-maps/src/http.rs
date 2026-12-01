@@ -112,7 +112,7 @@ async fn api_route(
         Err(e) => {
             let code = match e {
                 E::NotReady => StatusCode::SERVICE_UNAVAILABLE,
-                E::NoRoute => StatusCode::NOT_FOUND,
+                E::NoRoute | E::Blocked(_) => StatusCode::NOT_FOUND,
                 E::NoRoadNear(_) | E::TooFewPoints | E::TooManyPoints => StatusCode::BAD_REQUEST,
             };
             (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()

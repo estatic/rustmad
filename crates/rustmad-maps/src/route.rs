@@ -74,6 +74,8 @@ pub enum RouteError {
     TooFewPoints,
     #[error("at most 25 points")]
     TooManyPoints,
+    #[error("a route point is inside the blockage \"{0}\"")]
+    Blocked(String),
 }
 
 type NodePoint = GeomWithData<[f64; 2], u32>;
@@ -161,7 +163,9 @@ pub struct Router {
     main: Vec<bool>,
     /// Travel time in deciseconds per arc (no factors).
     time_ds: Vec<u32>,
-    cache: Mutex<Vec<(Settings, Weighted)>>,
+    cache: Mutex<Vec<((Settings, u64), Weighted)>>,
+    /// Blocked arcs and the blockage list version (part of the cache key).
+    blocked: std::sync::RwLock<(u64, Vec<bool>, Vec<crate::blockages::Blockage>)>,
     customized: Mutex<usize>,
 }
 
@@ -205,6 +209,7 @@ impl Router {
             cch,
             time_ds,
             cache: Mutex::new(Vec::new()),
+            blocked: std::sync::RwLock::new((0, Vec::new(), Vec::new())),
             customized: Mutex::new(0),
         };
         (r, order)
@@ -214,6 +219,48 @@ impl Router {
         &self.g
     }
 
+    /// Apply blockages: every arc with a geometry point inside one is forbidden.
+    pub fn set_blockages(&self, list: &[crate::blockages::Blockage]) {
+        use rstar::AABB;
+        let g = &self.g;
+        let rects: Vec<GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, usize>> = list
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let dlat = b.radius_m as f64 / 111_320.0;
+                let dlon = dlat / b.lat.to_radians().cos().max(0.01);
+                GeomWithData::new(
+                    rstar::primitives::Rectangle::from_corners(
+                        [b.lon - dlon, b.lat - dlat],
+                        [b.lon + dlon, b.lat + dlat],
+                    ),
+                    i,
+                )
+            })
+            .collect();
+        let tree = RTree::bulk_load(rects);
+        let mut mask = vec![false; g.head.len()];
+        if !list.is_empty() {
+            for (a, m) in mask.iter_mut().enumerate() {
+                let (s, e) = (
+                    g.arc_geom_first[a] as usize,
+                    g.arc_geom_first[a + 1] as usize,
+                );
+                *m = (s..e).any(|i| {
+                    let p = [g.geom_lon[i] as f64, g.geom_lat[i] as f64];
+                    tree.locate_in_envelope_intersecting(&AABB::from_point(p))
+                        .any(|r| {
+                            let b = &list[r.data];
+                            haversine(b.lat, b.lon, p[1], p[0]) <= b.radius_m as f64
+                        })
+                });
+            }
+        }
+        let mut bl = self.blocked.write().unwrap();
+        *bl = (bl.0 + 1, mask, list.to_vec());
+        self.cache.lock().unwrap().clear();
+    }
+
     /// Number of customizations so far (cache check).
     pub fn customizations(&self) -> usize {
         *self.customized.lock().unwrap()
@@ -221,6 +268,8 @@ impl Router {
 
     fn weights(&self, s: &Settings) -> Vec<u32> {
         let g = &self.g;
+        let bl = self.blocked.read().unwrap();
+        let blocked = &bl.1;
         (0..g.head.len())
             .map(|a| {
                 let mut f = 1u32;
@@ -251,14 +300,18 @@ impl Router {
                         None => return INF_WEIGHT,
                     }
                 }
+                if blocked.get(a).copied().unwrap_or(false) {
+                    return INF_WEIGHT;
+                }
                 self.time_ds[a].saturating_mul(f).min(INF_WEIGHT - 1)
             })
             .collect()
     }
 
     fn metric(&self, s: &Settings) -> Weighted {
+        let key = (*s, self.blocked.read().unwrap().0);
         let mut c = self.cache.lock().unwrap();
-        if let Some(i) = c.iter().position(|(k, _)| k == s) {
+        if let Some(i) = c.iter().position(|(k, _)| *k == key) {
             let hit = c.remove(i);
             let m = hit.1.clone();
             c.insert(0, hit);
@@ -267,7 +320,7 @@ impl Router {
         let w = self.weights(s);
         let m = Arc::new((w.clone(), self.cch.customize(&w)));
         *self.customized.lock().unwrap() += 1;
-        c.insert(0, (*s, m.clone()));
+        c.insert(0, (key, m.clone()));
         c.truncate(CACHE);
         m
     }
@@ -299,6 +352,17 @@ impl Router {
         }
         if points.len() > MAX_POINTS {
             return Err(RouteError::TooManyPoints);
+        }
+        {
+            let bl = self.blocked.read().unwrap();
+            for p in points {
+                if let Some(b) =
+                    bl.2.iter()
+                        .find(|b| haversine(b.lat, b.lon, p[1], p[0]) <= b.radius_m as f64)
+                {
+                    return Err(RouteError::Blocked(b.label.clone()));
+                }
+            }
         }
         let ids = points
             .iter()

@@ -2,6 +2,7 @@
 //! Spec: `docs/superpowers/specs/2026-11-30-maps-design.md`.
 
 pub mod assets;
+pub mod blockages;
 pub mod catalog;
 pub mod config;
 pub mod error;
@@ -81,6 +82,7 @@ impl AppState {
         std::thread::spawn(move || {
             if let Ok((g, order)) = graph::load(&dir) {
                 let (r, _) = route::Router::new(g, Some(order));
+                r.set_blockages(&blockages::load(&dir));
                 *slot.write().unwrap() = Some(Arc::new(r));
             }
         });

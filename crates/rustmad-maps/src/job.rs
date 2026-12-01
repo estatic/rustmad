@@ -424,6 +424,7 @@ impl Jobs {
             let report = |f: f32| me.report_phase("graph", (f * 500.0) as u64, 1000, started);
             let g = crate::pbf::read_pbf(&paths, &report)?;
             let (router, order) = crate::route::Router::new(g, None);
+            router.set_blockages(&crate::blockages::load(&me.dir));
             report(1.0 * 2.0);
             crate::graph::save(router.graph(), &order, &me.dir).map_err(|e| e.to_string())?;
             Ok::<_, String>(router)

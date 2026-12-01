@@ -235,3 +235,66 @@ fn too_many_points_rejected() {
         RouteError::TooManyPoints
     );
 }
+
+mod blockages {
+    use super::*;
+    use rustmad_maps::blockages::{validate, Blockage};
+
+    fn b(lat: f64, lon: f64, r: u32, label: &str) -> Blockage {
+        Blockage {
+            id: "x".into(),
+            lat,
+            lon,
+            radius_m: r,
+            label: label.into(),
+        }
+    }
+
+    #[test]
+    fn blocked_road_detours() {
+        let rt = router();
+        // The motorway loop passes (45.01, 15.005): block it.
+        rt.set_blockages(&[b(45.01, 15.005, 300, "landslide")]);
+        let r = rt.route(&[A, B], &Settings::default()).unwrap();
+        assert!(passes(&r.geometry, N3), "detour on the street");
+    }
+
+    #[test]
+    fn blockage_on_finish_named() {
+        let rt = router();
+        rt.set_blockages(&[b(45.0, 15.03, 500, "bridge down")]);
+        match rt.route(&[A, B], &Settings::default()) {
+            Err(RouteError::Blocked(l)) => assert_eq!(l, "bridge down"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn cache_cleared_on_change() {
+        let rt = router();
+        rt.route(&[A, B], &Settings::default()).unwrap();
+        rt.set_blockages(&[b(45.01, 15.005, 300, "x")]);
+        rt.route(&[A, B], &Settings::default()).unwrap();
+        assert_eq!(rt.customizations(), 2);
+    }
+
+    #[test]
+    fn limits_validated() {
+        assert!(validate(&[b(45.0, 15.0, 100, "ok")]).is_ok());
+        assert!(validate(&[b(45.0, 15.0, 99, "small")]).is_err());
+        assert!(validate(&[b(45.0, 15.0, 5001, "big")]).is_err());
+        assert!(validate(&[b(45.0, 15.0, 500, &"x".repeat(81))]).is_err());
+        assert!(validate(&[b(95.0, 15.0, 500, "lat")]).is_err());
+        let many: Vec<Blockage> = (0..201).map(|_| b(45.0, 15.0, 500, "m")).collect();
+        assert!(validate(&many).is_err());
+    }
+
+    #[test]
+    fn saved_and_loaded() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(rustmad_maps::blockages::load(d.path()).is_empty());
+        let list = vec![b(45.0, 15.0, 500, "a")];
+        rustmad_maps::blockages::save(d.path(), &list).unwrap();
+        assert_eq!(rustmad_maps::blockages::load(d.path()), list);
+    }
+}
