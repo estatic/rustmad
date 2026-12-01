@@ -17,7 +17,7 @@ Rulings (Claude's call):
 Tests: flag on → JSON with geometry and summary; flag off → the same line as before; schema has no `geometry`.
 
 ### Task 2: core MCP `library_along`
-In `/mcp` and `/mcp/ops` (read). Calls `maps_route` through the component gateway, thins the line (≤ 5 000 points), `along(radius, limit)`, short text answer.
+In `/mcp` (read; the operator gets it through the library bundle). Calls `maps_route` through the component gateway, thins the line (≤ 5 000 points), `along(radius, limit)`, short text answer.
 Tests (mock component): answer lists articles in route order with km; no maps component → error text; component error passes through; listing has the tool; bad `radius_km`/`limit` clamped.
 
 ### Task 3: `/chat` navigator mode
