@@ -37,6 +37,30 @@ fn geohack_dms_and_decimal_params() {
     assert!(close(coords(west), (40.7128, -74.006)));
 }
 
+/// Markup of real Kiwix (mwoffliner) ZIMs: no `geo` span, no geohack link — a page
+/// `<meta name="geo.position">` and `data-param` of the coordinates template.
+#[test]
+fn mwoffliner_zim_markup() {
+    let meta = r#"<head><meta name="geo.position" content="45.8;15.95"></head>"#;
+    assert!(close(coords(meta), (45.8, 15.95)), "{:?}", coords(meta));
+    let reordered = r#"<meta content="-33.87; 151.21" name="geo.position" />"#;
+    assert!(
+        close(coords(reordered), (-33.87, 151.21)),
+        "{:?}",
+        coords(reordered)
+    );
+    let param = r#"<span class="coordinates  nourlexpansion" data-param="45_48_00_N_15_57_00_E_scale:100000_region:HR_type:city">"#;
+    assert!(close(coords(param), (45.8, 15.95)), "{:?}", coords(param));
+    // Page coordinates win over an inline template elsewhere in the text.
+    let both = format!(
+        "{meta}<p>{}</p>",
+        r#"<span class="coordinates" data-param="10_N_20_E">"#
+    );
+    assert!(close(coords(&both), (45.8, 15.95)), "{:?}", coords(&both));
+    assert_eq!(coords(r#"<meta name="geo.position" content="">"#), None);
+    assert_eq!(coords(r#"<meta name="geo.position" content="91;0">"#), None);
+}
+
 #[test]
 fn no_or_bad_coordinates() {
     assert_eq!(coords("<p>No place here</p>"), None);
@@ -100,6 +124,32 @@ mod index {
         let n = build_book(&zim, &d.join("geo/wb.jsonl"), &|_, _| {}).unwrap();
         assert!(d.join("geo/wb.jsonl").exists());
         assert_eq!(GeoIndex::load(&d).len(), n);
+    }
+
+    /// Progress counts articles over all books (not books): one big book must not
+    /// stay at "0 of 1" for hours. Monotonic, ends at total of total.
+    #[test]
+    fn library_progress_counts_articles() {
+        let d = dir("libprog");
+        let lib = d.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let zim = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/wikibooks_be_all_nopic_2017-02.zim");
+        std::fs::copy(&zim, lib.join("a.zim")).unwrap();
+        std::fs::copy(&zim, lib.join("b.zim")).unwrap();
+        let one = rustmad_core::zim_reader::ZimReader::open(&zim)
+            .unwrap()
+            .article_ids()
+            .unwrap()
+            .len();
+        let seen = std::sync::Mutex::new(Vec::new());
+        rustmad_core::geoindex::build_library(&lib, &d, &|i, n| seen.lock().unwrap().push((i, n)))
+            .unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.iter().all(|&(_, n)| n == 2 * one), "{seen:?}");
+        assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "{seen:?}");
+        assert_eq!(seen.last(), Some(&(2 * one, 2 * one)));
+        assert!(seen.iter().any(|&(i, _)| i > 0 && i < 2 * one), "{seen:?}");
     }
 }
 

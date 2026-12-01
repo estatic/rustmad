@@ -1,13 +1,41 @@
 //! Geo index of library articles: coordinates from the ZIM article HTML.
 //!
-//! Sources: the `geo` microformat (`<span class="geo">lat; lon</span>`, Wikipedia
-//! coordinate templates) or a geohack link (`…geohack.php?params=45_48_47_N_15_58_39_E…`).
+//! Sources, first found wins: the page `<meta name="geo.position" content="lat;lon">`
+//! (Kiwix/mwoffliner ZIMs), the `geo` microformat (`<span class="geo">lat; lon</span>`),
+//! a geohack link (`…geohack.php?params=45_48_47_N_15_58_39_E…`), the `data-param` of
+//! the coordinates template (mwoffliner keeps it, drops the geohack link).
 
 /// Article coordinates (lat, lon) from its HTML; none if absent or out of range.
 pub fn coords(html: &str) -> Option<(f64, f64)> {
-    geo_span(html)
+    geo_meta(html)
+        .or_else(|| geo_span(html))
         .or_else(|| geohack(html))
+        .or_else(|| data_param(html))
         .filter(|(lat, lon)| (-90.0..=90.0).contains(lat) && (-180.0..=180.0).contains(lon))
+}
+
+/// The whole tag around byte `at` and the value of its attribute `name`.
+fn tag_attr<'a>(html: &'a str, at: usize, name: &str) -> Option<&'a str> {
+    let start = html[..at].rfind('<')?;
+    let end = html[at..].find('>')? + at;
+    let tag = &html[start..end];
+    let key = format!("{name}=\"");
+    let v = tag.find(&key)? + key.len();
+    let len = tag[v..].find('"')?;
+    Some(&tag[v..v + len])
+}
+
+fn geo_meta(html: &str) -> Option<(f64, f64)> {
+    let at = html.find(r#"name="geo.position""#)?;
+    let mut parts = tag_attr(html, at, "content")?.split(';');
+    let lat = parts.next()?.trim().parse().ok()?;
+    let lon = parts.next()?.trim().parse().ok()?;
+    Some((lat, lon))
+}
+
+fn data_param(html: &str) -> Option<(f64, f64)> {
+    let at = html.find(r#"class="coordinates"#)?;
+    params(tag_attr(html, at, "data-param")?)
 }
 
 fn geo_span(html: &str) -> Option<(f64, f64)> {
@@ -27,7 +55,12 @@ fn geohack(html: &str) -> Option<(f64, f64)> {
     let end = html[p..]
         .find(|c: char| c == '&' || c == '"' || c == '\'' || c.is_whitespace())
         .map_or(html.len(), |e| p + e);
-    let toks: Vec<&str> = html[p..end].split('_').collect();
+    params(&html[p..end])
+}
+
+/// Geohack `params`: `45_48_47_N_15_58_39_E_…` or `43.508_N_16.44_E_…`.
+fn params(s: &str) -> Option<(f64, f64)> {
+    let toks: Vec<&str> = s.split('_').collect();
     let mut i = 0;
     let mut read = |hemi: [&str; 2]| -> Option<f64> {
         let mut parts = Vec::new();
@@ -105,9 +138,21 @@ pub fn build_book(
     out: &Path,
     progress: &dyn Fn(usize, usize),
 ) -> Result<usize, String> {
-    use std::io::Write;
     let r = crate::zim_reader::ZimReader::open(zim).map_err(|e| e.to_string())?;
     let ids = r.article_ids().map_err(|e| e.to_string())?;
+    let total = ids.len();
+    scan_book(&r, ids, out, &|i| progress(i, total))
+}
+
+/// Write `out` from the listed `ids` of an open ZIM; `progress(done)` every 1000
+/// articles and at the end.
+fn scan_book(
+    r: &crate::zim_reader::ZimReader,
+    ids: Vec<u32>,
+    out: &Path,
+    progress: &dyn Fn(usize),
+) -> Result<usize, String> {
+    use std::io::Write;
     if let Some(d) = out.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
@@ -117,7 +162,7 @@ pub fn build_book(
     let total = ids.len();
     for (i, id) in ids.into_iter().enumerate() {
         if i % 1000 == 0 {
-            progress(i, total);
+            progress(i);
         }
         let Ok((title, path, html)) = r.article_html(id) else {
             continue;
@@ -137,7 +182,7 @@ pub fn build_book(
     f.flush().map_err(|e| e.to_string())?;
     drop(f);
     std::fs::rename(&tmp, out).map_err(|e| e.to_string())?;
-    progress(total, total);
+    progress(total);
     Ok(n)
 }
 
@@ -350,7 +395,8 @@ impl SharedGeo {
 }
 
 /// Build `<geo_root>/geo/<book>.jsonl` for every `*.zim` in `library_dir`; files of books
-/// no longer in the library are removed. `progress(book, books)`. Returns articles found.
+/// no longer in the library are removed. `progress(articles done, articles in all books)`:
+/// every book is listed first, so one big book shows real progress. Returns articles found.
 pub fn build_library(
     library_dir: &Path,
     geo_root: &Path,
@@ -382,13 +428,23 @@ pub fn build_library(
             }
         }
     }
-    let mut n = 0;
-    for (i, zim) in zims.iter().enumerate() {
-        progress(i, zims.len());
-        let stem = zim.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
-        n += build_book(zim, &out_dir.join(format!("{stem}.jsonl")), &|_, _| {})?;
+    let mut books = Vec::with_capacity(zims.len());
+    for zim in &zims {
+        let r = crate::zim_reader::ZimReader::open(zim).map_err(|e| e.to_string())?;
+        let ids = r.article_ids().map_err(|e| e.to_string())?;
+        books.push((zim, r, ids));
     }
-    progress(zims.len(), zims.len());
+    let total: usize = books.iter().map(|b| b.2.len()).sum();
+    progress(0, total);
+    let (mut n, mut before) = (0, 0);
+    for (zim, r, ids) in books {
+        let stem = zim.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
+        let len = ids.len();
+        n += scan_book(&r, ids, &out_dir.join(format!("{stem}.jsonl")), &|i| {
+            progress(before + i, total)
+        })?;
+        before += len;
+    }
     Ok(n)
 }
 

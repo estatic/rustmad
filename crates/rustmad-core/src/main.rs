@@ -253,7 +253,17 @@ fn geo_index(config: &std::path::Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let progress = |i: usize, n: usize| eprintln!("geo-index: book {i}/{n}");
+    let started = std::time::Instant::now();
+    let last = std::cell::Cell::new(usize::MAX);
+    let progress = |i: usize, n: usize| {
+        let pct = (i * 100).checked_div(n).unwrap_or(100);
+        if pct != last.replace(pct) {
+            let eta = rustmad_core::jobs::eta_secs(0, i, n, started.elapsed().as_secs())
+                .map(|s| format!(", ETA {}m{:02}s", s / 60, s % 60))
+                .unwrap_or_default();
+            eprintln!("geo-index: {i}/{n} articles, {pct}%{eta}");
+        }
+    };
     match rustmad_core::geoindex::build_library(&cfg.library_dir, &cfg.index.dir, &progress) {
         Ok(n) => {
             eprintln!("geo-index: {n} articles with coordinates");
