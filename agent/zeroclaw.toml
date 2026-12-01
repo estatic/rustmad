@@ -61,6 +61,35 @@ allowed_tools = [
   "rustmad__maps_blockages",
 ]
 
+# --- Navigator agent (maps) ---
+# Called through rustmad `POST /chat` with `agent: "navigator"` (sessions `nav-…`).
+# The skill (agent/skills/navigator.md) is in the `nav` bundle:
+#   zeroclaw skills bundle add nav; copy navigator.md → <bundle>/rustmad-navigator/SKILL.md
+[agents.navigator]
+model_provider = "ollama.home"
+risk_profile = "navigator"
+mcp_bundles = ["library"]
+skill_bundles = ["nav"]
+
+# Read only: routes, places, articles on the way. No confirmation.
+[risk_profiles.navigator]
+auto_approve = [
+  "rustmad__maps_find_place",
+  "rustmad__maps_route",
+  "rustmad__maps_blockages",
+  "rustmad__library_along",
+  "rustmad__library_near",
+  "rustmad__library_search",
+]
+allowed_tools = [
+  "rustmad__maps_find_place",
+  "rustmad__maps_route",
+  "rustmad__maps_blockages",
+  "rustmad__library_along",
+  "rustmad__library_near",
+  "rustmad__library_search",
+]
+
 # --- Operations agent ---
 # Called only through rustmad `POST /ops/chat` (operations access) → `/webhook?agent=operator`.
 # MCP `/mcp/ops` needs a SEPARATE operations token (not the API token). The token goes into the secrets:

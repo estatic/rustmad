@@ -7,6 +7,7 @@ ZeroClaw — агентный runtime (Rust). Он подключается к r
 - ZeroClaw → MCP `https://rustmad.home/mcp` (rustmad-core; нужен `Authorization: Bearer <api_token>`).
 - ZeroClaw → LLM `http://10.10.0.143:11434` (Ollama, провайдер `ollama.home`).
 - Инструменты: `rustmad__library_search/get/list/ingest` (см. `skills/library.md`).
+- Агенты: `assistant` (публичный чат), `navigator` (переключатель «Навигатор» в чате: маршруты и места, только чтение; `skills/navigator.md`), `operator` (`/ui/ops`; `skills/ops.md`). Навыки ставятся вручную: `zeroclaw skills bundle add nav`, затем `skills/navigator.md` → `<nav bundle>/rustmad-navigator/SKILL.md`.
 
 ## Шаги (в джейле FreeBSD)
 

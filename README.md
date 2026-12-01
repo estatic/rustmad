@@ -108,6 +108,7 @@ Both assistants run in ZeroClaw. Write in any language; the assistant answers in
 | Map regions (maps component) | `Which map regions are downloaded?` / `Download maps of Monaco up to zoom 14.` |
 | Route (maps component) | `Route from Zagreb to Split without motorways.` |
 | Articles near a place | `What does the library say about places near Karlovac?` (uses `maps_find_place`, then `library_near`) |
+| Navigator: route and places on the way | In the chat switch to **Navigator** (Alt+N): `Route from Zagreb to Karlovac — what is on the way?` (uses `library_along`) |
 | Chokepoints (maps component) | `Which chokepoints are on the route from Zagreb to Split, and is there a way around?` |
 | Blockage (maps component) | `The tunnel at [15.23, 45.05] is closed: add a blockage of 500 m.` (you confirm it) |
 
