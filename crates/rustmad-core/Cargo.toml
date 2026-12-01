@@ -28,6 +28,7 @@ rumqttc = "0.25"
 tokio-tungstenite = "0.29"
 rustmad-proc = { path = "../rustmad-proc" }
 redb = "5"
+rstar = "0.12"
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
 
 [dev-dependencies]

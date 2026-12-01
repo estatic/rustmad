@@ -81,7 +81,13 @@ impl ZimReader {
         Ok(ids)
     }
 
-    pub fn article(&self, id: u32) -> Result<Article, ZimError> {
+    /// Title, URL and raw HTML of an article (empty HTML above the size limit).
+    pub fn article_html(&self, id: u32) -> Result<(String, String, String), ZimError> {
+        let a = self.article_raw(id)?;
+        Ok((a.0, a.1, String::from_utf8_lossy(&a.2).into_owned()))
+    }
+
+    fn article_raw(&self, id: u32) -> Result<(String, String, Vec<u8>), ZimError> {
         let entry = self.entry(id)?;
         let html = match self
             .zim
@@ -101,10 +107,15 @@ impl ZimReader {
         } else {
             entry.title.clone()
         };
+        Ok((title, entry.url, html))
+    }
+
+    pub fn article(&self, id: u32) -> Result<Article, ZimError> {
+        let (title, url, html) = self.article_raw(id)?;
         Ok(Article {
             id,
             title,
-            url: entry.url,
+            url,
             text: article_text(&String::from_utf8_lossy(&html)),
         })
     }

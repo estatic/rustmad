@@ -3319,6 +3319,7 @@ dependencies = [
  "redb",
  "reqwest",
  "roxmltree",
+ "rstar",
  "rumqttc",
  "rumqttd",
  "rust-stemmers",

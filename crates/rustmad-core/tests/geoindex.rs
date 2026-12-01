@@ -43,3 +43,62 @@ fn no_or_bad_coordinates() {
     assert_eq!(coords(r#"<span class="geo">95.0; 15.0</span>"#), None);
     assert_eq!(coords(r#"<span class="geo">abc; def</span>"#), None);
 }
+
+mod index {
+    use rustmad_core::geoindex::{build_book, GeoIndex};
+    use std::path::PathBuf;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rustmad-geo-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("geo")).unwrap();
+        d
+    }
+
+    fn sample(d: &std::path::Path) {
+        let lines = [
+            r#"{"lat":45.8131,"lon":15.9775,"path":"A/Zagreb","title":"Zagreb"}"#,
+            r#"{"lat":45.4929,"lon":15.5553,"path":"A/Karlovac","title":"Karlovac"}"#,
+            r#"{"lat":43.5081,"lon":16.4402,"path":"A/Split","title":"Split"}"#,
+            r#"{"lat":42.6507,"lon":18.0944,"path":"A/Dubrovnik","title":"Dubrovnik"}"#,
+        ];
+        std::fs::write(d.join("geo/wiki_hr.jsonl"), lines.join("\n")).unwrap();
+        std::fs::write(d.join("geo/broken.jsonl"), "not json\n").unwrap();
+    }
+
+    #[test]
+    fn near_returns_nearest_first_within_radius() {
+        let d = dir("near");
+        sample(&d);
+        let g = GeoIndex::load(&d);
+        assert_eq!(g.len(), 4, "broken lines skipped");
+        let hits = g.near(45.80, 15.97, 60_000.0, 10);
+        let titles: Vec<&str> = hits.iter().map(|h| h.title.as_str()).collect();
+        assert_eq!(titles, ["Zagreb", "Karlovac"]);
+        assert_eq!(hits[0].book, "wiki_hr");
+        assert!(hits[0].dist_m < 2_000);
+    }
+
+    #[test]
+    fn along_in_route_order() {
+        let d = dir("along");
+        sample(&d);
+        let g = GeoIndex::load(&d);
+        // Zagreb → Karlovac → Split as a line.
+        let line = [[15.98, 45.81], [15.55, 45.49], [16.44, 43.51]];
+        let hits = g.along(&line, 5_000.0, 10);
+        let titles: Vec<&str> = hits.iter().map(|h| h.title.as_str()).collect();
+        assert_eq!(titles, ["Zagreb", "Karlovac", "Split"]);
+        assert!(hits[0].at_km.unwrap() < hits[1].at_km.unwrap());
+    }
+
+    #[test]
+    fn fixture_zim_builds() {
+        let d = dir("build");
+        let zim = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/wikibooks_be_all_nopic_2017-02.zim");
+        let n = build_book(&zim, &d.join("geo/wb.jsonl"), &|_, _| {}).unwrap();
+        assert!(d.join("geo/wb.jsonl").exists());
+        assert_eq!(GeoIndex::load(&d).len(), n);
+    }
+}
