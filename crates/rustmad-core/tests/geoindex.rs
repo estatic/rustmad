@@ -86,7 +86,7 @@ mod index {
         let g = GeoIndex::load(&d);
         // Zagreb → Karlovac → Split as a line.
         let line = [[15.98, 45.81], [15.55, 45.49], [16.44, 43.51]];
-        let hits = g.along(&line, 5_000.0, 10);
+        let hits = g.along(&line, 5_000.0, 10).unwrap();
         let titles: Vec<&str> = hits.iter().map(|h| h.title.as_str()).collect();
         assert_eq!(titles, ["Zagreb", "Karlovac", "Split"]);
         assert!(hits[0].at_km.unwrap() < hits[1].at_km.unwrap());
@@ -100,5 +100,27 @@ mod index {
         let n = build_book(&zim, &d.join("geo/wb.jsonl"), &|_, _| {}).unwrap();
         assert!(d.join("geo/wb.jsonl").exists());
         assert_eq!(GeoIndex::load(&d).len(), n);
+    }
+}
+
+mod hostile {
+    use rustmad_core::geoindex::GeoIndex;
+
+    #[test]
+    fn along_refuses_huge_or_bad_input_fast() {
+        let g = GeoIndex::default();
+        let t = std::time::Instant::now();
+        assert!(
+            g.along(&[[0.0, 0.0], [179.0, 0.0]], 100.0, 10).is_err(),
+            "too many steps"
+        );
+        assert!(g.along(&[[f64::NAN, 0.0], [1.0, 0.0]], 1000.0, 10).is_err());
+        assert!(g
+            .along(&[[0.0, 0.0], [1.0, 0.0]], f64::INFINITY, 10)
+            .is_err());
+        assert!(g.along(&[[0.0, 95.0], [1.0, 0.0]], 1000.0, 10).is_err());
+        let many = vec![[15.0, 45.0]; 20_001];
+        assert!(g.along(&many, 1000.0, 10).is_err());
+        assert!(t.elapsed() < std::time::Duration::from_millis(200));
     }
 }

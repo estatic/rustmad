@@ -223,31 +223,41 @@ impl GeoIndex {
     }
 
     /// Articles within `radius_m` of a line (`[lon, lat]` points), in line order.
-    pub fn along(&self, line: &[[f64; 2]], radius_m: f64, limit: usize) -> Vec<GeoHit> {
+    /// Refuses non-finite or out-of-range input and lines that need too many samples.
+    pub fn along(
+        &self,
+        line: &[[f64; 2]],
+        radius_m: f64,
+        limit: usize,
+    ) -> Result<Vec<GeoHit>, String> {
+        if line.len() > MAX_LINE_POINTS {
+            return Err(format!("at most {MAX_LINE_POINTS} line points"));
+        }
+        if !(radius_m.is_finite() && (1.0..=MAX_ALONG_RADIUS_M).contains(&radius_m)) {
+            return Err(format!("radius must be 1…{MAX_ALONG_RADIUS_M} m"));
+        }
+        let ok = |p: &[f64; 2]| {
+            p[0].is_finite()
+                && p[1].is_finite()
+                && (-180.0..=180.0).contains(&p[0])
+                && (-90.0..=90.0).contains(&p[1])
+        };
+        if !line.iter().all(ok) {
+            return Err("bad line coordinates".into());
+        }
+        // Samples at half the radius (not closer than 50 m); count them before any work.
+        let spacing = (radius_m / 2.0).max(50.0);
+        let mut total = 1usize;
+        for w in line.windows(2) {
+            let seg = haversine(w[0][1], w[0][0], w[1][1], w[1][0]);
+            total = total.saturating_add((seg / spacing).ceil().max(1.0) as usize);
+            if total > MAX_ALONG_SAMPLES {
+                return Err("line too long for this radius".into());
+            }
+        }
         let mut best: std::collections::HashMap<usize, (f64, f64)> = Default::default();
         let dlat = radius_m / 111_320.0;
-        let mut along = 0.0;
-        let mut prev: Option<[f64; 2]> = None;
-        // Densify long segments so no article between two far points is missed.
-        let mut pts: Vec<([f64; 2], f64)> = Vec::new();
-        for p in line {
-            if let Some(q) = prev {
-                let seg = haversine(q[1], q[0], p[1], p[0]);
-                let steps = (seg / (radius_m.max(100.0) / 2.0)).ceil().max(1.0) as usize;
-                for k in 1..=steps {
-                    let t = k as f64 / steps as f64;
-                    pts.push((
-                        [q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t],
-                        along + seg * t,
-                    ));
-                }
-                along += seg;
-            } else {
-                pts.push((*p, 0.0));
-            }
-            prev = Some(*p);
-        }
-        for (p, at) in pts {
+        let mut visit = |p: [f64; 2], at: f64| {
             let dlon = dlat / p[1].to_radians().cos().max(0.01);
             let env = AABB::from_corners([p[0] - dlon, p[1] - dlat], [p[0] + dlon, p[1] + dlat]);
             for z in self.tree.locate_in_envelope(&env) {
@@ -259,6 +269,23 @@ impl GeoIndex {
                     }
                 }
             }
+        };
+        let mut along = 0.0;
+        if let Some(first) = line.first() {
+            visit(*first, 0.0);
+        }
+        for w in line.windows(2) {
+            let (q, p) = (w[0], w[1]);
+            let seg = haversine(q[1], q[0], p[1], p[0]);
+            let steps = (seg / spacing).ceil().max(1.0) as usize;
+            for k in 1..=steps {
+                let t = k as f64 / steps as f64;
+                visit(
+                    [q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t],
+                    along + seg * t,
+                );
+            }
+            along += seg;
         }
         let mut hits: Vec<GeoHit> = best
             .into_iter()
@@ -266,9 +293,14 @@ impl GeoIndex {
             .collect();
         hits.sort_by(|a, b| a.at_km.unwrap_or(0.0).total_cmp(&b.at_km.unwrap_or(0.0)));
         hits.truncate(limit);
-        hits
+        Ok(hits)
     }
 }
+
+/// Limits of `along` (request size and work).
+pub const MAX_LINE_POINTS: usize = 20_000;
+pub const MAX_ALONG_SAMPLES: usize = 200_000;
+pub const MAX_ALONG_RADIUS_M: f64 = 20_000.0;
 
 /// The shared index: loaded on first use, replaced after a geo job.
 #[derive(Default)]
