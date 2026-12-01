@@ -94,6 +94,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
                 let s = s5.clone();
                 Box::pin(async move {
                     let want_report = args["report"].as_bool().unwrap_or(false);
+                    // Hidden flag (not in the schema): the core asks for the line.
+                    let want_geometry = args["geometry"].as_bool().unwrap_or(false);
                     let req: crate::RouteRequest =
                         serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
                     let line = |r: &crate::route::Route| {
@@ -106,6 +108,10 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
                             r.ferries
                         )
                     };
+                    if want_geometry {
+                        let r = s.route(req).await.map_err(|e| e.to_string())?;
+                        return Ok(json!({"summary": line(&r), "geometry": r.geometry}).to_string());
+                    }
                     if !want_report {
                         let r = s.route(req).await.map_err(|e| e.to_string())?;
                         return Ok(line(&r));

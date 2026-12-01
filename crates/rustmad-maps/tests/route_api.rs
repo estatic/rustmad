@@ -128,6 +128,45 @@ async fn stored_graph_loaded_on_start() {
     panic!("graph not loaded");
 }
 
+/// Hidden flag for the core (`library_along`): JSON with the line; not in the schema,
+/// so the model does not ask for a long answer.
+#[tokio::test]
+async fn mcp_route_geometry_flag_for_the_core() {
+    let s = serve(false).await;
+    with_router(&s);
+    let list = s.mcp("tools/list", json!({})).await;
+    let t = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "route")
+        .unwrap()
+        .clone();
+    assert!(t["inputSchema"]["properties"].get("geometry").is_none());
+    let pts = json!([[15.0, 45.0], [15.02, 45.0]]);
+    let plain = s
+        .mcp(
+            "tools/call",
+            json!({"name": "route", "arguments": {"points": pts}}),
+        )
+        .await;
+    let plain = plain["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = s
+        .mcp(
+            "tools/call",
+            json!({"name": "route", "arguments": {"points": pts, "geometry": true}}),
+        )
+        .await;
+    let v: Value =
+        serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(v["summary"].as_str(), Some(plain.as_str()));
+    assert_eq!(v["geometry"].as_array().unwrap().len(), 2);
+    assert_eq!(v["geometry"][0], json!([15.0, 45.0]));
+}
+
 #[tokio::test]
 async fn mcp_route_is_read_only_and_short() {
     let s = serve(false).await;
