@@ -10,6 +10,7 @@ pub mod curate;
 pub mod docs;
 pub mod embed;
 pub mod files;
+pub mod geoindex;
 pub mod http;
 pub mod i18n;
 pub mod index;
