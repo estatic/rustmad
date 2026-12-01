@@ -253,3 +253,25 @@ report with fallback crossings, "avoid people", print. Spike: `docs/maps-spike-c
 - **UI:** "Routing" check box next to the zoom; on the map a click adds a point, "Clear"
   removes them, settings in a panel; the route is drawn with its length and time.
 - **MCP:** `maps_route` (read): points as `[lon, lat]`, settings; short text answer.
+
+## 11. Part 2b — blockages, chokepoints, avoid people, print (approved 2026-12-01)
+
+Three steps, each with its own plan: (1) graph v2, blockages, chokepoint report with
+fallback crossings; (2) avoid people; (3) print.
+
+- **Graph v2:** arcs keep road names (`name`, else `ref`); node tags give arc flags
+  `border` (`barrier=border_control`) and `toll` (`barrier=toll_booth`); places with
+  `place` + `population` + `name` are stored. An older graph is "not ready, rebuild".
+- **Blockages:** a point with a radius (100 m … 5 km) and a label, in
+  `<dir>/blockages.json`. Arcs with any geometry point inside a blockage are forbidden.
+  Added by a right click on the map, listed and removable; the agent proposes
+  (`maps_block_add`, `maps_block_remove` — human confirms); `maps_blockages` reads.
+- **Chokepoint report** (on request, not on every route): along the route, in order —
+  bridges with a run ≥ 150 m (**Claude's call**), tunnels, ferries, border points, toll
+  points; road name, position. For up to 10 biggest ones a fallback: the route with that
+  chokepoint forbidden, extra length and time (none → "no way around").
+- **Avoid people:** zone radius grows with population (≈ 1 km at 1 000, 10–15 km at
+  1 000 000 — **Claude's call**); setting "people" with the four levels.
+- **Print:** route sheet (legs by road changes: road, distance, total, bearing; places
+  on the way; chokepoints and fallbacks) and map pages along the route at one scale with a
+  UTM/MGRS grid; browser print CSS.
