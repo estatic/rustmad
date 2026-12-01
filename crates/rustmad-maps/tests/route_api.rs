@@ -178,3 +178,124 @@ async fn route_api_caps_points() {
         json!(25)
     );
 }
+
+#[tokio::test]
+async fn blockages_add_list_delete() {
+    let s = serve(false).await;
+    with_router(&s);
+    let bad = s
+        .send(
+            "POST",
+            "/api/blockages",
+            json!({"lat": 45.0, "lon": 15.01, "radius_m": 50, "label": "x"}),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    let r = s
+        .send(
+            "POST",
+            "/api/blockages",
+            json!({"lat": 45.0, "lon": 15.02, "radius_m": 300, "label": "bridge down"}),
+        )
+        .await;
+    assert_eq!(r.status(), 201);
+    let b: Value = r.json().await.unwrap();
+    let id = b["id"].as_str().unwrap().to_string();
+    let list: Value = s.get("/api/blockages").await.json().await.unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    // The finish is inside the blockage now.
+    let route = s
+        .send(
+            "POST",
+            "/api/route",
+            json!({"points": [[15.0, 45.0], [15.02, 45.0]]}),
+        )
+        .await;
+    assert_eq!(route.status(), 404);
+    let v: Value = route.json().await.unwrap();
+    assert!(v["error"].as_str().unwrap().contains("bridge down"), "{v}");
+    assert_eq!(
+        s.send("DELETE", &format!("/api/blockages/{id}"), json!({}))
+            .await
+            .status(),
+        204
+    );
+    assert_eq!(
+        s.send("DELETE", &format!("/api/blockages/{id}"), json!({}))
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(
+        s.send(
+            "POST",
+            "/api/route",
+            json!({"points": [[15.0, 45.0], [15.02, 45.0]]})
+        )
+        .await
+        .status(),
+        200
+    );
+    assert!(s.dir.join("blockages.json").exists());
+}
+
+#[tokio::test]
+async fn report_api() {
+    let s = serve(false).await;
+    assert_eq!(
+        s.send(
+            "POST",
+            "/api/route/report",
+            json!({"points": [[15.0, 45.0], [15.02, 45.0]]})
+        )
+        .await
+        .status(),
+        503
+    );
+    with_router(&s);
+    let r = s
+        .send(
+            "POST",
+            "/api/route/report",
+            json!({"points": [[15.0, 45.0], [15.02, 45.0]]}),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["route"]["geometry"]["type"], "LineString");
+    assert!(v["chokepoints"].is_array());
+}
+
+#[tokio::test]
+async fn mcp_blockage_tools() {
+    let s = serve(false).await;
+    with_router(&s);
+    let list = s.mcp("tools/list", json!({})).await;
+    let hint = |n: &str| {
+        list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == n)
+            .unwrap_or_else(|| panic!("no {n}"))["annotations"]["readOnlyHint"]
+            .clone()
+    };
+    assert_eq!(hint("blockages"), json!(true));
+    assert_eq!(hint("block_add"), json!(false));
+    assert_eq!(hint("block_remove"), json!(false));
+    let add = s.mcp("tools/call", json!({"name": "block_add", "arguments": {"lat": 45.0, "lon": 15.01, "radius_m": 200, "label": "flood"}})).await;
+    assert_eq!(add["result"]["isError"], json!(false), "{add}");
+    let text = s
+        .mcp("tools/call", json!({"name": "blockages", "arguments": {}}))
+        .await["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("flood"), "{text}");
+    let rep = s.mcp("tools/call", json!({"name": "route", "arguments": {"points": [[15.0, 45.0], [15.0, 47.0]], "report": true}})).await;
+    assert_eq!(
+        rep["result"]["isError"],
+        json!(true),
+        "unreachable stays an error"
+    );
+}

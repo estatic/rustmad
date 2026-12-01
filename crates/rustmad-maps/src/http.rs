@@ -27,6 +27,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/download", post(api_download))
         .route("/api/resume", post(api_resume))
         .route("/api/route", post(api_route))
+        .route("/api/route/report", post(api_report))
+        .route("/api/blockages", get(api_blockages).post(api_block_add))
+        .route(
+            "/api/blockages/{id}",
+            axum::routing::delete(api_block_remove),
+        )
         .route("/ui/", get(crate::ui::page))
         .route("/static/{name}", get(crate::ui::static_file))
         .route("/public/style/{name}", get(crate::ui::style))
@@ -94,30 +100,91 @@ async fn api_route(
     State(s): State<Arc<AppState>>,
     body: Result<Json<crate::RouteRequest>, JsonRejection>,
 ) -> Response {
-    use crate::route::RouteError as E;
     let Json(req) = match body {
         Ok(b) => b,
         Err(e) => return MapsError::Invalid(e.body_text()).into_response(),
     };
     match s.route(req).await {
-        Ok(r) => Json(serde_json::json!({
-            "geometry": {"type": "LineString", "coordinates": r.geometry},
-            "length_m": r.length_m,
-            "time_s": r.time_s,
-            "bridges": r.bridges,
-            "tunnels": r.tunnels,
-            "ferries": r.ferries,
-        }))
-        .into_response(),
-        Err(e) => {
-            let code = match e {
-                E::NotReady => StatusCode::SERVICE_UNAVAILABLE,
-                E::NoRoute | E::Blocked(_) => StatusCode::NOT_FOUND,
-                E::NoRoadNear(_) | E::TooFewPoints | E::TooManyPoints => StatusCode::BAD_REQUEST,
-            };
-            (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
-        }
+        Ok(r) => Json(route_json(&r)).into_response(),
+        Err(e) => route_error(e),
     }
+}
+
+fn route_error(e: crate::route::RouteError) -> Response {
+    use crate::route::RouteError as E;
+    let code = match e {
+        E::NotReady => StatusCode::SERVICE_UNAVAILABLE,
+        E::NoRoute | E::Blocked(_) => StatusCode::NOT_FOUND,
+        E::NoRoadNear(_) | E::TooFewPoints | E::TooManyPoints => StatusCode::BAD_REQUEST,
+    };
+    (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
+}
+
+fn route_json(r: &crate::route::Route) -> serde_json::Value {
+    serde_json::json!({
+        "geometry": {"type": "LineString", "coordinates": r.geometry},
+        "length_m": r.length_m,
+        "time_s": r.time_s,
+        "bridges": r.bridges,
+        "tunnels": r.tunnels,
+        "ferries": r.ferries,
+    })
+}
+
+async fn api_report(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<crate::RouteRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return MapsError::Invalid(e.body_text()).into_response(),
+    };
+    match s.report(req).await {
+        Ok(r) => {
+            Json(serde_json::json!({ "route": route_json(&r.route), "chokepoints": r.chokepoints }))
+                .into_response()
+        }
+        Err(e) => route_error(e),
+    }
+}
+
+async fn api_blockages(State(s): State<Arc<AppState>>) -> Json<Vec<crate::blockages::Blockage>> {
+    Json(s.blockages())
+}
+
+#[derive(serde::Deserialize)]
+struct NewBlockage {
+    lat: f64,
+    lon: f64,
+    radius_m: u32,
+    #[serde(default)]
+    label: String,
+}
+
+async fn api_block_add(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<NewBlockage>, JsonRejection>,
+) -> Result<(StatusCode, Json<crate::blockages::Blockage>), MapsError> {
+    let Json(n) = body.map_err(|e| MapsError::Invalid(e.body_text()))?;
+    let b = s.add_blockage(crate::blockages::Blockage {
+        id: String::new(),
+        lat: n.lat,
+        lon: n.lon,
+        radius_m: n.radius_m,
+        label: n.label,
+    })?;
+    Ok((StatusCode::CREATED, Json(b)))
+}
+
+async fn api_block_remove(
+    State(s): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<StatusCode, MapsError> {
+    Ok(if s.remove_blockage(&id)? {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    })
 }
 
 async fn api_resume(State(s): State<Arc<AppState>>) -> Result<StatusCode, MapsError> {

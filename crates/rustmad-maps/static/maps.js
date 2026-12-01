@@ -295,10 +295,125 @@ $("maps-route-clear").addEventListener("click", () => {
   points = [];
   route();
 });
-document.querySelectorAll("#maps-route-settings select").forEach((x) => x.addEventListener("change", route));
+document.querySelectorAll("#maps-route-settings select[data-key]").forEach((x) => x.addEventListener("change", route));
+
+// --- Blockages: right click adds; circles on the map; list with remove.
+
+let blockages = [];
+
+function circle(b) {
+  const pts = [];
+  for (let i = 0; i <= 32; i++) {
+    const a = (i / 32) * 2 * Math.PI;
+    const dlat = (b.radius_m / 111320) * Math.sin(a);
+    const dlon = ((b.radius_m / 111320) * Math.cos(a)) / Math.cos((b.lat * Math.PI) / 180);
+    pts.push([b.lon + dlon, b.lat + dlat]);
+  }
+  return { type: "Feature", geometry: { type: "Polygon", coordinates: [pts] }, properties: {} };
+}
+
+function drawBlockages() {
+  if (!map || !map.isStyleLoaded()) return;
+  const data = { type: "FeatureCollection", features: blockages.map(circle) };
+  if (map.getSource("blockages")) {
+    map.getSource("blockages").setData(data);
+    return;
+  }
+  map.addSource("blockages", { type: "geojson", data });
+  map.addLayer({ id: "blockages", type: "fill", source: "blockages", paint: { "fill-color": "#ff3333", "fill-opacity": 0.35 } });
+}
+
+async function loadBlockages() {
+  try {
+    blockages = await api("GET", "/blockages");
+  } catch (_) {
+    blockages = [];
+  }
+  const ul = $("maps-blockages");
+  ul.textContent = "";
+  if (!blockages.length) {
+    const li = document.createElement("li");
+    li.textContent = T.block_none;
+    ul.append(li);
+  }
+  blockages.forEach((b) => {
+    const li = document.createElement("li");
+    li.textContent = `${b.label || "—"} (${b.radius_m} m) `;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = T.remove;
+    del.addEventListener("click", async () => {
+      await api("DELETE", "/blockages/" + encodeURIComponent(b.id)).catch(() => {});
+      await loadBlockages();
+      route();
+    });
+    li.append(del);
+    ul.append(li);
+  });
+  drawBlockages();
+}
+
+async function addBlockage(lngLat) {
+  const label = window.prompt(T.block_prompt, "");
+  if (label === null) return;
+  try {
+    await api("POST", "/blockages", {
+      lat: lngLat.lat,
+      lon: lngLat.lng,
+      radius_m: Number($("maps-block-radius").value),
+      label: label.slice(0, 80),
+    });
+  } catch (err) {
+    $("maps-route-info").textContent = err.message;
+  }
+  await loadBlockages();
+  route();
+}
+
+// --- Chokepoint report.
+
+$("maps-report").addEventListener("click", async () => {
+  const ul = $("maps-report-list");
+  ul.textContent = "";
+  if (points.length < 2) return;
+  const r = await fetch(API + "/route/report", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ points, settings: settings() }),
+  });
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const li = document.createElement("li");
+    li.textContent = v.error || r.status;
+    ul.append(li);
+    return;
+  }
+  if (!v.chokepoints.length) {
+    const li = document.createElement("li");
+    li.textContent = T.report_none;
+    ul.append(li);
+  }
+  v.chokepoints.forEach((c) => {
+    const li = document.createElement("li");
+    let fb = T.not_checked;
+    if (c.fallback) fb = `${T.way_around}: +${(Math.max(0, c.fallback.extra_m) / 1000).toFixed(1)} km, +${duration(Math.max(0, c.fallback.extra_s))}`;
+    else if (c.fallback_checked) fb = T.no_way_around;
+    li.textContent = `${T["kind_" + c.kind] || c.kind}: ${c.name || "—"} (${c.length_m} m) — ${fb}`;
+    li.className = c.fallback_checked && !c.fallback ? "maps-critical" : "";
+    li.addEventListener("click", () => map && map.flyTo({ center: [c.lon, c.lat], zoom: 13 }));
+    ul.append(li);
+  });
+});
 
 loadCatalog();
 pollState();
 startMap().then(() => {
-  if (map) map.on("click", (e) => addPoint(e.lngLat));
+  if (!map) return;
+  map.on("click", (e) => addPoint(e.lngLat));
+  map.on("contextmenu", (e) => {
+    e.preventDefault();
+    addBlockage(e.lngLat);
+  });
+  map.on("load", drawBlockages);
+  loadBlockages();
 });

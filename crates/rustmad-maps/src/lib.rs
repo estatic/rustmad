@@ -48,6 +48,8 @@ pub struct AppState {
     lang: RwLock<String>,
     /// At most two routes are computed at once (CPU).
     route_slots: Arc<tokio::sync::Semaphore>,
+    /// Serializes blockage list changes (read-modify-write of the file).
+    blockage_lock: std::sync::Mutex<()>,
 }
 
 /// A route request: `[lon, lat]` points in order and the settings.
@@ -98,6 +100,7 @@ impl AppState {
             refresh: RwLock::new(Refresh::Idle),
             lang: RwLock::new("en".into()),
             route_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            blockage_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -129,6 +132,62 @@ impl AppState {
         })
         .await
         .unwrap_or(Err(route::RouteError::NoRoute))
+    }
+
+    /// Route with the chokepoint report (fallback routes: up to several seconds).
+    pub async fn report(&self, req: RouteRequest) -> Result<route::Report, route::RouteError> {
+        let r = self.router().ok_or(route::RouteError::NotReady)?;
+        if req.points.len() > route::MAX_POINTS {
+            return Err(route::RouteError::TooManyPoints);
+        }
+        let permit = self
+            .route_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| route::RouteError::NotReady)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            r.report(&req.points, &req.settings)
+        })
+        .await
+        .unwrap_or(Err(route::RouteError::NoRoute))
+    }
+
+    pub fn blockages(&self) -> Vec<blockages::Blockage> {
+        blockages::load(&self.cfg.dir)
+    }
+
+    /// Add a blockage: validate, store, apply to the router.
+    pub fn add_blockage(
+        &self,
+        mut b: blockages::Blockage,
+    ) -> Result<blockages::Blockage, MapsError> {
+        let _g = self.blockage_lock.lock().unwrap();
+        b.id = blockages::new_id();
+        let mut list = blockages::load(&self.cfg.dir);
+        list.push(b.clone());
+        blockages::save(&self.cfg.dir, &list)?;
+        if let Some(r) = self.router() {
+            r.set_blockages(&list);
+        }
+        Ok(b)
+    }
+
+    /// Remove a blockage by id; false if there is none.
+    pub fn remove_blockage(&self, id: &str) -> Result<bool, MapsError> {
+        let _g = self.blockage_lock.lock().unwrap();
+        let mut list = blockages::load(&self.cfg.dir);
+        let n = list.len();
+        list.retain(|b| b.id != id);
+        if list.len() == n {
+            return Ok(false);
+        }
+        blockages::save(&self.cfg.dir, &list)?;
+        if let Some(r) = self.router() {
+            r.set_blockages(&list);
+        }
+        Ok(true)
     }
 
     /// The router, once a graph is built or loaded.

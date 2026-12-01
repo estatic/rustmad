@@ -20,7 +20,10 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
     let s2 = state.clone();
     let s3 = state.clone();
     let s4 = state.clone();
-    let s5 = state;
+    let s5 = state.clone();
+    let s6 = state.clone();
+    let s7 = state.clone();
+    let s8 = state;
     Server::new("Maps", INSTRUCTIONS)
         .tool(
             "regions",
@@ -83,22 +86,110 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "Car route through points given as [lon, lat] (start, optional via points, finish). Settings per road kind: allow, little, strong or forbid for motorway, trunk, primary, ferry, tunnel, bridge, track.",
             json!({"type": "object", "required": ["points"], "properties": {
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "maxItems": crate::route::MAX_POINTS},
-                "settings": {"type": "object"}}}),
+                "settings": {"type": "object"},
+                "report": {"type": "boolean", "description": "Also list chokepoints (bridges, tunnels, ferries, borders, tolls) with fallback crossings."}}}),
             true,
             move |args| {
                 let s = s5.clone();
                 Box::pin(async move {
+                    let want_report = args["report"].as_bool().unwrap_or(false);
                     let req: crate::RouteRequest =
                         serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
-                    let r = s.route(req).await.map_err(|e| e.to_string())?;
-                    Ok(format!(
-                        "Route: {} km, about {}; bridges {}, tunnels {}, ferries {}.",
-                        (r.length_m + 500) / 1000,
-                        duration(r.time_s),
-                        r.bridges,
-                        r.tunnels,
-                        r.ferries
-                    ))
+                    let line = |r: &crate::route::Route| {
+                        format!(
+                            "Route: {} km, about {}; bridges {}, tunnels {}, ferries {}.",
+                            (r.length_m + 500) / 1000,
+                            duration(r.time_s),
+                            r.bridges,
+                            r.tunnels,
+                            r.ferries
+                        )
+                    };
+                    if !want_report {
+                        let r = s.route(req).await.map_err(|e| e.to_string())?;
+                        return Ok(line(&r));
+                    }
+                    let rep = s.report(req).await.map_err(|e| e.to_string())?;
+                    let mut out = vec![line(&rep.route)];
+                    for c in rep.chokepoints.iter().take(15) {
+                        let name = if c.name.is_empty() { "unnamed" } else { c.name.as_str() };
+                        let fb = match (&c.fallback, c.fallback_checked) {
+                            (Some(f), _) => format!(
+                                "way around: +{} km, +{}",
+                                (f.extra_m.max(0) + 500) / 1000,
+                                duration(f.extra_s.max(0) as u64)
+                            ),
+                            (None, true) => "no way around".into(),
+                            (None, false) => "way around not checked".into(),
+                        };
+                        out.push(format!(
+                            "- {} {name} ({:.4}, {:.4}), {} m; {fb}",
+                            c.kind, c.lat, c.lon, c.length_m
+                        ));
+                    }
+                    if rep.chokepoints.len() > 15 {
+                        out.push(format!("… {} more chokepoints", rep.chokepoints.len() - 15));
+                    }
+                    Ok(out.join("\n"))
+                })
+            },
+        )
+        .tool(
+            "blockages",
+            "List road blockages (places where roads cannot be used): id, label, radius, position.",
+            json!({"type": "object", "properties": {}}),
+            true,
+            move |_| {
+                let s = s6.clone();
+                Box::pin(async move {
+                    let list = s.blockages();
+                    if list.is_empty() {
+                        return Ok("No blockages.".to_string());
+                    }
+                    Ok(list
+                        .iter()
+                        .map(|b| format!("{} — {}, {} m at ({:.5}, {:.5})", b.id, b.label, b.radius_m, b.lat, b.lon))
+                        .collect::<Vec<_>>()
+                        .join("\n"))
+                })
+            },
+        )
+        .tool(
+            "block_add",
+            "Add a blockage: roads within radius_m (100–5000) of lat/lon are not used by routes. Needs a human confirmation.",
+            json!({"type": "object", "required": ["lat", "lon", "radius_m"], "properties": {
+                "lat": {"type": "number"}, "lon": {"type": "number"},
+                "radius_m": {"type": "integer", "minimum": 100, "maximum": 5000},
+                "label": {"type": "string", "maxLength": 80}}}),
+            false,
+            move |args| {
+                let s = s7.clone();
+                Box::pin(async move {
+                    let b = crate::blockages::Blockage {
+                        id: String::new(),
+                        lat: args["lat"].as_f64().ok_or("lat is required")?,
+                        lon: args["lon"].as_f64().ok_or("lon is required")?,
+                        radius_m: args["radius_m"].as_u64().ok_or("radius_m is required")? as u32,
+                        label: args["label"].as_str().unwrap_or("").to_string(),
+                    };
+                    let b = s.add_blockage(b).map_err(|e| e.to_string())?;
+                    Ok(format!("Blockage {} added.", b.id))
+                })
+            },
+        )
+        .tool(
+            "block_remove",
+            "Remove a blockage by id. Needs a human confirmation.",
+            json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}),
+            false,
+            move |args| {
+                let s = s8.clone();
+                Box::pin(async move {
+                    let id = args["id"].as_str().ok_or("id is required")?;
+                    match s.remove_blockage(id).map_err(|e| e.to_string())? {
+                        true => Ok(format!("Blockage {id} removed.")),
+                        false => Err(format!("no blockage {id}")),
+                    }
                 })
             },
         )

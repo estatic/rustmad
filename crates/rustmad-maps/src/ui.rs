@@ -62,6 +62,15 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
       {settings}
       <button id="maps-route-clear" type="button">{route_clear}</button>
       <p id="maps-route-info" aria-live="polite"></p>
+      <button id="maps-report" type="button">{report_btn}</button>
+      <ul id="maps-report-list" class="maps-report"></ul>
+      <h3>{blockages}</h3>
+      <p class="maps-hint">{block_hint}</p>
+      <label>{block_radius} <select id="maps-block-radius">
+        <option value="100">100 m</option><option value="300" selected>300 m</option>
+        <option value="1000">1 km</option><option value="3000">3 km</option><option value="5000">5 km</option>
+      </select></label>
+      <ul id="maps-blockages" class="maps-blockages"></ul>
     </section>
   </aside>
   <div id="map"></div>
@@ -72,6 +81,10 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
         route = esc(&t["route"]),
         route_hint = esc(&t["route_hint"]),
         route_clear = esc(&t["route_clear"]),
+        report_btn = esc(&t["report_btn"]),
+        blockages = esc(&t["blockages"]),
+        block_hint = esc(&t["block_hint"]),
+        block_radius = esc(&t["block_radius"]),
         settings = route_settings(&t),
         regions = esc(&t["regions"]),
         refresh = esc(&t["refresh"]),

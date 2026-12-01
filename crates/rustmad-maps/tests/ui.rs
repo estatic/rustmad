@@ -108,3 +108,17 @@ async fn fragment_has_routing_controls() {
     let ru = s.get("/ui/").await.text().await.unwrap();
     assert!(ru.contains("Маршрут"), "{ru}");
 }
+
+#[tokio::test]
+async fn fragment_has_blockage_and_report_controls() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    for id in [
+        "maps-blockages",
+        "maps-block-radius",
+        "maps-report",
+        "maps-report-list",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "no {id}");
+    }
+}
