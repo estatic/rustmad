@@ -67,6 +67,8 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
       {settings}
       <button id="maps-route-clear" type="button">{route_clear}</button>
       <p id="maps-route-info" aria-live="polite"></p>
+      <label><input type="checkbox" id="maps-articles"> {articles}</label>
+      <ul id="maps-articles-list" class="maps-articles"></ul>
       <button id="maps-report" type="button">{report_btn}</button>
       <label>{print_scale} <select id="maps-print-scale">
         <option value="50000">1:50 000</option><option value="100000">1:100 000</option>
@@ -94,6 +96,7 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
         place_hint = esc(&t["place_hint"]),
         route_clear = esc(&t["route_clear"]),
         report_btn = esc(&t["report_btn"]),
+        articles = esc(&t["articles"]),
         print_scale = esc(&t["print_scale"]),
         print = esc(&t["print"]),
         blockages = esc(&t["blockages"]),

@@ -276,9 +276,62 @@ async function route() {
     return;
   }
   drawRoute(v.geometry.coordinates);
+  lastRoute = v.geometry.coordinates;
+  showArticles();
   const km = (v.length_m / 1000).toFixed(v.length_m < 10000 ? 1 : 0);
   info.textContent = `${km} km, ${duration(v.time_s)}; ${T.bridges} ${v.bridges}, ${T.tunnels} ${v.tunnels}, ${T.ferries} ${v.ferries}`;
 }
+
+// --- Library articles along the route (core geo index; reader links).
+
+let lastRoute = [];
+
+function thin(coords, max) {
+  if (coords.length <= max) return coords;
+  const step = Math.ceil(coords.length / max);
+  const out = coords.filter((_, i) => i % step === 0);
+  out.push(coords[coords.length - 1]);
+  return out;
+}
+
+async function showArticles() {
+  const ul = $("maps-articles-list");
+  ul.textContent = "";
+  const data = { type: "FeatureCollection", features: [] };
+  if ($("maps-articles").checked && lastRoute.length > 1) {
+    const r = await fetch("/geo/along", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ line: thin(lastRoute, 5000), radius_m: 3000, limit: 100 }),
+    });
+    const hits = r.ok ? await r.json() : [];
+    if (!hits.length) {
+      const li = document.createElement("li");
+      li.textContent = T.articles_none;
+      ul.append(li);
+    }
+    hits.forEach((h) => {
+      data.features.push({ type: "Feature", geometry: { type: "Point", coordinates: [h.lon, h.lat] }, properties: { title: h.title } });
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = h.reader;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = `${h.at_km.toFixed(0)} km — ${h.title}`;
+      li.append(a);
+      ul.append(li);
+    });
+  }
+  if (!map) return;
+  if (map.getSource("articles")) {
+    map.getSource("articles").setData(data);
+  } else {
+    map.addSource("articles", { type: "geojson", data });
+    map.addLayer({ id: "articles", type: "circle", source: "articles", paint: { "circle-radius": 5, "circle-color": "#ffcc00", "circle-stroke-color": "#000", "circle-stroke-width": 1 } });
+  }
+}
+
+$("maps-articles").addEventListener("change", showArticles);
 
 function addPoint(lngLat) {
   points.push([lngLat.lng, lngLat.lat]);

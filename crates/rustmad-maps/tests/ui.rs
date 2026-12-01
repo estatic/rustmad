@@ -154,3 +154,14 @@ async fn fragment_has_place_search() {
         html.contains("id=\"maps-place-search\"") && html.contains("id=\"maps-place-results\"")
     );
 }
+
+#[tokio::test]
+async fn fragment_has_articles_toggle() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    assert!(html.contains("id=\"maps-articles\"") && html.contains("id=\"maps-articles-list\""));
+    let js = s.get("/static/maps.js").await.text().await.unwrap();
+    assert!(js.contains("/geo/along"));
+    let pj = s.get("/static/print.js").await.text().await.unwrap();
+    assert!(pj.contains("/geo/along"));
+}

@@ -115,6 +115,20 @@ async function main() {
       ),
     );
   }
+  // Library articles on the way (core geo index).
+  const line = s.route.geometry.coordinates;
+  const step = Math.max(1, Math.ceil(line.length / 5000));
+  const thinLine = line.filter((_, i) => i % step === 0).concat([line[line.length - 1]]);
+  const ar = await fetch("/geo/along", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ line: thinLine, radius_m: 3000, limit: 200 }),
+  }).catch(() => null);
+  const articles = ar && ar.ok ? await ar.json() : [];
+  if (articles.length) {
+    sheet.append(el("h3", T.print_articles));
+    sheet.append(table([T.print_km, "", ""], articles.map((a) => [a.at_km.toFixed(1), a.title, a.book])));
+  }
   if (s.places.length) {
     sheet.append(el("h3", T.print_places));
     sheet.append(table([T.print_km, "", ""], s.places.map((p) => [p.at_km.toFixed(1), p.name, p.population.toLocaleString(LANG)])));
