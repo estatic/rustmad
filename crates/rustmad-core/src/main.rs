@@ -206,6 +206,11 @@ async fn main() -> ExitCode {
             cfg.zeroclaw_token.clone(),
             &cfg.zeroclaw_ops_agent,
         )));
+        state = state.with_nav_chat(Arc::new(rustmad_core::chat::ChatClient::new(
+            &cfg.zeroclaw_url,
+            cfg.zeroclaw_token.clone(),
+            &cfg.zeroclaw_nav_agent,
+        )));
     }
     state = state.with_ui(cfg.ui.themes_dir.clone(), cfg.ui.theme.clone());
     // Очередь автоиндексирования (v3 G.3): шаг раз в 10 с, флаг читается из конфига.

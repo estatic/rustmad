@@ -48,6 +48,9 @@ pub struct Config {
     /// Агент ZeroClaw для операций (`POST /ops/chat`, под токеном операций).
     #[serde(default = "default_zeroclaw_ops_agent")]
     pub zeroclaw_ops_agent: String,
+    /// ZeroClaw agent for routes and places (`POST /chat` with `agent: "navigator"`).
+    #[serde(default = "default_zeroclaw_nav_agent")]
+    pub zeroclaw_nav_agent: String,
     /// Манифест курированных тем (D.1): каталог, ссылки, состояние.
     #[serde(default = "default_curate_manifest")]
     pub curate_manifest: PathBuf,
@@ -320,6 +323,10 @@ fn default_zeroclaw_ops_agent() -> String {
     "operator".to_string()
 }
 
+fn default_zeroclaw_nav_agent() -> String {
+    "navigator".to_string()
+}
+
 fn default_listen() -> String {
     "127.0.0.1:8090".to_string()
 }
@@ -411,6 +418,7 @@ impl Config {
         set("RUSTMAD_UI_THEME", &mut cfg.ui.theme);
         set("RUSTMAD_ZEROCLAW_URL", &mut cfg.zeroclaw_url);
         set("RUSTMAD_ZEROCLAW_AGENT", &mut cfg.zeroclaw_agent);
+        set("RUSTMAD_ZEROCLAW_NAV_AGENT", &mut cfg.zeroclaw_nav_agent);
         if let Some(token) = env("RUSTMAD_ZEROCLAW_TOKEN") {
             cfg.zeroclaw_token = Some(token);
         }

@@ -27,6 +27,8 @@ pub struct AppState {
     chat: Option<Arc<ChatClient>>,
     /// Агент операций ZeroClaw (C.3): только под токеном операций.
     ops_chat: Option<Arc<ChatClient>>,
+    /// Navigator agent (maps 3c): `POST /chat` with `agent: "navigator"`.
+    nav_chat: Option<Arc<ChatClient>>,
     /// Действия агента операций, ждущие подтверждения человека (C.3).
     pending: Arc<crate::ops::PendingStore>,
     /// Курирование тем (D.1). `None` — не настроено.
@@ -72,6 +74,7 @@ impl AppState {
             wiki_reader: None,
             chat: None,
             ops_chat: None,
+            nav_chat: None,
             pending: Arc::default(),
             curator: None,
             translator: None,
@@ -151,6 +154,12 @@ impl AppState {
     /// Агент операций ZeroClaw (`POST /ops/chat`, C.3).
     pub fn with_ops_chat(mut self, chat: Arc<ChatClient>) -> Self {
         self.ops_chat = Some(chat);
+        self
+    }
+
+    /// Navigator agent of ZeroClaw (`POST /chat` with `agent: "navigator"`, maps 3c).
+    pub fn with_nav_chat(mut self, chat: Arc<ChatClient>) -> Self {
+        self.nav_chat = Some(chat);
         self
     }
 
@@ -1588,23 +1597,42 @@ async fn chat_js() -> Response {
 struct ChatBody {
     message: Option<String>,
     session: Option<String>,
+    /// `assistant` (default) or `navigator`.
+    agent: Option<String>,
 }
 
-/// `POST /chat` `{message, session?}` → `{answer, model}` (прокси к ZeroClaw).
+/// Sessions of the navigator agent: the server adds this prefix.
+const NAV_SESSION_PREFIX: &str = "nav-";
+
+/// `POST /chat` `{message, session?, agent?}` → `{answer, model, sources}` (прокси к ZeroClaw).
 async fn chat(
     State(state): State<AppState>,
     body: Result<Json<ChatBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let Some(client) = &state.chat else {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "assistant (zeroclaw) is not configured",
-        );
-    };
     let Ok(Json(body)) = body else {
         return error(
             StatusCode::BAD_REQUEST,
-            "body must be JSON {message, session?}",
+            "body must be JSON {message, session?, agent?}",
+        );
+    };
+    let navigator = match body.agent.as_deref() {
+        None | Some("assistant") => false,
+        Some("navigator") => true,
+        Some(_) => return error(StatusCode::BAD_REQUEST, "agent: assistant or navigator"),
+    };
+    let client = if navigator {
+        &state.nav_chat
+    } else {
+        &state.chat
+    };
+    let Some(client) = client else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if navigator {
+                "navigator (zeroclaw) is not configured"
+            } else {
+                "assistant (zeroclaw) is not configured"
+            },
         );
     };
     let Some(message) = body.message else {
@@ -1615,13 +1643,32 @@ async fn chat(
     {
         return error(StatusCode::BAD_REQUEST, &m);
     }
-    // Пространство `ops-` — только у агента операций (`/ops/chat`).
+    // Пространства `ops-` и `nav-` задаёт сервер (агент операций, навигатор).
     if body
         .session
         .as_deref()
-        .is_some_and(|x| x.starts_with(OPS_SESSION_PREFIX))
+        .is_some_and(|x| x.starts_with(OPS_SESSION_PREFIX) || x.starts_with(NAV_SESSION_PREFIX))
     {
         return error(StatusCode::BAD_REQUEST, "session id is reserved");
+    }
+    // Navigator: places and routes; no web search, no library sources.
+    if navigator {
+        let session = body
+            .session
+            .as_deref()
+            .map(|s| format!("{NAV_SESSION_PREFIX}{s}"));
+        return match client
+            .ask_in(state.lang(), &message, session.as_deref())
+            .await
+        {
+            Ok(reply) => Json(json!({
+                "answer": reply.answer,
+                "model": reply.model,
+                "sources": [],
+            }))
+            .into_response(),
+            Err(e) => chat_error(e),
+        };
     }
     // Источники ищем сами, параллельно с ассистентом: ссылки есть, даже если
     // модель не вызвала инструмент поиска. Поиск в сети — до вопроса ассистенту

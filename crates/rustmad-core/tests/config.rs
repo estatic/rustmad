@@ -219,6 +219,25 @@ fn zeroclaw_ops_agent_defaults_to_operator() {
 }
 
 #[test]
+fn zeroclaw_nav_agent_defaults_to_navigator() {
+    let base = r#"
+        qdrant_url = "http://q:6333"
+        embed_model = "m"
+        [provider]
+        base_url = "http://p:11434"
+        model = "m"
+        "#;
+    let cfg = Config::from_toml_str(base, no_env).unwrap();
+    assert_eq!(cfg.zeroclaw_nav_agent, "navigator");
+    let toml = format!("zeroclaw_nav_agent = \"nav2\"\n{base}");
+    let cfg = Config::from_toml_str(&toml, no_env).unwrap();
+    assert_eq!(cfg.zeroclaw_nav_agent, "nav2");
+    let env = |k: &str| (k == "RUSTMAD_ZEROCLAW_NAV_AGENT").then(|| "nav3".to_string());
+    let cfg = Config::from_toml_str(base, env).unwrap();
+    assert_eq!(cfg.zeroclaw_nav_agent, "nav3");
+}
+
+#[test]
 fn curate_manifest_defaults_to_var_db() {
     let base = r#"
         qdrant_url = "http://q:6333"
