@@ -107,11 +107,29 @@ fn compose_has_fetch_with_maps() {
     use rustmad_install::compose::{build_services, render_compose};
     let a = sample(Mode::Docker, &["maps"]);
     let (c, _env) = render_compose(&a, "");
-    let block = c.split("\n  fetch:\n").nth(1).expect("fetch service").split("\n  maps:").next().unwrap();
-    assert!(block.contains("dockerfile: deploy/docker/fetch.Dockerfile"), "{block}");
-    assert!(block.contains("./fetch.toml:/usr/local/etc/rustmad/fetch.toml:ro"), "{block}");
-    assert!(block.contains("./data:/var/db/rustmad-fetch/data"), "{block}");
-    assert!(block.contains("fetch-state:/var/db/rustmad-fetch"), "{block}");
+    let block = c
+        .split("\n  fetch:\n")
+        .nth(1)
+        .expect("fetch service")
+        .split("\n  maps:")
+        .next()
+        .unwrap();
+    assert!(
+        block.contains("dockerfile: deploy/docker/fetch.Dockerfile"),
+        "{block}"
+    );
+    assert!(
+        block.contains("./fetch.toml:/usr/local/etc/rustmad/fetch.toml:ro"),
+        "{block}"
+    );
+    assert!(
+        block.contains("./data:/var/db/rustmad-fetch/data"),
+        "{block}"
+    );
+    assert!(
+        block.contains("fetch-state:/var/db/rustmad-fetch"),
+        "{block}"
+    );
     assert!(!block.contains("ports:"), "{block}");
     assert!(c.contains("\n  fetch-state:\n"), "{c}");
     let b = build_services(&a);
@@ -139,5 +157,40 @@ fn fetch_dockerfile_has_curl_and_binary() {
     assert!(f.contains("curl"), "{f}");
     assert!(f.contains("openssh-client"), "{f}");
     assert!(f.contains("-p rustmad-fetch"), "{f}");
-    assert!(f.contains(r#"CMD ["rustmad-fetch", "/usr/local/etc/rustmad/fetch.toml"]"#), "{f}");
+    assert!(
+        f.contains(r#"CMD ["rustmad-fetch", "/usr/local/etc/rustmad/fetch.toml"]"#),
+        "{f}"
+    );
+}
+
+#[test]
+fn local_specs_include_fetch_before_maps() {
+    use rustmad_install::local::{specs, Os};
+    let a = sample(Mode::Local, &["maps"]);
+    let s = specs(&a, Os::Linux);
+    let f = s
+        .iter()
+        .position(|x| x.name == "fetch")
+        .expect("fetch spec");
+    let m = s.iter().position(|x| x.name == "maps").unwrap();
+    assert!(f < m);
+    assert!(
+        s[f].program.ends_with("target/release/rustmad-fetch"),
+        "{}",
+        s[f].program
+    );
+    assert_eq!(s[f].args, vec!["/home/u/rustmad/fetch.toml".to_string()]);
+    assert!(!specs(&sample(Mode::Local, &[]), Os::Linux)
+        .iter()
+        .any(|x| x.name == "fetch"));
+}
+
+#[test]
+fn curl_ssh_check() {
+    use rustmad_install::local::curl_has_ssh;
+    assert!(curl_has_ssh(
+        "curl 8\nProtocols: dict ftp http https scp sftp\nFeatures: x"
+    ));
+    assert!(!curl_has_ssh("Protocols: http https sftp\n"));
+    assert!(!curl_has_ssh(""));
 }

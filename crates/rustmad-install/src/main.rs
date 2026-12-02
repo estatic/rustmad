@@ -252,6 +252,23 @@ fn local_services(ctx: &Ctx) -> std::io::Result<bool> {
         );
     }
     let root = a.dir.display().to_string();
+    if components::needs_fetch(a) {
+        ctx.run(
+            Command::new("cargo")
+                .args(["build", "--release", "-p", "rustmad-fetch"])
+                .current_dir(&a.repo),
+        );
+        let v = Command::new("curl")
+            .arg("-V")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        if !local::curl_has_ssh(&v) {
+            eprintln!(
+                "warning: curl is missing or has no sftp/scp: downloads over ssh will fail (http, https, ftp work)"
+            );
+        }
+    }
     if a.has("maps") {
         ctx.run(
             Command::new("cargo")
