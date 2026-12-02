@@ -175,7 +175,7 @@ pub fn safe_url(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_string();
     };
-    let end = rest.find('/').unwrap_or(rest.len());
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (auth, path) = rest.split_at(end);
     let host = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
     format!("{scheme}://{host}{path}")

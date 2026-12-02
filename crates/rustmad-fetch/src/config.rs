@@ -45,6 +45,23 @@ pub struct Credential {
     pub password_file: Option<PathBuf>,
     #[serde(default)]
     pub key_file: Option<PathBuf>,
+    /// Link schemes this login may go over. Empty: only encrypted ones
+    /// ([`SECURE_SCHEMES`]); name `http` or `ftp` here to allow plain text.
+    #[serde(default)]
+    pub schemes: Vec<String>,
+}
+
+/// Schemes a login goes over when the credential names none.
+pub const SECURE_SCHEMES: &[&str] = &["https", "ftps", "sftp", "scp"];
+
+impl Credential {
+    pub fn allows(&self, scheme: &str) -> bool {
+        if self.schemes.is_empty() {
+            SECURE_SCHEMES.contains(&scheme)
+        } else {
+            self.schemes.iter().any(|s| s.eq_ignore_ascii_case(scheme))
+        }
+    }
 }
 
 /// The user's existing MQTT broker.

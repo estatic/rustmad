@@ -17,6 +17,7 @@ fn config_has_no_secret_on_args() {
         user: "u".into(),
         password_file: Some(pw),
         key_file: None,
+        schemes: vec![],
     };
     let text = curl::config_text("sftp://h/a", &[c], Some("2M")).unwrap();
     assert!(text.contains("url = \"sftp://h/a\""), "{text}");
@@ -37,6 +38,7 @@ fn key_login_uses_key() {
         user: "u".into(),
         password_file: None,
         key_file: Some("/k/id".into()),
+        schemes: vec![],
     };
     let text = curl::config_text("sftp://u2@h:22/a", &[c], None).unwrap();
     assert!(
@@ -147,4 +149,61 @@ async fn http_error_fails() {
             .await
             .is_err()
     );
+}
+
+fn cred(host: &str, schemes: &[&str]) -> Credential {
+    let d = std::env::temp_dir().join(format!("rustmad-fetch-pw-{}", std::process::id()));
+    std::fs::write(&d, "pw").unwrap();
+    Credential {
+        host: host.into(),
+        user: "u".into(),
+        password_file: Some(d),
+        key_file: None,
+        schemes: schemes.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+#[test]
+fn login_not_sent_to_a_disguised_host() {
+    let c = [cred("trusted", &[])];
+    for url in [
+        "https://evil?@trusted/a",
+        "https://evil#@trusted/a",
+        "https://evil/?x@trusted",
+    ] {
+        let t = curl::config_text(url, &c, None);
+        assert!(
+            t.as_ref().map_or(true, |t| !t.contains("user")),
+            "{url}: {t:?}"
+        );
+    }
+    assert!(curl::config_text("https://evil\\@trusted/a", &c, None).is_err());
+    assert_eq!(
+        curl::host("https://u@trusted:8443/a?b#c").as_deref(),
+        Some("trusted")
+    );
+}
+
+#[test]
+fn password_only_over_allowed_schemes() {
+    let secure = [cred("h", &[])];
+    assert!(curl::config_text("https://h/a", &secure, None)
+        .unwrap()
+        .contains("user"));
+    assert!(curl::config_text("sftp://h/a", &secure, None)
+        .unwrap()
+        .contains("user"));
+    assert!(!curl::config_text("http://h/a", &secure, None)
+        .unwrap()
+        .contains("user"));
+    assert!(!curl::config_text("ftp://h/a", &secure, None)
+        .unwrap()
+        .contains("user"));
+    let ftp = [cred("h", &["ftp"])];
+    assert!(curl::config_text("ftp://h/a", &ftp, None)
+        .unwrap()
+        .contains("user"));
+    assert!(!curl::config_text("https://h/a", &ftp, None)
+        .unwrap()
+        .contains("user"));
 }

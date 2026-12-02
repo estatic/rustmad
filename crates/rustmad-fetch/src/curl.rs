@@ -17,10 +17,15 @@ fn quote(s: &str) -> Result<String, String> {
     ))
 }
 
+/// The authority of a link: from `://` to the first `/`, `?` or `#` (as curl reads it).
+fn authority(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    Some(&rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())])
+}
+
 /// Host of a link (no user info, no port).
 pub fn host(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1;
-    let auth = &rest[..rest.find('/').unwrap_or(rest.len())];
+    let auth = authority(url)?;
     let h = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
     let h = if let Some(v6) = h.strip_prefix('[') {
         v6.split(']').next().unwrap_or("")
@@ -30,18 +35,23 @@ pub fn host(url: &str) -> Option<String> {
     (!h.is_empty()).then(|| h.to_ascii_lowercase())
 }
 
-/// The curl config for `url`: the login of its host (from `creds`) and the rate limit.
+/// The curl config for `url`: the login of its host (from `creds`, only over a scheme the
+/// login allows) and the rate limit.
 pub fn config_text(
     url: &str,
     creds: &[Credential],
     limit_rate: Option<&str>,
 ) -> Result<String, String> {
+    if authority(url).is_some_and(|a| a.contains('\\')) {
+        return Err("a backslash in the link host".into());
+    }
     let mut out = format!("url = {}\n", quote(url)?);
     let h = host(url);
-    if let Some(c) = creds
+    let scheme = crate::task::scheme(url).unwrap_or_default();
+    let login = creds
         .iter()
-        .find(|c| Some(c.host.to_ascii_lowercase()) == h)
-    {
+        .find(|c| Some(c.host.to_ascii_lowercase()) == h && c.allows(&scheme));
+    if let Some(c) = login {
         if let Some(f) = &c.password_file {
             let pw = std::fs::read_to_string(f)
                 .map_err(|e| format!("password_file for {}: {e}", c.host))?;
