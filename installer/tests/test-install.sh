@@ -175,6 +175,7 @@ check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090$' "$PROV")" "1"
 check "fetch_started" "$(grep -c 'service rustmad_fetch start' "$TMP/jexec.log")" "1"
 check "fetch_registered" "$(grep -c 'rustmad-fetch' "$TMP/out")" "1"
 check "rw_share_journal" "$(grep -c 'rustmad-maps rustmad-fetch .*/var/db/rustmad-maps/pbf .*/var/db/rustmad-fetch/data/maps/pbf nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
+check "rw_share_mounted" "$(grep -c 'mount -t nullfs -o rw ' "$TMP/mount.log")" "1"
 check "rw_mount_point_root_owned" "$(grep -c 'install -d -o root -m 755 /var/db/rustmad-fetch/data/maps /var/db/rustmad-fetch/data/maps/pbf' "$TMP/jexec.log")" "1"
 # Removing the fetch jail while its rw share does not unmount: refused, the jail stays.
 touch "$TMP/umount-fails"
@@ -185,6 +186,14 @@ rm -f "$TMP/umount-fails"
 $I remove fetch --yes --confirm=fetch --backend=mock > "$TMP/out" 2>&1
 check "remove_after_umount" "$(grep -c '^backend_destroy rustmad-fetch' "$RUSTMAD_MOCK_LOG")" "1"
 check "remove_drops_journal_line" "$(grep -c rustmad-fetch "$RUSTMAD_STATE_DIR/shares")" "0"
-check "rw_share_mounted" "$(grep -c 'mount -t nullfs -o rw ' "$TMP/mount.log")" "1"
+# A new fetch next to a running maps jail: the maps service is stopped around the share, the
+# download folder is made by the rustmad user (no root chown that could follow a link).
+: > "$TMP/jexec.log"
+MQTT_PASSWORD=mq-secret $I --yes --backend=mock --services=fetch --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
+check "fetch_alone_exit" "$?" "0"
+check "maps_stopped_for_share" "$(grep -c 'service rustmad_maps stop' "$TMP/jexec.log")" "1"
+check "maps_started_after_share" "$(grep -c 'service rustmad_maps start' "$TMP/jexec.log")" "1"
+check "pbf_made_by_rustmad" "$(grep -c 'jexec -U rustmad .* mkdir -p -m 750 /var/db/rustmad-maps/pbf' "$TMP/jexec.log")" "1"
+check "fetch_state_dir" "$(grep -c 'state_dir' "$TMP/out")" "0"
 check "fetch_secret_not_printed" "$(grep -c mq-secret "$TMP/out")" "0"
 finish

@@ -434,7 +434,7 @@ install_fetch() {
         echo "base_url = \"http://$_fa:8097\""
         echo 'token_file = "/usr/local/etc/rustmad/fetch.token"'
         echo 'root = "/var/db/rustmad-fetch/data"'
-        echo 'state_dir = "/var/db/rustmad-fetch"'
+        echo 'state_dir = "/var/db/rustmad-fetch/state"'
         echo 'curl = "/usr/local/bin/curl"'
         echo 'requesters = ["maps"]'
         echo
@@ -447,9 +447,18 @@ install_fetch() {
     provision rustmad-fetch FETCH_TOML="$_ft" RUSTMAD_UID="$_uid"
     rm -f "$_ft"
     if [ -n "$_mv" ]; then
-        _cjx "$(backend_jail "$_mv")" install -d -o rustmad -m 750 /var/db/rustmad-maps/pbf ||
+        # The maps service writes in /var/db/rustmad-maps: stop it, so nothing in its jail
+        # can swap the download folder for a link between the check and the mount.
+        _mj=$(backend_jail "$_mv") || exit 1
+        _cjx "$_mj" service rustmad_maps stop >/dev/null 2>&1 || true
+        # Made by the rustmad user itself: no root chown that could follow a link.
+        as_root jexec -U rustmad "$_mj" mkdir -p -m 750 /var/db/rustmad-maps/pbf ||
             die 1 "fetch: the download folder in the maps jail was not created"
+        # shellcheck disable=SC2016 # sh inside the jail expands $1
+        _cjx "$_mj" sh -c 'test -d "$1" && ! test -L "$1"' _ /var/db/rustmad-maps/pbf ||
+            die 1 "fetch: /var/db/rustmad-maps/pbf in the maps jail is not a plain folder"
         share_rw "$_mv" "$ENV_NAME" maps /var/db/rustmad-maps/pbf
+        _cjx "$_mj" service rustmad_maps start || log "maps: start it by hand: service rustmad_maps start"
     fi
     CORE_JAIL=$(backend_jail "$_cv") || exit 1
     COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1

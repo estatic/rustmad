@@ -102,7 +102,7 @@ check "fetch_needs_toml" "$(grep -c 'FETCH_TOML' "$TMP/out")" "1"
 run rustmad-fetch FETCH_TOML="$TMP/fetch.toml"
 check "fetch_needs_uid" "$(grep -c 'RUSTMAD_UID' "$TMP/out")" "1"
 run rustmad-fetch FETCH_TOML="$TMP/fetch.toml" RUSTMAD_UID=8090
-check "fetch" "$(in_order 'pkg -j J install -y rust curl' 'jexec J pw useradd rustmad -u 8090 -d /var/db/rustmad-fetch -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-fetch' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-fetch /usr/local/bin/rustmad-fetch' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-fetch' 'jexec J install -d -o root -m 755 /var/db/rustmad-fetch/data' 'jexec J sysrc rustmad_fetch_enable=YES')" "yes"
+check "fetch" "$(in_order 'pkg -j J install -y rust curl' 'jexec J pw useradd rustmad -u 8090 -d /var/db/rustmad-fetch -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-fetch' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-fetch /usr/local/bin/rustmad-fetch' 'jexec J install -d -o root -g rustmad -m 750 /var/db/rustmad-fetch' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-fetch/state' 'jexec J install -d -o root -m 755 /var/db/rustmad-fetch/data' 'jexec J sysrc rustmad_fetch_enable=YES')" "yes"
 check "fetch_not_started_before_token" "$(grep -c 'service rustmad_fetch' "$CALLS")" "0"
 check "fetch_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/fetch.toml 640 root:rustmad$' "$CALLS")" "1"
 check "fetch_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_fetch | grep -c '^rcvar=rustmad_fetch_enable$')" "1"
