@@ -31,6 +31,88 @@ fn esc(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Replace every `@key@` with the escaped text of `key`.
+fn fill(tpl: &str, t: &BTreeMap<String, String>) -> String {
+    let mut out = String::with_capacity(tpl.len() + 1024);
+    let mut rest = tpl;
+    while let Some(i) = rest.find('@') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('@') {
+            Some(j) if t.contains_key(&after[..j]) => {
+                out.push_str(&esc(&t[&after[..j]]));
+                rest = &after[j + 1..];
+            }
+            _ => {
+                out.push('@');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Page fragment: map and route panel; downloads live in a modal dialog.
+const PAGE: &str = r#"<link rel="stylesheet" href="/c/maps/public/assets/maplibre/maplibre-gl.css">
+<link rel="stylesheet" href="/c/maps/static/maps.css">
+<section id="maps" data-lang="{lang}" data-texts="{data}">
+  <dialog id="maps-regions-dialog" class="maps-dialog">
+    <header><h2>@regions@</h2> <button id="maps-regions-close" type="button">@close@</button></header>
+    <button id="maps-refresh" type="button">@refresh@</button>
+    <p id="maps-note"></p>
+    <div id="maps-tree"></div>
+    <label>@zoom@ <select id="maps-zoom">{zooms}</select></label>
+    <label><input type="checkbox" id="maps-routing"> @routing_layer@</label>
+    <p id="maps-estimate"></p>
+    <button id="maps-download" type="button">@download@</button>
+    <button id="maps-resume" type="button" hidden>@resume@</button>
+    <div id="maps-progress"><progress max="100" value="0"></progress> <span></span></div>
+  </dialog>
+  <aside class="maps-side">
+    <p><button id="maps-regions-open" type="button">@regions_open@</button></p>
+    <section id="maps-route-settings">
+      <h2>@route@</h2>
+      <p class="maps-hint">@route_hint@</p>
+      <label>@place_search@ <input id="maps-place-search" type="search" autocomplete="off" placeholder="Split, Загреб…"></label>
+      <ul id="maps-place-results" class="maps-places"></ul>
+      <ol id="maps-points" class="maps-points"></ol>
+      <details><summary>@sec_settings@</summary>
+      {settings}
+      </details>
+      <p><button id="maps-route-build" type="button">@route_build@</button> <button id="maps-route-clear" type="button">@route_clear@</button></p>
+      <p id="maps-route-info" aria-live="polite"></p>
+      <details><summary>@sec_report@</summary>
+        <button id="maps-report" type="button">@report_btn@</button>
+        <ul id="maps-report-list" class="maps-report"></ul>
+      </details>
+      <details><summary>@sec_articles@</summary>
+        <label><input type="checkbox" id="maps-articles"> @articles@</label>
+        <ul id="maps-articles-list" class="maps-articles"></ul>
+      </details>
+      <details><summary>@sec_print@</summary>
+        <label>@print_scale@ <select id="maps-print-scale">
+          <option value="50000">1:50 000</option><option value="100000">1:100 000</option>
+          <option value="200000" selected>1:200 000</option><option value="500000">1:500 000</option>
+        </select></label>
+        <button id="maps-print-open" type="button">@print@</button>
+      </details>
+      <details><summary>@blockages@</summary>
+        <p class="maps-hint">@block_hint@</p>
+        <label>@block_radius@ <select id="maps-block-radius">
+          <option value="100">100 m</option><option value="300" selected>300 m</option>
+          <option value="1000">1 km</option><option value="3000">3 km</option><option value="5000">5 km</option>
+        </select></label>
+        <ul id="maps-blockages" class="maps-blockages"></ul>
+      </details>
+      <h3>@layers@</h3>
+      <label><input type="checkbox" id="maps-layer-people"> @layer_people@</label>
+    </section>
+  </aside>
+  <div id="map"></div>
+</section>
+<script type="module" src="/c/maps/static/maps.js"></script>"#;
+
 pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
     let lang = s.lang();
     let t = texts(&lang);
@@ -43,72 +125,13 @@ pub async fn page(State(s): State<Arc<AppState>>) -> Html<String> {
             )
         })
         .collect();
-    Html(format!(
-        r#"<link rel="stylesheet" href="/c/maps/public/assets/maplibre/maplibre-gl.css">
-<link rel="stylesheet" href="/c/maps/static/maps.css">
-<section id="maps" data-lang="{lang}" data-texts="{data}">
-  <aside class="maps-side">
-    <h2>{regions}</h2>
-    <button id="maps-refresh" type="button">{refresh}</button>
-    <p id="maps-note"></p>
-    <div id="maps-tree"></div>
-    <label>{zoom} <select id="maps-zoom">{zooms}</select></label>
-    <label><input type="checkbox" id="maps-routing"> {routing_layer}</label>
-    <p id="maps-estimate"></p>
-    <button id="maps-download" type="button">{download}</button>
-    <button id="maps-resume" type="button" hidden>{resume}</button>
-    <div id="maps-progress"><progress max="100" value="0"></progress> <span></span></div>
-    <section id="maps-route-settings">
-      <h3>{route}</h3>
-      <p class="maps-hint">{route_hint}</p>
-      <label>{place_search} <input id="maps-place-search" type="search" autocomplete="off" placeholder="Split, Загреб…"></label>
-      <p class="maps-hint">{place_hint}</p>
-      <ul id="maps-place-results" class="maps-places"></ul>
-      {settings}
-      <button id="maps-route-clear" type="button">{route_clear}</button>
-      <p id="maps-route-info" aria-live="polite"></p>
-      <label><input type="checkbox" id="maps-articles"> {articles}</label>
-      <ul id="maps-articles-list" class="maps-articles"></ul>
-      <button id="maps-report" type="button">{report_btn}</button>
-      <label>{print_scale} <select id="maps-print-scale">
-        <option value="50000">1:50 000</option><option value="100000">1:100 000</option>
-        <option value="200000" selected>1:200 000</option><option value="500000">1:500 000</option>
-      </select></label>
-      <button id="maps-print-open" type="button">{print}</button>
-      <ul id="maps-report-list" class="maps-report"></ul>
-      <h3>{blockages}</h3>
-      <p class="maps-hint">{block_hint}</p>
-      <label>{block_radius} <select id="maps-block-radius">
-        <option value="100">100 m</option><option value="300" selected>300 m</option>
-        <option value="1000">1 km</option><option value="3000">3 km</option><option value="5000">5 km</option>
-      </select></label>
-      <ul id="maps-blockages" class="maps-blockages"></ul>
-    </section>
-  </aside>
-  <div id="map"></div>
-</section>
-<script type="module" src="/c/maps/static/maps.js"></script>"#,
-        lang = esc(&lang),
-        routing_layer = esc(&t["routing_layer"]),
-        route = esc(&t["route"]),
-        route_hint = esc(&t["route_hint"]),
-        place_search = esc(&t["place_search"]),
-        place_hint = esc(&t["place_hint"]),
-        route_clear = esc(&t["route_clear"]),
-        report_btn = esc(&t["report_btn"]),
-        articles = esc(&t["articles"]),
-        print_scale = esc(&t["print_scale"]),
-        print = esc(&t["print"]),
-        blockages = esc(&t["blockages"]),
-        block_hint = esc(&t["block_hint"]),
-        block_radius = esc(&t["block_radius"]),
-        settings = route_settings(&t),
-        regions = esc(&t["regions"]),
-        refresh = esc(&t["refresh"]),
-        zoom = esc(&t["zoom"]),
-        download = esc(&t["download"]),
-        resume = esc(&t["resume"]),
-    ))
+    Html(
+        fill(PAGE, &t)
+            .replace("{lang}", &esc(&lang))
+            .replace("{zooms}", &zooms)
+            .replace("{settings}", &route_settings(&t))
+            .replace("{data}", &data),
+    )
 }
 
 /// One select per road kind with the four levels.

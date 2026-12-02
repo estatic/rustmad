@@ -165,3 +165,57 @@ async fn fragment_has_articles_toggle() {
     let pj = s.get("/static/print.js").await.text().await.unwrap();
     assert!(pj.contains("/geo/along"));
 }
+
+#[tokio::test]
+async fn fragment_has_regions_dialog_and_route_panel() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    let at = |needle: &str| {
+        html.find(needle)
+            .unwrap_or_else(|| panic!("no {needle} in {html}"))
+    };
+    let open = at("<dialog id=\"maps-regions-dialog\"");
+    let close = at("</dialog>");
+    for id in [
+        "maps-tree",
+        "maps-download",
+        "maps-progress",
+        "maps-regions-close",
+    ] {
+        let i = at(&format!("id=\"{id}\""));
+        assert!(open < i && i < close, "{id} must be inside the dialog");
+    }
+    for id in [
+        "maps-regions-open",
+        "maps-route-build",
+        "maps-route-clear",
+        "maps-points",
+        "maps-layer-people",
+        "maps-place-search",
+    ] {
+        let i = at(&format!("id=\"{id}\""));
+        assert!(i > close || i < open, "{id} must be outside the dialog");
+    }
+    assert!(at("id=\"maps-route-build\"") > close);
+}
+
+#[tokio::test]
+async fn catalogs_have_the_same_keys() {
+    let en: std::collections::BTreeMap<String, String> =
+        toml::from_str(include_str!("../locales/en.toml")).unwrap();
+    let ru: std::collections::BTreeMap<String, String> =
+        toml::from_str(include_str!("../locales/ru.toml")).unwrap();
+    let ek: Vec<_> = en.keys().collect();
+    let rk: Vec<_> = ru.keys().collect();
+    assert_eq!(ek, rk);
+    for k in [
+        "route_build",
+        "route_stale",
+        "point_far",
+        "layer_people",
+        "regions_open",
+    ] {
+        assert!(en.contains_key(k), "{k}");
+    }
+    assert!(en["point_far"].contains("{n}") && ru["point_far"].contains("{n}"));
+}
