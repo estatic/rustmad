@@ -78,10 +78,12 @@ risk_profile = "navigator"
 mcp_bundles = ["library"]
 skill_bundles = ["nav"]
 
-# Read only. Routes go through library_along only (maps_route is not given: a small
-# model then picks the one route tool). Every read tool of /mcp is auto-approved, so a
+# Read only. Routes go through library_along only: maps_route is removed from the model's
+# tool list (`excluded_tools`; `allowed_tools` alone does not hide MCP tools), so a small
+# model picks the one route tool. Every other read tool of /mcp is auto-approved, so a
 # stray call (library_list) does not stop the turn with an approval request.
 [risk_profiles.navigator]
+excluded_tools = ["rustmad__maps_route", "rustmad__library_ingest"]
 auto_approve = [
   "rustmad__library_along",
   "rustmad__library_near",
