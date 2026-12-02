@@ -28,6 +28,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/resume", post(api_resume))
         .route("/api/route", post(api_route))
         .route("/api/places", get(api_places))
+        .route("/api/people", get(api_people))
         .route("/api/route/report", post(api_report))
         .route("/api/route/sheet", post(api_sheet))
         .route("/public/grid", get(public_grid))
@@ -123,7 +124,11 @@ fn route_error(e: crate::route::RouteError) -> Response {
             StatusCode::BAD_REQUEST
         }
     };
-    (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
+    let mut body = serde_json::json!({ "error": e.to_string() });
+    if let E::NoRoadNear(i) = e {
+        body["point"] = i.into();
+    }
+    (code, Json(body)).into_response()
 }
 
 fn route_json(r: &crate::route::Route) -> serde_json::Value {
@@ -232,6 +237,38 @@ async fn api_places(
     match s.find_place(query, limit) {
         Ok(h) => Json(h).into_response(),
         Err(e) => route_error(e),
+    }
+}
+
+/// Most zones in one `/api/people` answer.
+const PEOPLE_LIMIT: usize = 5000;
+
+/// `bbox=w,s,e,n`: four finite numbers, w < e, s < n, inside lon/lat ranges.
+fn parse_bbox(q: Option<&String>) -> Option<[f64; 4]> {
+    let v: Vec<f64> = q?
+        .split(',')
+        .map(|x| x.trim().parse::<f64>().ok().filter(|f| f.is_finite()))
+        .collect::<Option<_>>()?;
+    let [w, s, e, n] = v[..] else { return None };
+    let lon = -180.0..=180.0;
+    let lat = -90.0..=90.0;
+    (w < e && s < n && lon.contains(&w) && lon.contains(&e) && lat.contains(&s) && lat.contains(&n))
+        .then_some([w, s, e, n])
+}
+
+async fn api_people(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    let Some(r) = s.router() else {
+        return route_error(crate::route::RouteError::NotReady);
+    };
+    let Some(bbox) = parse_bbox(q.get("bbox")) else {
+        return MapsError::Invalid("bbox=w,s,e,n (w < e, s < n)".into()).into_response();
+    };
+    match tokio::task::spawn_blocking(move || r.people_in(bbox, PEOPLE_LIMIT)).await {
+        Ok(v) => Json(v).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 

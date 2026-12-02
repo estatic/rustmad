@@ -104,6 +104,16 @@ fn people_mask(g: &RoadGraph) -> Vec<bool> {
         .collect()
 }
 
+/// A zone around a populated place (the "people" map layer).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PeopleZone {
+    pub lon: f64,
+    pub lat: f64,
+    pub radius_m: f64,
+    pub name: String,
+    pub population: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Route {
     /// `[lon, lat]` points.
@@ -762,6 +772,29 @@ impl Router {
             places,
             chokepoints,
         })
+    }
+
+    /// Zones around populated places whose centre is in `bbox` (`[w, s, e, n]`), largest
+    /// population first, at most `limit`.
+    pub fn people_in(&self, bbox: [f64; 4], limit: usize) -> Vec<PeopleZone> {
+        let [w, s, e, n] = bbox;
+        let mut v: Vec<PeopleZone> = self
+            .g
+            .places
+            .iter()
+            .filter(|p| p.population > 0)
+            .filter(|p| p.lon >= w && p.lon <= e && p.lat >= s && p.lat <= n)
+            .map(|p| PeopleZone {
+                lon: p.lon,
+                lat: p.lat,
+                radius_m: zone_radius_m(p.population),
+                name: p.name.clone(),
+                population: p.population,
+            })
+            .collect();
+        v.sort_by_key(|a| std::cmp::Reverse(a.population));
+        v.truncate(limit);
+        v
     }
 
     /// Places by name (any of their names), folded: exact, then prefix, then contains;

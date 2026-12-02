@@ -394,7 +394,7 @@ fn with_places(s: &common::Svc) {
         refs: refs.to_vec(),
         tags: vec![("highway".into(), "primary".into())],
     };
-    let place = |id: i64, lat: f64, lon: f64, name: &str, ru: &str| Elem::Node {
+    let place = |id: i64, lat: f64, lon: f64, name: &str, ru: &str, pop: &str| Elem::Node {
         id,
         lat,
         lon,
@@ -402,7 +402,7 @@ fn with_places(s: &common::Svc) {
             ("place".into(), "town".into()),
             ("name".into(), name.into()),
             ("name:ru".into(), ru.into()),
-            ("population".into(), "5000".into()),
+            ("population".into(), pop.into()),
         ],
     };
     let nodes = [
@@ -418,8 +418,8 @@ fn with_places(s: &common::Svc) {
             lon: 15.02,
             tags: vec![],
         },
-        place(10, 45.0005, 15.0, "Westtown", "Вестаун"),
-        place(11, 45.0005, 15.02, "Easttown", "Истаун"),
+        place(10, 45.0005, 15.0, "Westtown", "Вестаун", "5000"),
+        place(11, 45.0005, 15.02, "Easttown", "Истаун", "100000"),
     ];
     let ways = [w(1, &[1, 2])];
     let g = build(
@@ -500,4 +500,62 @@ async fn places_api_and_mcp() {
         )
         .await;
     assert_eq!(route["result"]["isError"], json!(false), "{route}");
+}
+
+#[tokio::test]
+async fn route_error_names_the_point() {
+    let s = serve(false).await;
+    with_router(&s);
+    let far = s
+        .send(
+            "POST",
+            "/api/route",
+            json!({"points": [[15.0, 45.0], [20.0, 50.0]]}),
+        )
+        .await;
+    assert_eq!(far.status(), 400);
+    let v: Value = far.json().await.unwrap();
+    assert_eq!(v["point"], json!(1), "{v}");
+}
+
+#[tokio::test]
+async fn people_zones_in_bbox() {
+    let s = serve(false).await;
+    with_places(&s);
+    let r = s.get("/api/people?bbox=14.9,44.9,15.1,45.1").await;
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    let a = v.as_array().unwrap();
+    assert_eq!(a.len(), 2, "{v}");
+    assert_eq!(a[0]["name"], "Easttown");
+    assert_eq!(a[0]["population"], 100000);
+    let want = rustmad_maps::route::zone_radius_m(100000);
+    assert!((a[0]["radius_m"].as_f64().unwrap() - want).abs() < 1e-6);
+    assert!(a[0]["lon"].is_number() && a[0]["lat"].is_number());
+    let none: Value = s
+        .get("/api/people?bbox=10,40,11,41")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(none, json!([]));
+}
+
+#[tokio::test]
+async fn people_bad_bbox_and_not_ready() {
+    let s = serve(false).await;
+    assert_eq!(s.get("/api/people?bbox=10,40,11,41").await.status(), 503);
+    with_places(&s);
+    for q in [
+        "1,2,3",
+        "20,40,10,50",
+        "10,50,20,40",
+        "a,b,c,d",
+        "10,40,200,50",
+        "",
+    ] {
+        let r = s.get(&format!("/api/people?bbox={q}")).await;
+        assert_eq!(r.status(), 400, "bbox={q}");
+    }
+    assert_eq!(s.get("/api/people").await.status(), 400);
 }
