@@ -57,3 +57,34 @@ async fn kill_stops_the_whole_group() {
     assert!(!marker.exists(), "grandchild survived the group kill");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn stdin_reaches_the_child() {
+    let f = std::env::temp_dir().join(format!("rustmad-proc-stdin-{}", std::process::id()));
+    let _ = std::fs::remove_file(&f);
+    let c = rustmad_proc::spawn_group_with_stdin(
+        Path::new("/bin/sh"),
+        &[
+            OsStr::new("-c"),
+            OsStr::new("cat > \"$1\""),
+            OsStr::new("sh"),
+            f.as_os_str(),
+        ],
+        b"secret".to_vec(),
+    )
+    .unwrap();
+    c.wait().await.unwrap();
+    assert_eq!(std::fs::read(&f).unwrap(), b"secret");
+}
+
+#[tokio::test]
+async fn output_with_stdin_returns_stdout() {
+    let out = rustmad_proc::output_with_stdin(
+        Path::new("/bin/sh"),
+        &[OsStr::new("-c"), OsStr::new("tr a-z A-Z")],
+        b"hello".to_vec(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out, b"HELLO");
+}

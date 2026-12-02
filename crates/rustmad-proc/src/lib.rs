@@ -55,13 +55,57 @@ pub struct GroupChild {
 
 /// Start `program` in a new process group; stdout is discarded, stderr is kept for errors.
 pub fn spawn_group(program: &Path, args: &[&OsStr]) -> Result<GroupChild, ProcError> {
+    spawn(program, args, None, false)
+}
+
+/// As [`spawn_group`], and `stdin` is written to the child, then closed (secrets go this
+/// way, not on the command line).
+pub fn spawn_group_with_stdin(
+    program: &Path,
+    args: &[&OsStr],
+    stdin: Vec<u8>,
+) -> Result<GroupChild, ProcError> {
+    spawn(program, args, Some(stdin), false)
+}
+
+/// Run `program` in its own group with `stdin`; its stdout on success.
+pub async fn output_with_stdin(
+    program: &Path,
+    args: &[&OsStr],
+    stdin: Vec<u8>,
+) -> Result<Vec<u8>, ProcError> {
+    let mut c = spawn(program, args, Some(stdin), true)?;
+    let mut out = Vec::new();
+    if let Some(mut s) = c.child.stdout.take() {
+        s.read_to_end(&mut out)
+            .await
+            .map_err(|e| ProcError::Io(e.to_string()))?;
+    }
+    c.wait().await?;
+    Ok(out)
+}
+
+fn spawn(
+    program: &Path,
+    args: &[&OsStr],
+    stdin: Option<Vec<u8>>,
+    stdout: bool,
+) -> Result<GroupChild, ProcError> {
     let name = program.display().to_string();
     let mut cmd = Command::new(program);
     #[cfg(unix)]
     cmd.process_group(0);
     cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(if stdout {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     // ETXTBSY: a script that was just written can be held open for writing for a moment
@@ -76,12 +120,19 @@ pub fn spawn_group(program: &Path, args: &[&OsStr]) -> Result<GroupChild, ProcEr
             other => break other,
         }
     };
-    let child = spawned.map_err(|e| match e.kind() {
+    let mut child = spawned.map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
             ProcError::Missing(name.clone())
         }
         _ => ProcError::Io(e.to_string()),
     })?;
+    if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let _ = pipe.write_all(&data).await;
+            // Dropping the pipe closes the child's stdin.
+        });
+    }
     let group = GroupKill(child.id().and_then(|p| i32::try_from(p).ok()));
     Ok(GroupChild { name, child, group })
 }
