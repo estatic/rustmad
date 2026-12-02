@@ -229,19 +229,25 @@ async function startMap() {
   }
 }
 
-// --- Route: click the map to add points; settings re-route.
+// --- Route: an editable list of points; the route is built by the Build button.
 
-let points = [];
+let points = []; // {lon, lat, name}
 let markers = [];
 let maplib = null;
+let built = false; // the drawn route matches the points, settings and blockages
+let lastInfo = "";
 
 function settings() {
   const s = {};
-  document.querySelectorAll("#maps-route-settings select").forEach((x) => (s[x.dataset.key] = x.value));
+  document.querySelectorAll("#maps-route-settings select[data-key]").forEach((x) => (s[x.dataset.key] = x.value));
   return s;
 }
 
+const coords = () => points.map((p) => [p.lon, p.lat]);
+const pointName = (p) => p.name || `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`;
+
 function drawRoute(coords) {
+  if (!map) return;
   const data = { type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} };
   if (map.getSource("route")) {
     map.getSource("route").setData(data);
@@ -257,30 +263,130 @@ function drawRoute(coords) {
   });
 }
 
+function routeOpacity(o) {
+  if (map && map.getLayer("route")) map.setPaintProperty("route", "line-opacity", o);
+}
+
+// A change after Build: the line stays, faded, and the result line says so.
+function stale() {
+  if (!built) return;
+  built = false;
+  routeOpacity(0.3);
+  const info = $("maps-route-info");
+  info.classList.add("maps-stale");
+  info.textContent = `${lastInfo} — ${T.route_stale}`;
+}
+
+function button(text, title, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function renderPoints() {
+  markers.forEach((m) => m.remove());
+  markers = [];
+  const ol = $("maps-points");
+  ol.textContent = "";
+  if (!points.length) {
+    const li = document.createElement("li");
+    li.className = "maps-hint";
+    li.textContent = T.points_none;
+    ol.append(li);
+  }
+  points.forEach((p, i) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = pointName(p);
+    li.append(
+      name,
+      " ",
+      button("↑", T.point_up, () => movePoint(i, -1)),
+      button("↓", T.point_down, () => movePoint(i, 1)),
+      button("✕", T.point_remove, () => removePoint(i)),
+    );
+    ol.append(li);
+    if (!map || !maplib) return;
+    const el = document.createElement("div");
+    el.className = "maps-marker";
+    el.textContent = String(i + 1);
+    const m = new maplib.Marker({ element: el, draggable: true }).setLngLat([p.lon, p.lat]).addTo(map);
+    m.on("dragend", () => {
+      const ll = m.getLngLat();
+      points[i] = { lon: ll.lng, lat: ll.lat, name: "" };
+      renderPoints();
+      stale();
+    });
+    markers.push(m);
+  });
+}
+
+function movePoint(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= points.length) return;
+  [points[i], points[j]] = [points[j], points[i]];
+  renderPoints();
+  stale();
+}
+
+function removePoint(i) {
+  points.splice(i, 1);
+  renderPoints();
+  stale();
+}
+
+function addPoint(lngLat, name) {
+  points.push({ lon: lngLat.lng, lat: lngLat.lat, name: name || "" });
+  renderPoints();
+  stale();
+}
+
+function routeError(status, v) {
+  if (v.point != null) return T.point_far.replace("{n}", String(v.point + 1));
+  if (status === 503) return T.route_not_ready;
+  if (status === 404) return T.route_none;
+  return v.error || String(status);
+}
+
 async function route() {
   const info = $("maps-route-info");
+  info.classList.remove("maps-stale");
+  built = false;
   if (points.length < 2) {
-    info.textContent = "";
     drawRoute([]);
+    lastRoute = [];
+    info.textContent = points.length ? T.print_no_route : "";
+    showArticles();
     return;
   }
   const r = await fetch(API + "/route", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ points, settings: settings() }),
+    body: JSON.stringify({ points: coords(), settings: settings() }),
   });
   const v = await r.json().catch(() => ({}));
   if (!r.ok) {
     drawRoute([]);
-    info.textContent = r.status === 503 ? T.route_not_ready : r.status === 404 ? T.route_none : v.error || r.status;
+    lastRoute = [];
+    info.textContent = routeError(r.status, v);
+    showArticles();
     return;
   }
   drawRoute(v.geometry.coordinates);
+  routeOpacity(0.85);
+  built = true;
   lastRoute = v.geometry.coordinates;
-  showArticles();
   const km = (v.length_m / 1000).toFixed(v.length_m < 10000 ? 1 : 0);
-  info.textContent = `${km} km, ${duration(v.time_s)}; ${T.bridges} ${v.bridges}, ${T.tunnels} ${v.tunnels}, ${T.ferries} ${v.ferries}`;
+  lastInfo = `${km} km, ${duration(v.time_s)}; ${T.bridges} ${v.bridges}, ${T.tunnels} ${v.tunnels}, ${T.ferries} ${v.ferries}`;
+  info.textContent = lastInfo;
+  showArticles();
 }
+
+$("maps-route-build").addEventListener("click", route);
 
 // --- Library articles along the route (core geo index; reader links).
 
@@ -333,22 +439,70 @@ async function showArticles() {
 
 $("maps-articles").addEventListener("change", showArticles);
 
-function addPoint(lngLat) {
-  points.push([lngLat.lng, lngLat.lat]);
-  const el = document.createElement("div");
-  el.className = "maps-marker";
-  el.textContent = String(points.length);
-  markers.push(new maplib.Marker({ element: el }).setLngLat(lngLat).addTo(map));
-  route();
+$("maps-route-clear").addEventListener("click", () => {
+  points = [];
+  renderPoints();
+  built = false;
+  lastRoute = [];
+  drawRoute([]);
+  $("maps-route-info").textContent = "";
+  $("maps-report-list").textContent = "";
+  showArticles();
+});
+document.querySelectorAll("#maps-route-settings select[data-key]").forEach((x) => x.addEventListener("change", stale));
+
+// --- Regions dialog (downloads). Esc closes it natively.
+
+$("maps-regions-open").addEventListener("click", () => $("maps-regions-dialog").showModal());
+$("maps-regions-close").addEventListener("click", () => $("maps-regions-dialog").close());
+
+// --- People layer: zones around populated places in the view (same circles as "avoid people").
+
+let peopleTimer = null;
+
+async function showPeople() {
+  if (!map || !map.isStyleLoaded()) return;
+  let zones = [];
+  if ($("maps-layer-people").checked) {
+    const b = map.getBounds();
+    const f = (x) => x.toFixed(3);
+    const box = [Math.max(-180, b.getWest()), Math.max(-90, b.getSouth()), Math.min(180, b.getEast()), Math.min(90, b.getNorth())];
+    try {
+      const r = await fetch(`${API}/people?bbox=${box.map(f).join(",")}`);
+      if (r.status === 503) $("maps-route-info").textContent = T.route_not_ready;
+      else if (r.ok) zones = await r.json();
+    } catch (_) {
+      zones = [];
+    }
+  }
+  const data = {
+    type: "FeatureCollection",
+    features: zones.map((z) => {
+      const c = circle(z);
+      c.properties = { population: z.population, name: z.name };
+      return c;
+    }),
+  };
+  if (map.getSource("people")) {
+    map.getSource("people").setData(data);
+    return;
+  }
+  map.addSource("people", { type: "geojson", data });
+  map.addLayer(
+    {
+      id: "people",
+      type: "fill",
+      source: "people",
+      paint: {
+        "fill-color": "#ff9933",
+        "fill-opacity": ["interpolate", ["linear"], ["get", "population"], 1000, 0.08, 1000000, 0.3],
+      },
+    },
+    map.getLayer("route") ? "route" : undefined,
+  );
 }
 
-$("maps-route-clear").addEventListener("click", () => {
-  markers.forEach((m) => m.remove());
-  markers = [];
-  points = [];
-  route();
-});
-document.querySelectorAll("#maps-route-settings select[data-key]").forEach((x) => x.addEventListener("change", route));
+$("maps-layer-people").addEventListener("change", showPeople);
 
 // --- Blockages: right click adds; circles on the map; list with remove.
 
@@ -398,7 +552,7 @@ async function loadBlockages() {
     del.addEventListener("click", async () => {
       await api("DELETE", "/blockages/" + encodeURIComponent(b.id)).catch(() => {});
       await loadBlockages();
-      route();
+      stale();
     });
     li.append(del);
     ul.append(li);
@@ -420,7 +574,7 @@ async function addBlockage(lngLat) {
     $("maps-route-info").textContent = err.message;
   }
   await loadBlockages();
-  route();
+  stale();
 }
 
 // --- Place search: a click adds the place as a route point.
@@ -447,7 +601,7 @@ $("maps-place-search").addEventListener("input", () => {
       li.textContent = h.population ? `${h.name} (${h.population.toLocaleString(LANG)})` : h.name;
       li.addEventListener("click", () => {
         if (map) map.flyTo({ center: [h.lon, h.lat], zoom: Math.max(map.getZoom(), 9) });
-        addPoint({ lng: h.lon, lat: h.lat });
+        addPoint({ lng: h.lon, lat: h.lat }, h.name);
         ul.textContent = "";
         $("maps-place-search").value = "";
       });
@@ -459,7 +613,7 @@ $("maps-place-search").addEventListener("input", () => {
 // --- Print: the print view gets points, settings and scale in its address.
 
 $("maps-print-open").addEventListener("click", () => {
-  const q = { points, settings: settings(), scale: Number($("maps-print-scale").value) };
+  const q = { points: coords(), settings: settings(), scale: Number($("maps-print-scale").value) };
   window.open("/c/maps/public/print?q=" + encodeURIComponent(JSON.stringify(q)), "_blank");
 });
 
@@ -472,12 +626,12 @@ $("maps-report").addEventListener("click", async () => {
   const r = await fetch(API + "/route/report", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ points, settings: settings() }),
+    body: JSON.stringify({ points: coords(), settings: settings() }),
   });
   const v = await r.json().catch(() => ({}));
   if (!r.ok) {
     const li = document.createElement("li");
-    li.textContent = v.error || r.status;
+    li.textContent = routeError(r.status, v);
     ul.append(li);
     return;
   }
@@ -498,6 +652,7 @@ $("maps-report").addEventListener("click", async () => {
   });
 });
 
+renderPoints();
 loadCatalog();
 pollState();
 startMap().then(() => {
@@ -508,5 +663,11 @@ startMap().then(() => {
     addBlockage(e.lngLat);
   });
   map.on("load", drawBlockages);
+  map.on("moveend", () => {
+    if (!$("maps-layer-people").checked) return;
+    clearTimeout(peopleTimer);
+    peopleTimer = setTimeout(showPeople, 300);
+  });
+  renderPoints();
   loadBlockages();
 });
