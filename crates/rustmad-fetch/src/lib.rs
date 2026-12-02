@@ -3,5 +3,6 @@
 //! back as a retained MQTT message.
 
 pub mod config;
+pub mod queue;
 pub mod store;
 pub mod task;
