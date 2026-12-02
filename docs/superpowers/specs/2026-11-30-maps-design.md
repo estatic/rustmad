@@ -275,3 +275,36 @@ fallback crossings; (2) avoid people; (3) print.
 - **Print:** route sheet (legs by road changes: road, distance, total, bearing; places
   on the way; chokepoints and fallbacks) and map pages along the route at one scale with a
   UTM/MGRS grid; browser print CSS.
+
+## 12. Part 2c — route panel and the "people" layer (approved 2026-12-02)
+
+**Why.** A live try (Kraków → Dubrovnik on a Croatia-only install) showed: no visible
+"build" step, no way to remove one point, and a raw English error for a point outside the
+downloaded regions. The download controls crowd the route controls.
+
+**Deferred (user, 2026-12-02):** relief and satellite layers of part 1b — too heavy
+(elevation 331 GB, imagery 1.56 TB for the planet); a lighter source is needed first.
+
+**Approaches.** (a) Keep one side panel, add buttons — the crowding stays. (b) **Downloads
+in a modal dialog, the route in the main window** — chosen (user). (c) Separate pages for
+downloads and route — more clicks, the map is lost between them.
+
+**Design:**
+- Main window: map plus the route panel. A "Regions" button opens a modal dialog with the
+  region tree, zoom, routing layer, estimate, download, resume and progress (unchanged
+  behaviour, moved). The dialog closes with Esc.
+- Route panel: place search; the list of points (name from the search, else coordinates)
+  with ✕ (remove), ↑ ↓ (order); markers can be dragged; "Build" and "Clear" buttons; the
+  result line. Report, articles, print and blockages are folded sections (`<details>`).
+- A click on the map adds a point. The route is built only by "Build". After any change
+  (point, order, setting, blockage) a built route is marked out of date (**Claude's call**:
+  the line is drawn faded and the result line says "out of date").
+- A point with no road near it: the error JSON gets `point` (index); the UI says "Point N
+  is outside the downloaded regions (no road within 5 km)" from the locale catalog.
+- Layers section: check box "People" — zones around populated places, the same circles as
+  the "avoid people" setting. API `GET /api/people?bbox=w,s,e,n` → `[{lon, lat, radius_m,
+  name, population}]`, largest first, at most 5000 (**Claude's call**). Fill opacity grows
+  with population (**Claude's call**).
+
+**Left to the builder:** names in the locale catalogs; dialog markup and style in the
+existing theme; how the dragged marker updates its list row.
