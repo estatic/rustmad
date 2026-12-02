@@ -33,6 +33,10 @@ pub struct Config {
     pub mqtt: Option<MqttConf>,
     #[serde(default)]
     pub credentials: Vec<Credential>,
+    /// Components that may ask for downloads (the installed ones). Others are refused:
+    /// a requester name is a folder under `root`, which may hold other data. Empty — none.
+    #[serde(default)]
+    pub requesters: Vec<String>,
 }
 
 /// Login for one host (ftp, sftp, scp, http basic). Secrets live in files (mode 600).
@@ -97,6 +101,7 @@ impl std::fmt::Debug for Config {
             .field("state_dir", &self.state_dir)
             .field("curl", &self.curl)
             .field("limit_rate", &self.limit_rate)
+            .field("requesters", &self.requesters)
             .field(
                 "mqtt",
                 &self.mqtt.as_ref().map(|m| (&m.host, m.port, &m.user)),

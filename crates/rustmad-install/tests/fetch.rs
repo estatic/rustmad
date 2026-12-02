@@ -83,6 +83,10 @@ fn fetch_toml_for_docker_and_local() {
     assert_eq!(l["root"].as_str(), Some("/home/u/rustmad/data"));
     assert_eq!(l["state_dir"].as_str(), Some("/home/u/rustmad/data/.fetch"));
     assert_eq!(l["curl"].as_str(), Some("curl"));
+    assert_eq!(
+        l["requesters"].as_array().unwrap(),
+        &vec![toml::Value::String("maps".into())]
+    );
     assert_eq!(l["mqtt"]["host"].as_str(), Some("localhost"));
     // The fetch config parses in the fetch crate's terms (no unknown keys).
     for k in l.as_table().unwrap().keys() {
@@ -94,6 +98,7 @@ fn fetch_toml_for_docker_and_local() {
                 "root",
                 "state_dir",
                 "curl",
+                "requesters",
                 "mqtt"
             ]
             .contains(&k.as_str()),

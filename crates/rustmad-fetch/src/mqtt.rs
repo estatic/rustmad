@@ -63,12 +63,16 @@ pub async fn start(cfg: Config) -> Result<App, String> {
     let mut req = presence.subscribe(REQUESTS)?;
     let mut status = presence.subscribe(STATUS)?;
     tokio::spawn(svc.clone().run());
+    if cfg.requesters.is_empty() {
+        eprintln!("rustmad-fetch: `requesters` is empty in fetch.toml: every request is refused");
+    }
     let s = svc.clone();
     let p = presence.clone();
+    let c = cfg.clone();
     tokio::spawn(async move {
         loop {
             tokio::select! {
-                Some((topic, body)) = req.recv() => on_request(&s, &p, &topic, &body),
+                Some((topic, body)) = req.recv() => on_request(&s, &c, &p, &topic, &body),
                 Some((topic, body)) = status.recv() => {
                     if let Some(id) = topic.split('/').nth(2) {
                         match body.as_slice() {
@@ -85,11 +89,18 @@ pub async fn start(cfg: Config) -> Result<App, String> {
     Ok(App { presence, svc, cfg })
 }
 
-fn on_request(svc: &Service, p: &Presence, topic: &str, body: &[u8]) {
+fn on_request(svc: &Service, cfg: &Config, p: &Presence, topic: &str, body: &[u8]) {
     let Some(requester) = topic.split('/').nth(3) else {
         return;
     };
-    match crate::task::parse_request(requester, body) {
+    let checked = if cfg.requesters.iter().any(|r| r == requester) {
+        crate::task::parse_request(requester, body)
+    } else {
+        Err(format!(
+            "{requester:?} is not in `requesters` of fetch.toml"
+        ))
+    };
+    match checked {
         Ok(r) => svc.handle(requester, r),
         Err(e) => {
             eprintln!("rustmad-fetch: request from {requester:?}: {e}");

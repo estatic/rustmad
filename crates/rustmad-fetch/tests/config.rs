@@ -36,3 +36,10 @@ fn short_token_refused_and_debug_hides_it() {
 fn unknown_key_refused() {
     assert!(Config::parse("nope = 1\n").is_err());
 }
+
+#[test]
+fn requesters_default_to_none() {
+    assert!(Config::parse("").unwrap().requesters.is_empty());
+    let c = Config::parse("requesters = [\"maps\"]\n").unwrap();
+    assert_eq!(c.requesters, vec!["maps".to_string()]);
+}

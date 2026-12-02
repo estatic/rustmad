@@ -48,7 +48,7 @@ async fn mqtt_e2e() {
     let srv = common::serve(files.path()).await;
     let d = tempfile::tempdir().unwrap();
     let mut cfg = Config::parse(&format!(
-        "[mqtt]\nhost = \"127.0.0.1\"\nport = {port}\npassword = \"pw\"\n"
+        "requesters = [\"maps\"]\n[mqtt]\nhost = \"127.0.0.1\"\nport = {port}\npassword = \"pw\"\n"
     ))
     .unwrap();
     cfg.token = "t".repeat(40);
@@ -60,9 +60,23 @@ async fn mqtt_e2e() {
     let mut o = MqttOptions::new("maps-test", "127.0.0.1", port);
     o.set_keep_alive(Duration::from_secs(5));
     let (c, mut el) = AsyncClient::new(o, 10);
-    c.subscribe("rustmad/fetch/tasks/maps/+", QoS::AtLeastOnce)
+    c.subscribe("rustmad/fetch/tasks/+/+", QoS::AtLeastOnce)
         .await
         .unwrap();
+    // A requester that is not an installed component is refused (its name could be a
+    // folder of the core in the shared data folder).
+    let bad = format!(
+        r#"{{"op":"download","ref":"x","url":"{}/a.bin","dest":"a.bin"}}"#,
+        srv.base
+    );
+    c.publish(
+        "rustmad/fetch/requests/library",
+        QoS::AtLeastOnce,
+        false,
+        bad.into_bytes(),
+    )
+    .await
+    .unwrap();
     let body = format!(
         r#"{{"op":"download","ref":"maps:a","url":"{}/a.bin","dest":"pbf/a.bin"}}"#,
         srv.base
@@ -76,17 +90,30 @@ async fn mqtt_e2e() {
     .await
     .unwrap();
     let t = Instant::now();
+    let mut refused = false;
+    let mut done = false;
     loop {
-        assert!(t.elapsed() < Duration::from_secs(10), "no done");
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "done={done} refused={refused}"
+        );
         if let Ok(Ok(Event::Incoming(Packet::Publish(p)))) =
             tokio::time::timeout(Duration::from_millis(200), el.poll()).await
         {
-            assert_eq!(p.topic, "rustmad/fetch/tasks/maps/maps:a");
             let v: serde_json::Value = serde_json::from_slice(&p.payload).unwrap();
+            if p.topic == "rustmad/fetch/tasks/library/x" {
+                assert_eq!(v["state"], "failed", "{v}");
+                refused = true;
+                continue;
+            }
+            assert_eq!(p.topic, "rustmad/fetch/tasks/maps/maps:a");
             if v["state"] == "done" {
                 assert_eq!(v["dest"], "pbf/a.bin");
-                break;
+                done = true;
             }
+        }
+        if done && refused {
+            break;
         }
     }
     assert_eq!(
@@ -95,4 +122,5 @@ async fn mqtt_e2e() {
             .len(),
         50_000
     );
+    assert!(!d.path().join("data/library").exists());
 }
