@@ -6,6 +6,7 @@ use crate::{topic_event, topic_manifest, topic_status, Manifest};
 use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS};
 use serde_json::Value;
 use std::time::Duration;
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 const RETRY_PAUSE: Duration = Duration::from_secs(5);
@@ -20,11 +21,37 @@ pub struct MqttCfg {
     pub password: String,
 }
 
+/// Subscriptions: filter → receivers (re-subscribed after every reconnect).
+type Subs = std::sync::Arc<std::sync::Mutex<Vec<(String, mpsc::Sender<(String, Vec<u8>)>)>>>;
+
+/// Capacity of one subscription channel; a full channel drops the message.
+const SUB_CAPACITY: usize = 256;
+
 pub struct Presence {
     id: String,
     client: AsyncClient,
     task: Option<JoinHandle<()>>,
     lang: std::sync::Arc<std::sync::RwLock<String>>,
+    subs: Subs,
+}
+
+/// MQTT topic filter match (`+` one level, `#` the rest).
+pub fn topic_matches(filter: &str, topic: &str) -> bool {
+    let mut f = filter.split('/');
+    let mut t = topic.split('/');
+    loop {
+        match (f.next(), t.next()) {
+            (Some("#"), _) => return true,
+            (Some("+"), Some(_)) => {}
+            (Some(a), Some(b)) if a == b => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+fn own_topic(t: &str) -> bool {
+    t.starts_with("rustmad/") && t.len() > "rustmad/".len()
 }
 
 /// Topic with the application language (retained), set by the core.
@@ -48,7 +75,9 @@ pub async fn start(cfg: MqttCfg, manifest: Manifest) -> Result<Presence, String>
         QoS::AtLeastOnce,
         true,
     ));
-    let (client, mut el) = AsyncClient::new(opts, 16);
+    let (client, mut el) = AsyncClient::new(opts, 256);
+    let subs: Subs = Default::default();
+    let s2 = subs.clone();
     let c = client.clone();
     let tid = id.clone();
     let lang = std::sync::Arc::new(std::sync::RwLock::new("en".to_string()));
@@ -63,6 +92,9 @@ pub async fn start(cfg: MqttCfg, manifest: Manifest) -> Result<Presence, String>
                         c.try_publish(topic_manifest(&tid), QoS::AtLeastOnce, true, body.clone());
                     let _ = c.try_publish(topic_status(&tid), QoS::AtLeastOnce, true, "online");
                     let _ = c.try_subscribe(TOPIC_LANG, QoS::AtLeastOnce);
+                    for (f, _) in s2.lock().unwrap().iter() {
+                        let _ = c.try_subscribe(f.clone(), QoS::AtLeastOnce);
+                    }
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) if p.topic == TOPIC_LANG => {
                     if let Ok(code) = std::str::from_utf8(&p.payload) {
@@ -70,6 +102,22 @@ pub async fn start(cfg: MqttCfg, manifest: Manifest) -> Result<Presence, String>
                         if matches!(code, "ru" | "en" | "pl" | "de") {
                             *l2.write().unwrap() = code.to_string();
                         }
+                    }
+                }
+                Ok(Event::Incoming(Packet::Publish(p))) => {
+                    let mut dropped = false;
+                    for (f, tx) in s2.lock().unwrap().iter() {
+                        if topic_matches(f, &p.topic)
+                            && tx.try_send((p.topic.clone(), p.payload.to_vec())).is_err()
+                        {
+                            dropped = true;
+                        }
+                    }
+                    if dropped {
+                        eprintln!(
+                            "rustmad-component {tid}: {}: receiver full, message dropped",
+                            p.topic
+                        );
                     }
                 }
                 Ok(_) => {}
@@ -88,6 +136,7 @@ pub async fn start(cfg: MqttCfg, manifest: Manifest) -> Result<Presence, String>
         client,
         task: Some(task),
         lang,
+        subs,
     })
 }
 
@@ -96,6 +145,41 @@ impl Presence {
     /// the core publishes it.
     pub fn lang(&self) -> String {
         self.lang.read().unwrap().clone()
+    }
+
+    /// Receive messages of `filter` (must be under `rustmad/`). Subscribed now and after
+    /// every reconnect.
+    pub fn subscribe(&self, filter: &str) -> Result<mpsc::Receiver<(String, Vec<u8>)>, String> {
+        if !own_topic(filter) {
+            return Err(format!("filter {filter:?} is not under rustmad/"));
+        }
+        let (tx, rx) = mpsc::channel(SUB_CAPACITY);
+        self.subs.lock().unwrap().push((filter.to_string(), tx));
+        // Already connected: subscribe now (a duplicate after a ConnAck is harmless).
+        let _ = self.client.try_subscribe(filter, QoS::AtLeastOnce);
+        Ok(rx)
+    }
+
+    /// Publish to a `rustmad/…` topic (no wildcards). Does not wait for the broker: a full
+    /// queue (no connection) → `Err`.
+    pub async fn publish(
+        &self,
+        topic: &str,
+        body: Vec<u8>,
+        qos: u8,
+        retain: bool,
+    ) -> Result<(), String> {
+        if !own_topic(topic) || topic.contains(['+', '#']) {
+            return Err(format!("topic {topic:?} is not a rustmad/ topic"));
+        }
+        let qos = match qos {
+            0 => QoS::AtMostOnce,
+            1 => QoS::AtLeastOnce,
+            q => return Err(format!("qos {q} not supported")),
+        };
+        self.client
+            .try_publish(topic, qos, retain, body)
+            .map_err(|e| format!("{topic}: dropped: {e}"))
     }
 
     /// Событие `rustmad/<id>/events/<name>` (QoS 0, без retain). Не ждёт: нет соединения и
