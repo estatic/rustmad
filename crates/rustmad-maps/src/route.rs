@@ -200,6 +200,10 @@ pub enum RouteError {
     NoRoadNear(usize),
     #[error("no route")]
     NoRoute,
+    #[error(
+        "the points are not joined by the downloaded roads (a region between them is missing?)"
+    )]
+    NotConnected,
     #[error("routing is not ready")]
     NotReady,
     #[error("at least two points are needed")]
@@ -522,7 +526,21 @@ impl Router {
     pub fn route(&self, points: &[[f64; 2]], s: &Settings) -> Result<Route, RouteError> {
         let ids = self.prepare(points)?;
         let m = self.metric(s);
-        Ok(self.query(&ids, &m.0, &m.1)?.0)
+        Ok(self
+            .query(&ids, &m.0, &m.1)
+            .map_err(|e| self.why(e, &ids))?
+            .0)
+    }
+
+    /// `NoRoute` with a point off the main road network → `NotConnected` (the settings are
+    /// not the cause: the downloaded roads do not join the points).
+    fn why(&self, e: RouteError, ids: &[u32]) -> RouteError {
+        match e {
+            RouteError::NoRoute if ids.iter().any(|&n| !self.main[n as usize]) => {
+                RouteError::NotConnected
+            }
+            e => e,
+        }
     }
 
     /// The route over snapped nodes with given weights; also the arcs used, in order.
@@ -586,7 +604,9 @@ impl Router {
     pub fn report(&self, points: &[[f64; 2]], s: &Settings) -> Result<Report, RouteError> {
         let ids = self.prepare(points)?;
         let m = self.metric(s);
-        let (route, arcs) = self.query(&ids, &m.0, &m.1)?;
+        let (route, arcs) = self
+            .query(&ids, &m.0, &m.1)
+            .map_err(|e| self.why(e, &ids))?;
         let g = &self.g;
         let mut found: Vec<(usize, Chokepoint, Vec<usize>)> = Vec::new();
         for (bit, kind) in [
@@ -684,7 +704,9 @@ impl Router {
         use rstar::AABB;
         let ids = self.prepare(points)?;
         let m = self.metric(s);
-        let (route, arcs) = self.query(&ids, &m.0, &m.1)?;
+        let (route, arcs) = self
+            .query(&ids, &m.0, &m.1)
+            .map_err(|e| self.why(e, &ids))?;
         let g = &self.g;
         // Legs: consecutive arcs with the same road name.
         let mut legs: Vec<Leg> = Vec::new();

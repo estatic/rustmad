@@ -1,6 +1,6 @@
 # Roadmap
 
-✅ done · 🚧 in progress · 📋 planned
+✅ done · 🚧 in progress · 📋 planned · ⏸ deferred
 
 ## Core and library
 
@@ -48,11 +48,12 @@
   - ✅ Part 1a in code: Geofabrik region tree, size estimate, download of VersaTiles extracts with progress and ETA, Maps page (MapLibre, offline), MCP tools; install in Docker, local and FreeBSD modes
   - ✅ Part 1a: end-to-end check in Docker on Linux (Rancher Desktop) with an external MQTT broker
   - 📋 Part 1a: check on FreeBSD (jail install)
-  - 📋 Part 1b: relief, population, satellite layers
+  - ⏸ Part 1b: relief and satellite layers deferred — the ready sources are too heavy (elevation 331 GB, imagery 1.56 TB for the planet); a lighter source is needed first
   - ✅ Part 2a: car routes — road graph from Geofabrik PBF (chain compression, CCH), settings per road kind, route on the map, `maps_route` for the assistant; checked in the browser on Croatia
   - ✅ Part 2b step 1: blockages with detours, chokepoint report with fallback crossings (checked on Croatia: tunnels Mala Kapela, Sveti Rok)
   - ✅ Part 2b step 2: "avoid people" — zones around populated places by population, a route setting with four levels
   - ✅ Part 2b step 3: print-out — route sheet and map pages with a UTM grid and MGRS corners (checked as a PDF on Zagreb–Split)
+  - ✅ Part 2c: route panel — editable list of points (remove, reorder, drag), "Build" button, out-of-date mark; downloads in a "Regions" dialog; "People" layer (zones around towns); clear message for a point outside the downloaded regions
   - ✅ Part 3a: place search by name (any language, no diacritics needed); routes between place names
   - ✅ Part 3b: library articles with coordinates (geo index from ZIM) — near a point, along the route, on the map and in the print sheet; `library_near` for the assistant
   - ✅ Part 3c: navigator agent — chat switch Assistant / Navigator (Alt+N), `library_along` (route + articles on the way, `report` for chokepoints), skill `agent/skills/navigator.md` (Docker installs it). Checked live with qwen3:8b: right tool 6 of 6; the model still invents descriptions of places

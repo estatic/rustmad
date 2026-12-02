@@ -347,6 +347,7 @@ function addPoint(lngLat, name) {
 
 function routeError(status, v) {
   if (v.point != null) return T.point_far.replace("{n}", String(v.point + 1));
+  if (v.code === "not_connected") return T.route_not_connected;
   if (status === 503) return T.route_not_ready;
   if (status === 404) return T.route_none;
   return v.error || String(status);

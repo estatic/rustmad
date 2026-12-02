@@ -84,6 +84,8 @@ async fn route_api_errors_map_to_codes() {
         )
         .await;
     assert_eq!(none.status(), 404);
+    let v: Value = none.json().await.unwrap();
+    assert_eq!(v["code"], "not_connected", "{v}");
     let one = s
         .send("POST", "/api/route", json!({"points": [[15.0, 45.0]]}))
         .await;

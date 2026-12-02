@@ -119,14 +119,16 @@ fn route_error(e: crate::route::RouteError) -> Response {
     use crate::route::RouteError as E;
     let code = match e {
         E::NotReady => StatusCode::SERVICE_UNAVAILABLE,
-        E::NoRoute | E::Blocked(_) => StatusCode::NOT_FOUND,
+        E::NoRoute | E::NotConnected | E::Blocked(_) => StatusCode::NOT_FOUND,
         E::NoRoadNear(_) | E::TooFewPoints | E::TooManyPoints | E::UnknownPlace(_) => {
             StatusCode::BAD_REQUEST
         }
     };
     let mut body = serde_json::json!({ "error": e.to_string() });
-    if let E::NoRoadNear(i) = e {
-        body["point"] = i.into();
+    match e {
+        E::NoRoadNear(i) => body["point"] = i.into(),
+        E::NotConnected => body["code"] = "not_connected".into(),
+        _ => {}
     }
     (code, Json(body)).into_response()
 }

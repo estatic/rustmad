@@ -127,11 +127,12 @@ fn far_point_rejected() {
 }
 
 #[test]
-fn unreachable_no_route() {
+fn unreachable_not_connected() {
+    // The island is not joined to the main road network (a region between is missing).
     let e = router()
         .route(&[A, [15.0, 47.0]], &Settings::default())
         .unwrap_err();
-    assert_eq!(e, RouteError::NoRoute);
+    assert_eq!(e, RouteError::NotConnected);
     let all = Settings {
         motorway: Level::Forbid,
         ..Settings::default()
