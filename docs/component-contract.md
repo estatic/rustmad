@@ -180,6 +180,31 @@ The broker is shared: other systems use it too. A component writes and reads **o
 - In the browser an event arrives as `event: <name>`, `data: {"ts": …, "data": …}`.
   A browser that falls behind skips old events.
 
+### Downloads (component `fetch`)
+
+Every download of the project goes through one queue, one task at a time
+([design](superpowers/specs/2026-12-02-fetch-design.md)). A component does not download big
+files itself.
+
+| Topic | Body | retain | QoS |
+|---|---|---|---|
+| `rustmad/fetch/requests/<requester>` | request (below) | no | 1 |
+| `rustmad/fetch/tasks/<requester>/<ref>` | task state | yes | 1 |
+| `rustmad/fetch/events/progress`, `…/queue` | contract events | no | 0 |
+
+Requests: `{"op": "download", "ref", "url", "dest", "label"?}`, `{"op": "turn", "ref",
+"label", "bytes"?}`, `{"op": "progress", "ref", "done", "total"?}`, `{"op": "release",
+"ref", "ok"}`, `{"op": "cancel", "ref"}`. `ref`: `[A-Za-z0-9._:-]{1,96}`, unique within the
+requester; a repeated request for an active `ref` is ignored. `url`: `http`, `https`, `ftp`,
+`ftps`, `sftp`, `scp`. `dest`: a relative path in the requester's storage section
+`<root>/<requester>/`.
+
+Task state: `{"ref", "state", "dest"?, "bytes"?, "reason"?, "ts"}`, `state` one of `queued`,
+`running`, `turn` (the channel is yours: run your tool, send `progress`, then `release`),
+`done`, `failed`, `cancelled`. Retained: after a restart, subscribe to
+`rustmad/fetch/tasks/<requester>/+` to get the last state of every task. A turn is taken
+back when the requester goes `offline` or sends no `progress` for 10 minutes.
+
 ### Application language
 
 The core publishes the application language to `rustmad/config/lang` (retain, QoS 1): `ru`, `en`, `pl` or `de`. The value changes after a confirmed change of `ui.lang` (checked every 10 s). A component subscribes to the topic and shows its texts in that language; no value — `en`. In `rustmad-component`: `Presence::lang()`.

@@ -169,6 +169,17 @@ impl Presence {
         qos: u8,
         retain: bool,
     ) -> Result<(), String> {
+        self.publish_now(topic, body, qos, retain)
+    }
+
+    /// As [`Presence::publish`], from sync code; messages keep their order.
+    pub fn publish_now(
+        &self,
+        topic: &str,
+        body: Vec<u8>,
+        qos: u8,
+        retain: bool,
+    ) -> Result<(), String> {
         if !own_topic(topic) || topic.contains(['+', '#']) {
             return Err(format!("topic {topic:?} is not a rustmad/ topic"));
         }
@@ -185,6 +196,11 @@ impl Presence {
     /// Событие `rustmad/<id>/events/<name>` (QoS 0, без retain). Не ждёт: нет соединения и
     /// очередь полна — `Err`, событие потеряно.
     pub async fn publish_event(&self, name: &str, data: Value) -> Result<(), String> {
+        self.publish_event_now(name, data)
+    }
+
+    /// As [`Presence::publish_event`], from sync code.
+    pub fn publish_event_now(&self, name: &str, data: Value) -> Result<(), String> {
         if name.is_empty() || name.contains(['/', '+', '#']) || name.chars().any(char::is_control) {
             return Err(format!("bad event name {name:?}"));
         }
