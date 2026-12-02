@@ -26,6 +26,13 @@ url = "https://rustmad.home/mcp" # TLS through the proxy (deploy/proxy/freebsd)
 [mcp_bundles.library]
 servers = ["rustmad"]
 
+# Skill bundles (directories `~/.zeroclaw/shared/skills/<bundle>/`). Docker installs the
+# skills itself; elsewhere copy skills/navigator.md → nav/rustmad-navigator/SKILL.md and
+# skills/ops.md → ops/rustmad-ops/SKILL.md.
+[skill_bundles.nav]
+
+[skill_bundles.ops]
+
 # --- Assistant agent ---
 [agents.assistant]
 model_provider = "ollama.home"

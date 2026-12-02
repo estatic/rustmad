@@ -17,4 +17,12 @@ sed -e "s|@@CHAT_MODEL@@|$CHAT_MODEL|" \
 printf '\n[gateway]\nhost = "0.0.0.0"\nport = 42617\nrequire_pairing = false\nallow_public_bind = true\n' >> "$cfg.new"
 chmod 600 "$cfg.new"
 mv -f "$cfg.new" "$cfg"
+# Skills of the rustmad agents (bundles are declared in the template).
+agent=${AGENT_DIR:-/usr/local/share/rustmad/agent}
+for s in nav:rustmad-navigator:navigator.md ops:rustmad-ops:ops.md; do
+    b=${s%%:*}; rest=${s#*:}; name=${rest%%:*}; src=${rest#*:}
+    d=$HOME/.zeroclaw/shared/skills/$b/$name
+    mkdir -p "$d"
+    cp "$agent/skills/$src" "$d/SKILL.md"
+done
 exec zeroclaw daemon --host 0.0.0.0

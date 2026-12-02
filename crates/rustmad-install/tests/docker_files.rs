@@ -115,6 +115,20 @@ fn zeroclaw_entrypoint_rewrites_an_old_config() {
     assert!(doc["agents"].get("navigator").is_some(), "{text}");
     assert!(text.contains(&format!("Bearer {}", "c".repeat(64))));
     assert!(!text.contains("old token"));
+    // Skill bundles are declared in the template; the skills come from the image.
+    assert!(doc["skill_bundles"].get("nav").is_some(), "{text}");
+    assert!(doc["skill_bundles"].get("ops").is_some(), "{text}");
+    for (bundle, skill, src) in [
+        ("nav", "rustmad-navigator", "navigator.md"),
+        ("ops", "rustmad-ops", "ops.md"),
+    ] {
+        let got = std::fs::read_to_string(
+            tmp.join(format!(".zeroclaw/shared/skills/{bundle}/{skill}/SKILL.md")),
+        )
+        .unwrap_or_else(|e| panic!("{bundle}/{skill}: {e}"));
+        let want = std::fs::read_to_string(repo().join("agent/skills").join(src)).unwrap();
+        assert_eq!(got, want);
+    }
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
