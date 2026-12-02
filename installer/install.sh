@@ -91,7 +91,7 @@ fi
 # svc_env <svc> — name of a new environment; svc_legacy <svc> — name of an existing service without the prefix.
 svc_env() { env_name "$1"; }
 svc_legacy() { case $1 in core) echo rustmad ;; *) echo "$1" ;; esac; }
-svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; maps) echo 8096 ;; *) echo 8080 ;; esac; }
+svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; *) echo 8080 ;; esac; }
 
 # find_existing <svc> — name of a running or stopped environment of the service (own or legacy).
 find_existing() {
@@ -145,13 +145,38 @@ share_library() {
         return 0
     fi
     as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "shared library not mounted: mount nullfs failed"; return 0; }
+    _share_journal "$1" "$2" "$_line"
+}
+
+# _share_journal <env a> <env b> <line> — the journal line and the boot script that mounts it
+# (a host script, before the jails start).
+_share_journal() {
     as_root mkdir -p "$STATE"
-    printf '%s %s %s\n' "$1" "$2" "$_line" | as_root tee -a "$STATE/shares" >/dev/null
-    # Mount at boot: a host script, before the jails start.
+    printf '%s %s %s\n' "$1" "$2" "$3" | as_root tee -a "$STATE/shares" >/dev/null
     as_root mkdir -p "$RCD" "$LIBEXEC"
     as_root install -m 555 "$REPO/deploy/host/rustmad-shares.sh" "$LIBEXEC/rustmad-shares.sh"
     as_root install -m 555 "$REPO/deploy/host/rc.d/rustmad_shares" "$RCD/rustmad_shares"
     as_root sysrc rustmad_shares_enable=YES >/dev/null
+}
+
+# share_rw <component env> <fetch env> <component id> <data dir> — nullfs rw of the component's
+# data folder into the download queue jail at /var/db/rustmad-fetch/data/<component id>.
+# The same realpath checks as share_library; a failure is a hard error (downloads need it).
+share_rw() {
+    _c=$(backend_root "$1") || exit 1
+    _f=$(backend_root "$2") || exit 1
+    _src=$_c$4
+    _dst=$_f/var/db/rustmad-fetch/data/$3
+    _line="$_src $_dst nullfs rw,late 0 0"
+    grep -qxF "$1 $2 $_line" "$STATE/shares" 2>/dev/null && return 0
+    _cjx "$(backend_jail "$2")" install -d -o rustmad -m 750 "/var/db/rustmad-fetch/data/$3" ||
+        die 1 "share $3: the folder in the download queue jail was not created"
+    if ! _no_link "$_src" || ! _no_link "$_dst"; then
+        die 1 "share $3: a link in the path $_src or $_dst"
+    fi
+    as_root mount -t nullfs -o rw "$_src" "$_dst" || die 1 "share $3: mount nullfs failed"
+    _share_journal "$1" "$2" "$_line"
+    log "$3: its data folder is shared with the download queue (nullfs rw)"
 }
 
 # unshare_library <env> — remove the mounts involving the environment, and the journal lines.
@@ -196,7 +221,7 @@ do_remove() {
     fi
     _e=$(svc_env "$arg")
     backend_guard "$_e"
-    case $arg in kiwix | core) unshare_library "$_e" ;; esac
+    case $arg in kiwix | core | fetch | maps) unshare_library "$_e" ;; esac
     backend_destroy "$_e"
     log "service $arg ($_e) removed"
 }
@@ -226,7 +251,7 @@ do_install() {
     _order=$(deps_order "$_sel") || exit 2
     # Components need the user's existing MQTT broker: refuse before any jail is created.
     case " $_order " in
-        *" maps "*)
+        *" maps "* | *" fetch "*)
             [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ] ||
                 die 2 "maps needs an MQTT broker: give --mqtt-host"
             ;;
@@ -267,6 +292,7 @@ do_install() {
             qdrant | llm | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
             sausagewiki) [ "$_new" = 1 ] && provision sausagewiki WIKI_ADDR="$_addr" ;;
             core) [ "$_new" = 1 ] && install_core ;;
+            fetch) [ "$_new" = 1 ] && install_fetch ;;
             maps) [ "$_new" = 1 ] && install_maps ;;
         esac
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
@@ -341,8 +367,12 @@ install_maps() {
         echo 'user = "rustmad"'
         echo "password = $(_toml_q "$MQTT_PASSWORD")"
     } > "$_mt"
-    provision rustmad-maps MAPS_TOML="$_mt"
+    _fv=$(find_existing fetch) || exit 1
+    [ -n "$_fv" ] || die 1 "maps: install the download queue (fetch) first"
+    _uid=$(_rustmad_uid "$_fv")
+    provision rustmad-maps MAPS_TOML="$_mt" RUSTMAD_UID="$_uid"
     rm -f "$_mt"
+    share_rw "$ENV_NAME" "$_fv" maps /var/db/rustmad-maps
     CORE_JAIL=$(backend_jail "$_cv") || exit 1
     COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
     # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
@@ -353,6 +383,60 @@ install_maps() {
     _cjx "$COMPONENT_JAIL" service rustmad_maps start || die 1 "maps: the service did not start"
     _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
     log "maps: open Maps in rustmad, press \"Update catalog\", pick regions, download."
+}
+
+# The uid of `rustmad` in new jails that share files (fetch and the components).
+RUSTMAD_UID_DEFAULT=8090
+
+# _rustmad_uid <env> — uid of the rustmad user in the environment; the default if none.
+_rustmad_uid() {
+    _u=$(_cjx "$(backend_jail "$1")" id -u rustmad 2>/dev/null) || _u=""
+    case $_u in '' | *[!0-9]*) echo "$RUSTMAD_UID_DEFAULT" ;; *) echo "$_u" ;; esac
+}
+
+# install_fetch — the download queue jail: fetch.toml (MQTT, token file, requesters), the
+# template with the shared uid, the core registry entry, start. An existing maps jail keeps
+# its uid (fetch takes it) and gets its share.
+install_fetch() {
+    [ -n "${MQTT_HOST:-}" ] && [ -n "${MQTT_PASSWORD:-}" ] || mqtt_setup
+    [ -n "${MQTT_HOST:-}" ] || die 2 "fetch needs an MQTT broker: give --mqtt-host"
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "fetch: install the core first"
+    _fa=$(addr_of "$ENV_NAME") || exit 1
+    _mv=$(find_existing maps) || exit 1
+    _uid=$RUSTMAD_UID_DEFAULT
+    [ -n "$_mv" ] && _uid=$(_rustmad_uid "$_mv")
+    _ft=$(mktemp) || die 1 "fetch: mktemp"
+    chmod 600 "$_ft"
+    {
+        echo "# rustmad-fetch — written by installer/install.sh."
+        echo 'listen = "0.0.0.0:8097"'
+        echo "base_url = \"http://$_fa:8097\""
+        echo 'token_file = "/usr/local/etc/rustmad/fetch.token"'
+        echo 'root = "/var/db/rustmad-fetch/data"'
+        echo 'state_dir = "/var/db/rustmad-fetch"'
+        echo 'curl = "/usr/local/bin/curl"'
+        echo 'requesters = ["maps"]'
+        echo
+        echo '[mqtt]'
+        echo "host = $(_toml_q "$MQTT_HOST")"
+        echo "port = ${MQTT_PORT:-1883}"
+        echo 'user = "rustmad"'
+        echo "password = $(_toml_q "$MQTT_PASSWORD")"
+    } > "$_ft"
+    provision rustmad-fetch FETCH_TOML="$_ft" RUSTMAD_UID="$_uid"
+    rm -f "$_ft"
+    [ -n "$_mv" ] && share_rw "$_mv" "$ENV_NAME" maps /var/db/rustmad-maps
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
+    # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
+    COMPONENT_TOKEN_FILE=/usr/local/etc/rustmad/fetch.token
+    # shellcheck disable=SC2034
+    COMPONENT_TOKEN_OWNER=rustmad
+    component_register fetch "http://$_fa:8097"
+    _cjx "$COMPONENT_JAIL" service rustmad_fetch start || die 1 "fetch: the service did not start"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    log "fetch: the download queue is ready (Downloads in the rustmad menu)."
 }
 
 # mqtt_setup — MQTT broker for components (--mqtt-host). Password: MQTT_PASSWORD, the previous one

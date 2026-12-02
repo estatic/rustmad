@@ -37,6 +37,12 @@ user_add() {
     in_jail pw usershow "$1" >/dev/null 2>&1 || in_jail pw useradd "$1" -d "$2" -s "$3" ${4:+"$4"}
 }
 
+# user_add_uid <uid> <name> <home folder> <shell> — a user with a fixed uid, if it does not
+# exist (jails that share files keep one uid for `rustmad`).
+user_add_uid() {
+    in_jail pw usershow "$2" >/dev/null 2>&1 || in_jail pw useradd "$2" -u "$1" -d "$3" -s "$4"
+}
+
 # svc_up <service> [rc.conf variables...] — enable and start; if running — restart.
 svc_up() {
     _s=$1

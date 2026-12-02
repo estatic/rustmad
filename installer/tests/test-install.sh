@@ -10,9 +10,9 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
     RUSTMAD_FSTAB="$TMP/fstab" PROV="$TMP/prov.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
-for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-maps; do
+for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
-    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none}" >> "%s"\n' "$s" "$TMP/prov.log" \
+    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n' "$s" "$TMP/prov.log" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
 done
 fake pkg 'exit 1'
@@ -158,4 +158,17 @@ $I --yes --backend=mock --services=maps > "$TMP/out" 2>&1
 check "maps_without_mqtt_exit_2" "$?" "2"
 check "maps_without_mqtt_message" "$(grep -c 'MQTT broker' "$TMP/out")" "1"
 check "maps_without_mqtt_no_jail" "$(grep -c '^backend_create' "$RUSTMAD_MOCK_LOG" 2>/dev/null || echo 0)" "0"
+# Maps bring the download queue (fetch): its jail first, one uid, a rw share of the maps data.
+reset
+fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log'
+MQTT_PASSWORD=mq-secret $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
+check "maps_install_exit" "$?" "0"
+check "maps_create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-qdrant rustmad-core rustmad-fetch rustmad-maps "
+check "fetch_uid" "$(grep -c '^rustmad-fetch .*UID=8090$' "$PROV")" "1"
+check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090$' "$PROV")" "1"
+check "fetch_started" "$(grep -c 'service rustmad_fetch start' "$TMP/jexec.log")" "1"
+check "fetch_registered" "$(grep -c 'rustmad-fetch' "$TMP/out")" "1"
+check "rw_share_journal" "$(grep -c 'rustmad-maps rustmad-fetch .*/var/db/rustmad-maps .*/var/db/rustmad-fetch/data/maps nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
+check "rw_share_mounted" "$(grep -c 'mount -t nullfs -o rw ' "$TMP/mount.log")" "1"
+check "fetch_secret_not_printed" "$(grep -c mq-secret "$TMP/out")" "0"
 finish

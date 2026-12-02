@@ -86,12 +86,27 @@ check "core_no_host_ops" "$(host_safe)" "0"
 printf 'listen = "0.0.0.0:8096"\n' > "$TMP/maps.toml"
 run rustmad-maps
 check "maps_needs_toml" "$(grep -c 'MAPS_TOML' "$TMP/out")" "1"
+run rustmad-maps MAPS_TOML="$TMP/maps.toml" RUSTMAD_UID=8090
+check "maps_uid" "$(grep -c 'jexec J pw useradd rustmad -u 8090 -d /var/db/rustmad-maps -s /usr/sbin/nologin' "$CALLS")" "1"
 run rustmad-maps MAPS_TOML="$TMP/maps.toml"
 check "maps" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-maps -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-maps' 'cargo install --locked versatiles@5.16.0 --root /home/builder/vt' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-maps /usr/local/bin/rustmad-maps' 'jexec J install -m 755 /home/builder/vt/bin/versatiles /usr/local/bin/versatiles' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-maps' 'jexec -U rustmad J /usr/local/bin/rustmad-maps fetch-assets /usr/local/etc/rustmad/maps.toml' 'jexec J sysrc rustmad_maps_enable=YES')" "yes"
 check "maps_not_started_before_token" "$(grep -c 'service rustmad_maps' "$CALLS")" "0"
 check "maps_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/maps.toml 640 root:rustmad$' "$CALLS")" "1"
 check "maps_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_maps | grep -c '^rcvar=rustmad_maps_enable$')" "1"
 check "maps_no_host_ops" "$(host_safe)" "0"
+
+printf 'listen = "0.0.0.0:8097"\n' > "$TMP/fetch.toml"
+run rustmad-fetch RUSTMAD_UID=8090
+check "fetch_needs_toml" "$(grep -c 'FETCH_TOML' "$TMP/out")" "1"
+run rustmad-fetch FETCH_TOML="$TMP/fetch.toml"
+check "fetch_needs_uid" "$(grep -c 'RUSTMAD_UID' "$TMP/out")" "1"
+run rustmad-fetch FETCH_TOML="$TMP/fetch.toml" RUSTMAD_UID=8090
+check "fetch" "$(in_order 'pkg -j J install -y rust curl' 'jexec J pw useradd rustmad -u 8090 -d /var/db/rustmad-fetch -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-fetch' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-fetch /usr/local/bin/rustmad-fetch' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-fetch /var/db/rustmad-fetch/data' 'jexec J sysrc rustmad_fetch_enable=YES')" "yes"
+check "fetch_not_started_before_token" "$(grep -c 'service rustmad_fetch' "$CALLS")" "0"
+check "fetch_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/fetch.toml 640 root:rustmad$' "$CALLS")" "1"
+check "fetch_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_fetch | grep -c '^rcvar=rustmad_fetch_enable$')" "1"
+check "fetch_curl_ssh_checked" "$(grep -c 'curl -V' "$CALLS")" "1"
+check "fetch_no_host_ops" "$(host_safe)" "0"
 
 run proxy KIWIX_ADDR=10.0.0.7 WIKI_ADDR=10.0.0.8
 check "proxy" "$(in_order 'pkg -j J install -y nginx' 'jexec J sh /root/proxy/gen-cert.sh' 'jexec J nginx -t' 'jexec J sysrc nginx_enable=YES' 'jexec J service nginx start')" "yes"

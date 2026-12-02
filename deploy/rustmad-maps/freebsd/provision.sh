@@ -2,13 +2,19 @@
 # rustmad-maps (maps component): built from this repository (git archive HEAD), the
 # VersaTiles CLI (cargo), the client assets (fetch-assets), the rustmad_maps service.
 # MAPS_TOML — a ready maps.toml (installer); installed as root:rustmad 640.
+# RUSTMAD_UID — uid of the rustmad user, the same as in the download queue jail (it writes
+# into /var/db/rustmad-maps through a nullfs share); none — any free uid.
 # The service is enabled, not started: the installer writes the component token first
 # (component_register → /usr/local/etc/rustmad/maps.token) and then starts it.
 . "$REPO/deploy/provision-lib.sh"
 need MAPS_TOML "maps.toml file"
 SRC=/home/builder/rustmad
 pkg_add rust
-user_add rustmad /var/db/rustmad-maps /usr/sbin/nologin
+if [ -n "${RUSTMAD_UID:-}" ]; then
+    user_add_uid "$RUSTMAD_UID" rustmad /var/db/rustmad-maps /usr/sbin/nologin
+else
+    user_add rustmad /var/db/rustmad-maps /usr/sbin/nologin
+fi
 user_add builder /home/builder /bin/sh -m
 in_jail rm -rf "$SRC"
 git -C "$REPO" archive --prefix=rustmad/ HEAD | as_user builder tar -xf - -C /home/builder
