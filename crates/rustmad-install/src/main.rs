@@ -160,12 +160,21 @@ fn write_config(ctx: &Ctx) -> std::io::Result<String> {
         let prev_reg = std::fs::read_to_string(&reg_path).ok();
         let registry = components::render_registry(ctx.a, prev_reg.as_deref());
         ctx.write(&reg_path, &registry, true)?;
+        let password = toml::from_str::<toml::Value>(&cfg)
+            .ok()
+            .and_then(|d| d.get("mqtt")?.get("password")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        if components::needs_fetch(ctx.a) {
+            let token = components::fetch_token(&registry).unwrap_or_default();
+            let fetch = components::render_fetch_toml(ctx.a, &token, &password);
+            ctx.write(&ctx.a.dir.join("fetch.toml"), &fetch, true)?;
+            std::fs::create_dir_all(ctx.a.dir.join("data"))?;
+            if ctx.a.mode == Mode::Local {
+                std::fs::create_dir_all(ctx.a.dir.join("data").join(".fetch"))?;
+            }
+        }
         if ctx.a.has("maps") {
             let token = components::maps_token(&registry).unwrap_or_default();
-            let password = toml::from_str::<toml::Value>(&cfg)
-                .ok()
-                .and_then(|d| d.get("mqtt")?.get("password")?.as_str().map(str::to_string))
-                .unwrap_or_default();
             let maps = components::render_maps_toml(ctx.a, &token, &password);
             ctx.write(&ctx.a.dir.join("maps.toml"), &maps, true)?;
             std::fs::create_dir_all(ctx.a.dir.join("data").join("maps"))?;

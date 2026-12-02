@@ -5,6 +5,20 @@ use crate::answers::{Answers, Mode};
 use crate::config::new_token;
 
 pub const MAPS_PORT: u16 = 8096;
+pub const FETCH_PORT: u16 = 8097;
+
+/// The download queue (`fetch`) comes with any component; it is not a user choice.
+pub fn needs_fetch(a: &Answers) -> bool {
+    !a.components.is_empty()
+}
+
+/// Address of the fetch service for the core.
+pub fn fetch_base_url(a: &Answers) -> String {
+    match a.mode {
+        Mode::Docker => format!("http://fetch:{FETCH_PORT}"),
+        _ => format!("http://127.0.0.1:{FETCH_PORT}"),
+    }
+}
 
 /// Broker host as seen by the services. In Docker, a broker on the host
 /// (`localhost`) is reached through `host.docker.internal`.
@@ -47,9 +61,24 @@ pub fn maps_token(registry: &str) -> Option<String> {
     token_of(registry, "maps")
 }
 
+/// The fetch token in a rendered registry.
+pub fn fetch_token(registry: &str) -> Option<String> {
+    token_of(registry, "fetch")
+}
+
 /// `components.toml` for the core (mode 600). Tokens of the previous file are kept.
 pub fn render_registry(a: &Answers, previous: Option<&str>) -> String {
     let mut out = String::from("# rustmad component registry — written by rustmad-install.\n");
+    if needs_fetch(a) {
+        let token = previous
+            .and_then(|p| token_of(p, "fetch"))
+            .unwrap_or_else(new_token);
+        out.push_str(&format!(
+            "\n[[component]]\nid = \"fetch\"\nbase_url = {}\ntoken = {}\n",
+            q(&fetch_base_url(a)),
+            q(&token)
+        ));
+    }
     if a.has("maps") {
         let token = previous
             .and_then(|p| token_of(p, "maps"))
@@ -60,6 +89,45 @@ pub fn render_registry(a: &Answers, previous: Option<&str>) -> String {
             q(&token)
         ));
     }
+    out
+}
+
+fn mqtt_section(a: &Answers, mqtt_password: &str) -> String {
+    let Some(m) = &a.mqtt else {
+        return String::new();
+    };
+    format!(
+        "\n[mqtt]\nhost = {}\nport = {}\nuser = {}\npassword = {}\n",
+        q(&broker_host(a, &m.host)),
+        m.port,
+        q(&m.user),
+        q(mqtt_password)
+    )
+}
+
+/// `fetch.toml` for the download queue (mode 600). Its storage root is the install's data
+/// folder: each component writes into `<root>/<component>/`.
+pub fn render_fetch_toml(a: &Answers, token: &str, mqtt_password: &str) -> String {
+    let (listen, root, state) = match a.mode {
+        Mode::Docker => (
+            format!("0.0.0.0:{FETCH_PORT}"),
+            "/var/db/rustmad-fetch/data".to_string(),
+            "/var/db/rustmad-fetch".to_string(),
+        ),
+        _ => (
+            format!("127.0.0.1:{FETCH_PORT}"),
+            a.dir.join("data").display().to_string(),
+            a.dir.join("data").join(".fetch").display().to_string(),
+        ),
+    };
+    let mut out = String::from("# rustmad-fetch — written by rustmad-install.\n");
+    out.push_str(&format!("listen = {}\n", q(&listen)));
+    out.push_str(&format!("base_url = {}\n", q(&fetch_base_url(a))));
+    out.push_str(&format!("token = {}\n", q(token)));
+    out.push_str(&format!("root = {}\n", q(&root)));
+    out.push_str(&format!("state_dir = {}\n", q(&state)));
+    out.push_str("curl = \"curl\"\n");
+    out.push_str(&mqtt_section(a, mqtt_password));
     out
 }
 

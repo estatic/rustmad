@@ -78,8 +78,12 @@ fn registry_keeps_token_on_rerun() {
     let a = sample(Mode::Docker);
     let first = render_registry(&a, None);
     let doc: toml::Value = toml::from_str(&first).unwrap();
-    let c = &doc["component"][0];
-    assert_eq!(c["id"].as_str(), Some("maps"));
+    let c = doc["component"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"].as_str() == Some("maps"))
+        .unwrap();
     assert_eq!(c["base_url"].as_str(), Some("http://maps:8096"));
     let tok = maps_token(&first).unwrap();
     assert!(tok.len() >= 32);
