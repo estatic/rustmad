@@ -93,15 +93,12 @@ pub async fn probe(curl: &Path, cfg_text: &str) -> Result<Option<u64>, String> {
     let out = rustmad_proc::output_with_stdin(curl, &a, cfg_text.as_bytes().to_vec())
         .await
         .map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&out)
-        .lines()
-        .filter_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.trim()
-                .eq_ignore_ascii_case("content-length")
-                .then(|| v.trim().parse().ok())?
-        })
-        .last())
+    Ok(String::from_utf8_lossy(&out).lines().rev().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("content-length")
+            .then(|| v.trim().parse().ok())?
+    }))
 }
 
 /// Download into `part` (resumes an existing `part`). Cancel → the group is killed,
