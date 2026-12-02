@@ -182,6 +182,37 @@ async fn articles_along_the_route_in_order() {
     assert_eq!(a["settings"], json!({"motorway": "forbid"}));
 }
 
+/// `report: true` adds the chokepoints of `maps_route` (one route tool for the navigator).
+#[tokio::test]
+async fn report_adds_chokepoints() {
+    let comp = maps(ok_route()).await;
+    let report = format!(
+        "{SUMMARY}\n- bridge Drežnik (45.5146, 15.5487), 2477 m; way around: +5 km, +13 min"
+    );
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(body_partial_json(json!({"method": "tools/call",
+            "params": {"name": "route", "arguments": {"report": true}}})))
+        .respond_with(rpc(
+            json!({"content": [{"type": "text", "text": report}], "isError": false}),
+        ))
+        .with_priority(1)
+        .mount(&comp)
+        .await;
+    let app = spawn("report", Some(&comp.uri())).await;
+    let (text, is_err) = along(
+        &app,
+        json!({"points": ["Zagreb", "Karlovac"], "report": true}),
+    )
+    .await;
+    assert!(!is_err, "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], SUMMARY);
+    assert!(lines[1].contains("Drežnik"), "{text}");
+    assert_eq!(text.matches(SUMMARY).count(), 1, "{text}");
+    assert!(text.contains(" km — Karlovac"), "{text}");
+}
+
 #[tokio::test]
 async fn no_maps_component_is_a_clear_error() {
     let app = spawn("nomaps", None).await;

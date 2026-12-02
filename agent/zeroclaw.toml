@@ -78,23 +78,31 @@ risk_profile = "navigator"
 mcp_bundles = ["library"]
 skill_bundles = ["nav"]
 
-# Read only: routes, places, articles on the way. No confirmation.
+# Read only. Routes go through library_along only (maps_route is not given: a small
+# model then picks the one route tool). Every read tool of /mcp is auto-approved, so a
+# stray call (library_list) does not stop the turn with an approval request.
 [risk_profiles.navigator]
 auto_approve = [
-  "rustmad__maps_find_place",
-  "rustmad__maps_route",
-  "rustmad__maps_blockages",
   "rustmad__library_along",
   "rustmad__library_near",
   "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_list",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
 ]
 allowed_tools = [
-  "rustmad__maps_find_place",
-  "rustmad__maps_route",
-  "rustmad__maps_blockages",
   "rustmad__library_along",
   "rustmad__library_near",
   "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_list",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
 ]
 
 # --- Operations agent ---

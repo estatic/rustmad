@@ -10,7 +10,7 @@ Rulings (Claude's call):
 - "What is on the way" needs the route line, and the model must not see it. New core MCP tool `library_along {points, settings?, radius_km?, limit?}`: the core calls the component tool `maps_route` with a hidden flag `geometry: true` (not in the schema), gets JSON `{summary, geometry}`, thins the line, runs `GeoIndex::along`, answers in text: the route summary + up to `limit` (default 10, max 30) lines `<at_km> km — <title> (<dist> km off the road)`. No maps component or no routing layer → a clear error text.
 - `/chat` takes `agent: "assistant" | "navigator"` (default assistant; other values → 400). Navigator sessions go to ZeroClaw as `nav-<session>`; a public session id with the `nav-` prefix is reserved (like `ops-`). Navigator questions get no web search and no library sources list (the sources are about articles, not places).
 - Config `zeroclaw_nav_agent` (default `navigator`, env `RUSTMAD_ZEROCLAW_NAV_AGENT`).
-- Navigator tools (read only, auto-approved): `maps_find_place`, `maps_route`, `maps_blockages`, `library_near`, `library_along`, `library_search`.
+- Navigator tools (read only, auto-approved): every read tool of `/mcp` except `maps_route`; routes only through `library_along` (with `report` for chokepoints) — live check: qwen3:8b picked maps_route or library_search instead.
 
 ### Task 1: maps `route` geometry flag
 `maps_route` with `geometry: true` returns JSON text `{"summary": "<line>", "geometry": [[lon, lat], …]}`; without the flag the answer is unchanged; the flag is not in the tool schema.

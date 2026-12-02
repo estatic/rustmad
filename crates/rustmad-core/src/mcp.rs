@@ -199,12 +199,13 @@ fn tool_specs() -> Vec<Value> {
         }),
         json!({
             "name": "library_along",
-            "description": "Route between places and the library articles on the way: route summary, then lines \"<km from start> km — <title> (<km off the road>)\". Points are place names or [lon, lat]; settings as in maps_route. Needs the maps component with the routing layer.",
+            "description": "Use it for ANY question about a route between places (distance, time, what is on the way). Answer: route summary, then lines \"<km from start> km — <title> (<km off the road>)\". Points are place names or [lon, lat]; settings as in maps_route. Needs the maps component with the routing layer.",
             "inputSchema": {"type": "object",
                 "properties": {
                     "points": {"type": "array", "items": {}, "minItems": 2,
                         "description": "Start, optional via points, finish: names (\"Split\") or [lon, lat]."},
-                    "settings": {"type": "object"},
+                    "settings": {"type": "object", "description": "Per road kind (motorway, trunk, primary, ferry, tunnel, bridge, track, people): allow, little, strong or forbid."},
+                    "report": {"type": "boolean", "description": "Also list chokepoints (bridges, tunnels, ferries, borders) with ways around."},
                     "radius_km": {"type": "number", "description": "Distance from the road. Default 3, at most 20."},
                     "limit": {"type": "integer", "description": "Default 10, at most 30."}
                 },
@@ -507,6 +508,21 @@ async fn library_along(state: &AppState, args: &Value) -> Value {
         Err(_) => return tool_err("geo query failed"),
     };
     let mut out = vec![route["summary"].as_str().unwrap_or("").to_string()];
+    // Chokepoints: the report text of `maps_route` (its first line is the same summary).
+    if args["report"].as_bool() == Some(true) {
+        let mut report_args = json!({"points": points, "report": true});
+        if args["settings"].is_object() {
+            report_args["settings"] = args["settings"].clone();
+        }
+        match g.call("maps_route", &report_args).await {
+            Ok(r) if !r["isError"].as_bool().unwrap_or(false) => {
+                if let Some(t) = r["content"][0]["text"].as_str() {
+                    out = t.lines().map(str::to_string).collect();
+                }
+            }
+            _ => out.push("Chokepoints: not available.".into()),
+        }
+    }
     if hits.is_empty() {
         out.push("No library articles with coordinates near this route.".into());
     }
