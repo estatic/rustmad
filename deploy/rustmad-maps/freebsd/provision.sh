@@ -23,6 +23,8 @@ as_user builder sh -c "HOME=/home/builder cargo install --locked versatiles@5.16
 in_jail install -m 755 "$SRC/target/release/rustmad-maps" /usr/local/bin/rustmad-maps
 in_jail install -m 755 /home/builder/vt/bin/versatiles /usr/local/bin/versatiles
 in_jail install -d -o rustmad -m 750 /var/db/rustmad-maps
+# Downloads from the queue (fetch) land here: only this folder is shared with its jail.
+in_jail install -d -o rustmad -m 750 /var/db/rustmad-maps/pbf
 put /usr/local/etc/rustmad/maps.toml 640 root:rustmad < "$MAPS_TOML"
 put /usr/local/etc/rc.d/rustmad_maps 755 < "$REPO/deploy/rustmad-maps/freebsd/rc.d/rustmad_maps"
 as_user rustmad /usr/local/bin/rustmad-maps fetch-assets /usr/local/etc/rustmad/maps.toml

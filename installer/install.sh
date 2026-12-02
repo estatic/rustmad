@@ -159,41 +159,61 @@ _share_journal() {
     as_root sysrc rustmad_shares_enable=YES >/dev/null
 }
 
-# share_rw <component env> <fetch env> <component id> <data dir> — nullfs rw of the component's
-# data folder into the download queue jail at /var/db/rustmad-fetch/data/<component id>.
-# The same realpath checks as share_library; a failure is a hard error (downloads need it).
+# share_rw <component env> <fetch env> <component id> <folder> — nullfs rw of one download
+# folder of the component (<folder>, inside its jail) into the download queue jail at
+# /var/db/rustmad-fetch/data/<component id>/<last part of folder>, so the queue writes there
+# with the same relative paths as in the other modes. The mount points belong to root (the
+# service cannot swap them for links); after the mount, `mount -p` must show exactly this
+# pair. A failure is a hard error (downloads need the share).
 share_rw() {
     _c=$(backend_root "$1") || exit 1
     _f=$(backend_root "$2") || exit 1
+    _in=/var/db/rustmad-fetch/data/$3
+    _mp=$_in/$(basename "$4")
     _src=$_c$4
-    _dst=$_f/var/db/rustmad-fetch/data/$3
+    _dst=$_f$_mp
     _line="$_src $_dst nullfs rw,late 0 0"
     grep -qxF "$1 $2 $_line" "$STATE/shares" 2>/dev/null && return 0
-    _cjx "$(backend_jail "$2")" install -d -o rustmad -m 750 "/var/db/rustmad-fetch/data/$3" ||
-        die 1 "share $3: the folder in the download queue jail was not created"
+    _cjx "$(backend_jail "$2")" install -d -o root -m 755 "$_in" "$_mp" ||
+        die 1 "share $3: the mount point in the download queue jail was not created"
     if ! _no_link "$_src" || ! _no_link "$_dst"; then
         die 1 "share $3: a link in the path $_src or $_dst"
     fi
     as_root mount -t nullfs -o rw "$_src" "$_dst" || die 1 "share $3: mount nullfs failed"
+    if ! as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
+        as_root umount "$_dst" 2>/dev/null
+        die 1 "share $3: the mount does not match $_src -> $_dst (a path changed during the mount)"
+    fi
     _share_journal "$1" "$2" "$_line"
-    log "$3: its data folder is shared with the download queue (nullfs rw)"
+    log "$3: its download folder is shared with the queue (nullfs rw)"
 }
 
 # unshare_library <env> — remove the mounts involving the environment, and the journal lines.
 # An /etc/fstab line of older versions (if any) is removed too — by exact match.
 unshare_library() {
     [ -f "$STATE/shares" ] || return 0
-    grep -E "^([^ ]+ )?$1 " "$STATE/shares" | while read -r _a _b _line; do
+    # Read from a file, not a pipe: a `die` below must stop the installer, not a subshell.
+    _lines=$(mktemp) || die 1 "unshare: mktemp"
+    grep -E "^([^ ]+ )?$1 " "$STATE/shares" > "$_lines" || true
+    while read -r _a _b _line; do
         set -f
         # shellcheck disable=SC2086 # the line is space-separated fields
         set -- $_line
         set +f
         as_root umount "$2" 2>/dev/null || true
+        # An rw share that stays mounted would be deleted with the jail: stop here.
+        if as_root mount -p | awk -v d="$2" '$2 == d { f = 1 } END { exit !f }'; then
+            as_root umount -f "$2" 2>/dev/null || true
+            if as_root mount -p | awk -v d="$2" '$2 == d { f = 1 } END { exit !f }'; then
+                die 1 "share $2 is still mounted: not removing the environment (umount it by hand)"
+            fi
+        fi
         # shellcheck disable=SC2016 # the inner sh expands $1 and $2
         as_root sh -c 'if grep -qxF "$1" "$2"; then { grep -vxF "$1" "$2" || [ $? = 1 ]; } > "$2.new" && mv "$2.new" "$2"; fi' _ "$_line" "$FSTAB"
         # shellcheck disable=SC2016
         as_root sh -c '{ grep -vxF "$1" "$2" || [ $? = 1 ]; } > "$2.new" && mv "$2.new" "$2"' _ "$_a $_b $_line" "$STATE/shares"
-    done
+    done < "$_lines"
+    rm -f "$_lines"
 }
 
 do_status() {
@@ -372,7 +392,7 @@ install_maps() {
     _uid=$(_rustmad_uid "$_fv")
     provision rustmad-maps MAPS_TOML="$_mt" RUSTMAD_UID="$_uid"
     rm -f "$_mt"
-    share_rw "$ENV_NAME" "$_fv" maps /var/db/rustmad-maps
+    share_rw "$ENV_NAME" "$_fv" maps /var/db/rustmad-maps/pbf
     CORE_JAIL=$(backend_jail "$_cv") || exit 1
     COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
     # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
@@ -426,7 +446,11 @@ install_fetch() {
     } > "$_ft"
     provision rustmad-fetch FETCH_TOML="$_ft" RUSTMAD_UID="$_uid"
     rm -f "$_ft"
-    [ -n "$_mv" ] && share_rw "$_mv" "$ENV_NAME" maps /var/db/rustmad-maps
+    if [ -n "$_mv" ]; then
+        _cjx "$(backend_jail "$_mv")" install -d -o rustmad -m 750 /var/db/rustmad-maps/pbf ||
+            die 1 "fetch: the download folder in the maps jail was not created"
+        share_rw "$_mv" "$ENV_NAME" maps /var/db/rustmad-maps/pbf
+    fi
     CORE_JAIL=$(backend_jail "$_cv") || exit 1
     COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
     # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them

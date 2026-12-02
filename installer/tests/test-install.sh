@@ -17,13 +17,19 @@ for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-m
 done
 fake pkg 'exit 1'
 fake service 'exit 1'
-fake mount "echo \"mount \$*\" >> $TMP/mount.log"
+# mount: a log; `mount -p` lists the nullfs mounts made so far (the installer checks them).
+fake mount 'if [ "$1" = -p ]; then cat '"$TMP"'/mounted 2>/dev/null; exit 0; fi
+echo "mount $*" >> '"$TMP"'/mount.log
+[ "$1" = -t ] && echo "$5 $6 nullfs $4 0 0" >> '"$TMP"'/mounted
+exit 0'
 fake realpath 'echo "$1"'
 fake sysrc "echo \"sysrc \$*\" >> $TMP/sysrc.log"
-fake umount "echo \"umount \$*\" >> $TMP/mount.log"
+fake umount 'echo "umount $*" >> '"$TMP"'/mount.log
+[ -f '"$TMP"'/umount-fails ] && exit 1
+d=$(eval echo "\${$#}"); grep -v " $d " '"$TMP"'/mounted > '"$TMP"'/mounted.new 2>/dev/null; mv '"$TMP"'/mounted.new '"$TMP"'/mounted 2>/dev/null; exit 0'
 : > "$RUSTMAD_FSTAB"
 I="sh $INSTALLER/install.sh"
-reset() { /bin/rm -rf "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
+reset() { /bin/rm -rf "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
 shares_n() { if [ -f "$RUSTMAD_STATE_DIR/shares" ]; then grep -c nullfs "$RUSTMAD_STATE_DIR/shares"; else echo 0; fi; }
 conf() { sed -n "s/^$1 = \"\\(.*\\)\"\$/\\1/p" "$RUSTMAD_CONFIG"; }
 
@@ -168,7 +174,17 @@ check "fetch_uid" "$(grep -c '^rustmad-fetch .*UID=8090$' "$PROV")" "1"
 check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090$' "$PROV")" "1"
 check "fetch_started" "$(grep -c 'service rustmad_fetch start' "$TMP/jexec.log")" "1"
 check "fetch_registered" "$(grep -c 'rustmad-fetch' "$TMP/out")" "1"
-check "rw_share_journal" "$(grep -c 'rustmad-maps rustmad-fetch .*/var/db/rustmad-maps .*/var/db/rustmad-fetch/data/maps nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
+check "rw_share_journal" "$(grep -c 'rustmad-maps rustmad-fetch .*/var/db/rustmad-maps/pbf .*/var/db/rustmad-fetch/data/maps/pbf nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
+check "rw_mount_point_root_owned" "$(grep -c 'install -d -o root -m 755 /var/db/rustmad-fetch/data/maps /var/db/rustmad-fetch/data/maps/pbf' "$TMP/jexec.log")" "1"
+# Removing the fetch jail while its rw share does not unmount: refused, the jail stays.
+touch "$TMP/umount-fails"
+$I remove fetch --yes --confirm=fetch --backend=mock > "$TMP/out" 2>&1
+check "remove_refused_when_mounted" "$?" "1"
+check "remove_no_destroy" "$(grep -c '^backend_destroy rustmad-fetch' "$RUSTMAD_MOCK_LOG")" "0"
+rm -f "$TMP/umount-fails"
+$I remove fetch --yes --confirm=fetch --backend=mock > "$TMP/out" 2>&1
+check "remove_after_umount" "$(grep -c '^backend_destroy rustmad-fetch' "$RUSTMAD_MOCK_LOG")" "1"
+check "remove_drops_journal_line" "$(grep -c rustmad-fetch "$RUSTMAD_STATE_DIR/shares")" "0"
 check "rw_share_mounted" "$(grep -c 'mount -t nullfs -o rw ' "$TMP/mount.log")" "1"
 check "fetch_secret_not_printed" "$(grep -c mq-secret "$TMP/out")" "0"
 finish

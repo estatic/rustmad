@@ -17,7 +17,10 @@ in_jail rm -rf "$SRC"
 git -C "$REPO" archive --prefix=rustmad/ HEAD | as_user builder tar -xf - -C /home/builder
 cargo_build "$SRC" -p rustmad-fetch
 in_jail install -m 755 "$SRC/target/release/rustmad-fetch" /usr/local/bin/rustmad-fetch
-in_jail install -d -o rustmad -m 750 /var/db/rustmad-fetch /var/db/rustmad-fetch/data
+in_jail install -d -o rustmad -m 750 /var/db/rustmad-fetch
+# The storage root and the mount points in it belong to root: the service cannot swap a
+# mount point for a link; it writes only inside the mounted component folders.
+in_jail install -d -o root -m 755 /var/db/rustmad-fetch/data
 put /usr/local/etc/rustmad/fetch.toml 640 root:rustmad < "$FETCH_TOML"
 put /usr/local/etc/rc.d/rustmad_fetch 755 < "$REPO/deploy/rustmad-fetch/freebsd/rc.d/rustmad_fetch"
 # Downloads over ssh need curl with sftp and scp (libssh2): a warning, not a refusal.
