@@ -184,7 +184,7 @@ fn compose_has_maps_bind_mount_and_no_port() {
         !compose.contains("pw") && !env.contains("pw"),
         "password leaked"
     );
-    assert_eq!(build_services(&a), ["core", "maps"]);
+    assert_eq!(build_services(&a), ["core", "fetch", "maps"]);
 }
 
 #[test]

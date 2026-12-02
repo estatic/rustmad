@@ -26,6 +26,9 @@ pub fn needs_host_gateway(docker_info: &str) -> bool {
 /// one: parallel Rust builds do not fit into the memory of a small Docker VM.
 pub fn build_services(a: &Answers) -> Vec<&'static str> {
     let mut v = vec!["core"];
+    if crate::components::needs_fetch(a) {
+        v.push("fetch");
+    }
     if a.wiki {
         v.push("wiki");
     }
@@ -115,6 +118,23 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
 {hosts}"
         ));
     }
+    if crate::components::needs_fetch(a) {
+        // The download queue writes into the install's data folder (bind mount): each
+        // component sees its own part (`./data/<component>`).
+        c.push_str(&format!(
+            "
+  fetch:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/fetch.Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./fetch.toml:/usr/local/etc/rustmad/fetch.toml:ro
+      - ./data:/var/db/rustmad-fetch/data
+      - fetch-state:/var/db/rustmad-fetch
+{hosts}"
+        ));
+    }
     if a.has("maps") {
         // Maps grow to tens of GB: a bind mount in the install folder, not a volume
         // inside the Docker Desktop VM disk.
@@ -137,6 +157,9 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     }
     if a.assistant {
         c.push_str("  assistant-data:\n");
+    }
+    if crate::components::needs_fetch(a) {
+        c.push_str("  fetch-state:\n");
     }
 
     let mut env =
