@@ -21,3 +21,4 @@ reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tower-http = { version = "0.6", features = ["fs"] }
 rumqttc = "0.25"
 rumqttd = "0.20"
+futures-util = "0.3"
