@@ -4,6 +4,7 @@
 use crate::config::Credential;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 /// curl config quoting: `"…"` with `\` and `"` escaped; no line breaks.
@@ -76,6 +77,8 @@ pub fn args(part: &Path) -> Vec<String> {
         "-sS",
         "-L",
         "--fail",
+        "--connect-timeout",
+        "60",
         "-C",
         "-",
         "--retry",
@@ -95,14 +98,21 @@ pub fn args(part: &Path) -> Vec<String> {
 }
 
 /// Size of the file behind the link (`Content-Length` of the last answer); `None` — unknown.
-pub async fn probe(curl: &Path, cfg_text: &str) -> Result<Option<u64>, String> {
-    let a: Vec<&OsStr> = ["-sSIL", "--fail", "-K", "-"]
-        .iter()
+/// Gives up after `max` (a silent server must not hold the queue).
+pub async fn probe(curl: &Path, cfg_text: &str, max: Duration) -> Result<Option<u64>, String> {
+    let secs = max.as_secs().max(1).to_string();
+    let a: Vec<&OsStr> = ["-sSIL", "--fail", "--max-time", &secs, "-K", "-"]
+        .into_iter()
         .map(OsStr::new)
         .collect();
-    let out = rustmad_proc::output_with_stdin(curl, &a, cfg_text.as_bytes().to_vec())
-        .await
-        .map_err(|e| e.to_string())?;
+    // The timer is a second guard: dropping the future kills the process group.
+    let out = tokio::time::timeout(
+        max + Duration::from_secs(2),
+        rustmad_proc::output_with_stdin(curl, &a, cfg_text.as_bytes().to_vec()),
+    )
+    .await
+    .map_err(|_| "probe timed out".to_string())?
+    .map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&out).lines().rev().find_map(|l| {
         let (k, v) = l.split_once(':')?;
         k.trim()

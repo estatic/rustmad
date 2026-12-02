@@ -54,7 +54,9 @@ async fn probe_reads_length() {
     let s = common::serve(d.path()).await;
     let cfg = curl::config_text(&format!("{}/f.bin", s.base), &[], None).unwrap();
     assert_eq!(
-        curl::probe(Path::new(CURL), &cfg).await.unwrap(),
+        curl::probe(Path::new(CURL), &cfg, Duration::from_secs(10))
+            .await
+            .unwrap(),
         Some(300_000)
     );
 }
@@ -206,4 +208,16 @@ fn password_only_over_allowed_schemes() {
     assert!(!curl::config_text("https://h/a", &ftp, None)
         .unwrap()
         .contains("user"));
+}
+
+#[tokio::test]
+async fn probe_gives_up_on_a_silent_server() {
+    let d = tempfile::tempdir().unwrap();
+    let s = common::serve(d.path()).await;
+    let cfg = curl::config_text(&format!("{}/hang", s.base), &[], None).unwrap();
+    let t = Instant::now();
+    assert!(curl::probe(Path::new(CURL), &cfg, Duration::from_secs(1))
+        .await
+        .is_err());
+    assert!(t.elapsed() < Duration::from_secs(5));
 }

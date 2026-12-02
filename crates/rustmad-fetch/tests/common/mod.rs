@@ -25,6 +25,13 @@ pub async fn serve(dir: &Path) -> Server {
     let r2 = ranges.clone();
     let app = Router::new()
         .route(
+            "/hang",
+            get(|| async {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                "late"
+            }),
+        )
+        .route(
             "/slow",
             get(|| async {
                 let s = futures_util::stream::unfold(0u32, |i| async move {

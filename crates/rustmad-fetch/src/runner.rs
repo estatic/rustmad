@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 pub const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 const PROGRESS_EVERY: Duration = Duration::from_secs(2);
 const SIZE_EVERY: Duration = Duration::from_secs(1);
+/// Longest wait for the size probe.
+const PROBE_MAX: Duration = Duration::from_secs(60);
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
 /// Where the runner reports (MQTT in production).
@@ -296,7 +298,7 @@ impl Service {
             crate::task::safe_url(url),
             task.requester
         );
-        let total = crate::curl::probe(&self.cfg.curl, &cfg_text)
+        let total = crate::curl::probe(&self.cfg.curl, &cfg_text, PROBE_MAX)
             .await
             .ok()
             .flatten();
