@@ -1,11 +1,11 @@
 //! `rustmad-install`: asks, writes files, runs commands (each after a yes).
 //! Usage: rustmad-install [--lang=ru|en|pl|de] [--mode=docker|local|freebsd]
 //!   [--dir=PATH] [--provider-url=URL] [--chat-model=M] [--embed-model=M]
-//!   [--no-assistant] [--no-wiki] [--repo=PATH] [--yes]
+//!   [--no-assistant] [--no-wiki] [--repo=PATH] [--index=disk|qdrant] [--qdrant-url=URL] [--yes]
 
 use rustmad_install::answers::{parse_args, Answers, Mode};
 use rustmad_install::components;
-use rustmad_install::config::{data_dir, render_config_with};
+use rustmad_install::config::{data_dir, index_change, index_steps, render_config_with};
 use rustmad_install::i18n::t;
 use rustmad_install::local::{self, Os};
 use rustmad_install::prompt::{ask_answers, Prompter};
@@ -15,6 +15,8 @@ use std::process::{Command, ExitCode};
 struct Ctx<'a> {
     a: &'a Answers,
     yes: bool,
+    /// `--index` as given: the FreeBSD installer chooses the index itself without it.
+    index_flag: Option<rustmad_install::answers::IndexChoice>,
 }
 
 impl Ctx<'_> {
@@ -97,6 +99,7 @@ fn main() -> ExitCode {
     let ctx = Ctx {
         a: &a,
         yes: flags.yes,
+        index_flag: flags.index,
     };
     let r = match a.mode {
         Mode::FreeBsd => freebsd(&ctx),
@@ -117,6 +120,9 @@ fn freebsd(ctx: &Ctx) -> std::io::Result<bool> {
     let script = ctx.a.repo.join("installer/install.sh");
     let mut cmd = Command::new("sh");
     cmd.arg(script).arg(format!("--lang={}", ctx.l()));
+    if let Some(i) = ctx.index_flag {
+        cmd.arg(format!("--index={}", i.as_str()));
+    }
     if ctx.yes {
         cmd.arg("--yes");
     }
@@ -178,6 +184,12 @@ fn write_config(ctx: &Ctx) -> std::io::Result<String> {
             let maps = components::render_maps_toml(ctx.a, &token, &password);
             ctx.write(&ctx.a.dir.join("maps.toml"), &maps, true)?;
             std::fs::create_dir_all(ctx.a.dir.join("data").join("maps"))?;
+        }
+    }
+    if let Some((from, to)) = index_change(ctx.a, previous.as_deref()) {
+        println!("{}", t(ctx.l(), "index_change"));
+        for (i, s) in index_steps(ctx.a, from, to).iter().enumerate() {
+            println!("  {}. {s}", i + 1);
         }
     }
     if ctx.a.mode == Mode::Local {

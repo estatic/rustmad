@@ -1,4 +1,4 @@
-use rustmad_core::cli::{parse, Command};
+use rustmad_core::cli::{parse, Command, Direction};
 use std::path::PathBuf;
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -42,7 +42,9 @@ fn cli_migrate_index_needs_from_qdrant() {
     assert_eq!(
         parse(&args(&["migrate-index", "--from-qdrant"])),
         Ok(Command::MigrateIndex {
+            direction: Direction::FromQdrant,
             collection: None,
+            switch: false,
             config: PathBuf::from("rustmad.toml")
         })
     );
@@ -55,9 +57,55 @@ fn cli_migrate_index_needs_from_qdrant() {
             "/c.toml"
         ])),
         Ok(Command::MigrateIndex {
+            direction: Direction::FromQdrant,
             collection: Some("library".into()),
+            switch: false,
             config: PathBuf::from("/c.toml")
         })
     );
     assert!(parse(&args(&["migrate-index"])).is_err());
+    assert_eq!(
+        parse(&args(&[
+            "migrate-index",
+            "--to-qdrant",
+            "--switch",
+            "/c.toml"
+        ])),
+        Ok(Command::MigrateIndex {
+            direction: Direction::ToQdrant,
+            collection: None,
+            switch: true,
+            config: PathBuf::from("/c.toml")
+        })
+    );
+    assert!(parse(&args(&["migrate-index", "--to-qdrant", "--from-qdrant"])).is_err());
+}
+
+#[test]
+fn check_index_args() {
+    assert_eq!(
+        parse(&args(&["check-index"])),
+        Ok(Command::CheckIndex {
+            collection: None,
+            nprobe: vec![16, 32, 64, 128, 256],
+            config: PathBuf::from("rustmad.toml")
+        })
+    );
+    assert_eq!(
+        parse(&args(&[
+            "check-index",
+            "--nprobe",
+            "8,64",
+            "--collection",
+            "library",
+            "/c.toml"
+        ])),
+        Ok(Command::CheckIndex {
+            collection: Some("library".into()),
+            nprobe: vec![8, 64],
+            config: PathBuf::from("/c.toml")
+        })
+    );
+    assert!(parse(&args(&["check-index", "--nprobe", "0"])).is_err());
+    assert!(parse(&args(&["check-index", "--nprobe", "x"])).is_err());
 }

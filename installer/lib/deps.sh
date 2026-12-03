@@ -1,6 +1,6 @@
 # Dependency graph of the rustmad services.
-# core needs qdrant; maps need fetch (the download queue); llm, kiwix, sausagewiki are
-# optional; the proxy is part of core.
+# core needs qdrant when INDEX=qdrant (the default of this function); with INDEX=disk it does not.
+# maps need fetch (the download queue); llm, kiwix, sausagewiki are optional; the proxy is part of core.
 
 SERVICES="qdrant llm kiwix sausagewiki core fetch maps"
 
@@ -14,7 +14,7 @@ deps_order() {
             *) die 2 "unknown service: $_s (available: $SERVICES)" ;;
         esac
     done
-    case "$_want" in *" core "*) _want="$_want qdrant " ;; esac
+    case "$_want" in *" core "*) [ "${INDEX:-qdrant}" = qdrant ] && _want="$_want qdrant " ;; esac
     # Components download through the queue (fetch).
     case "$_want" in *" maps "*) _want="$_want fetch " ;; esac
     _out=""

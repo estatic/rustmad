@@ -14,6 +14,8 @@ cargo run --release -p rustmad-install -- [flags]
 | `--provider-url=URL` | Ollama or another OpenAI-compatible server (default `http://localhost:11434`; in Docker `http://host.docker.internal:11434`). |
 | `--chat-model=M`, `--embed-model=M` | Defaults `qwen3:8b`, `nomic-embed-text`. |
 | `--no-assistant`, `--no-wiki` | Leave out ZeroClaw or Sausagewiki. |
+| `--index=disk\|qdrant` | Search index (default `disk`): disk — low memory, slower search; Qdrant — fast, several GB of RAM. Docker adds a `qdrant` service; local mode needs `--qdrant-url`. On an existing install a change prints the migration commands and keeps the current index until the migration passes ([disk-index.md](disk-index.md)). |
+| `--qdrant-url=URL` | Qdrant for local mode with `--index=qdrant` (the installer does not install Qdrant locally). |
 | `--repo=PATH` | The rustmad source folder (default: the one the installer was built from). |
 | `--mqtt-host=H`, `--mqtt-port=P`, `--mqtt-user=U` | Your existing MQTT broker (components need it). Port 1883, user `rustmad` by default. The password comes from `MQTT_PASSWORD` or a hidden question, never from a flag. |
 | `--components=maps` | Install the maps component (needs `--mqtt-host`). `--no-components` skips the question. |
@@ -37,7 +39,7 @@ Needs: Docker Engine or Docker Desktop **with the compose plugin** (`docker comp
 
 The installer writes into the install folder:
 
-- `rustmad.toml` — core config (mode 600), disk index, chosen language;
+- `rustmad.toml` — core config (mode 600), the chosen index, chosen language;
 - `compose.yaml` — services `core`, `kiwix`, and optionally `wiki`, `assistant`; images are built from this repository;
 - `.env` — tokens for the assistant (mode 600; not in `compose.yaml`).
 
@@ -69,7 +71,7 @@ Optional: `ffmpeg` and `whisper-cli` (whisper.cpp) for audio/video transcription
 
 What the installer does (each command after a yes):
 
-1. Writes `rustmad.toml` (disk index, `http://localhost` addresses) and the `data/` folders.
+1. Writes `rustmad.toml` (the chosen index, `http://localhost` addresses) and the `data/` folders.
 2. Builds the core: `cargo build --release -p rustmad-core`.
 3. Installs Sausagewiki and ZeroClaw at pinned revisions: `cargo install --git … --rev … --root <dir>` (binaries in `<dir>/bin`).
 4. Writes the ZeroClaw config `<dir>/assistant/.zeroclaw/config.toml` (MCP tokens in headers; gateway on `127.0.0.1` only).

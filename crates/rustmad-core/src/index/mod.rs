@@ -9,6 +9,7 @@ pub mod kmeans;
 pub mod lists;
 pub mod migrate;
 pub mod quant;
+pub mod to_qdrant;
 
 use crate::qdrant::{
     is_valid_collection_name, Hit, Point, PointId, QdrantError, Schema, StoredPoint,
@@ -27,12 +28,19 @@ pub struct DiskIndex {
 
 struct Inner {
     dir: PathBuf,
-    nprobe: usize,
+    /// `None` — [`auto_nprobe`] by the number of groups of the collection.
+    nprobe: Option<usize>,
     cols: Mutex<HashMap<String, Arc<Collection>>>,
     /// Не больше `MAX_SEARCHES` поисков сразу: предел памяти на запросы.
     searches: Arc<tokio::sync::Semaphore>,
     active: AtomicUsize,
     peak: AtomicUsize,
+}
+
+/// Groups read per query when `[index] nprobe` is not set: max(16, groups / 32).
+/// 4096 groups → 128 (recall@10 0.92 on 8.4 M points, 2026-12-03).
+pub fn auto_nprobe(groups: usize) -> usize {
+    (groups / 32).max(16)
 }
 
 /// Предел одновременных поисков.
@@ -54,12 +62,12 @@ async fn blocking<T: Send + 'static>(
 impl DiskIndex {
     /// Открывает каталог индекса (создаёт, если его нет). Коллекции
     /// открываются при первом обращении.
-    pub fn open(dir: PathBuf, nprobe: usize) -> Result<DiskIndex, QdrantError> {
+    pub fn open(dir: PathBuf, nprobe: Option<usize>) -> Result<DiskIndex, QdrantError> {
         std::fs::create_dir_all(&dir).map_err(io)?;
         Ok(DiskIndex {
             inner: Arc::new(Inner {
                 dir,
-                nprobe: nprobe.max(1),
+                nprobe: nprobe.map(|n| n.max(1)),
                 cols: Mutex::new(HashMap::new()),
                 searches: Arc::new(tokio::sync::Semaphore::new(MAX_SEARCHES)),
                 active: AtomicUsize::new(0),
@@ -195,7 +203,7 @@ impl DiskIndex {
         top_k: u64,
     ) -> Result<Vec<Hit>, QdrantError> {
         let c = self.col(name)?;
-        let nprobe = self.inner.nprobe;
+        let nprobe = self.inner.nprobe.unwrap_or_else(|| auto_nprobe(c.nlist()));
         self.searching(move || c.search_dense(&q, top_k as usize, nprobe))
             .await
     }
@@ -223,7 +231,7 @@ impl DiskIndex {
         prefetch: u64,
     ) -> Result<Vec<Hit>, QdrantError> {
         let c = self.col(name)?;
-        let nprobe = self.inner.nprobe;
+        let nprobe = self.inner.nprobe.unwrap_or_else(|| auto_nprobe(c.nlist()));
         let query = query.to_string();
         self.searching(move || {
             c.search_hybrid(&dense, &query, top_k as usize, prefetch as usize, nprobe)
@@ -250,6 +258,23 @@ impl DiskIndex {
         let c = self.col(name)?;
         let ids = ids.to_vec();
         blocking(move || c.get_vectors(&ids)).await
+    }
+
+    /// Ids in key order after `after`; see [`Collection::scroll_ids`].
+    pub async fn scroll_ids(
+        &self,
+        name: &str,
+        after: Option<PointId>,
+        limit: usize,
+    ) -> Result<(Vec<PointId>, Option<PointId>), QdrantError> {
+        let c = self.col(name)?;
+        blocking(move || c.scroll_ids(after.as_ref(), limit)).await
+    }
+
+    pub async fn contains(&self, name: &str, ids: &[PointId]) -> Result<Vec<bool>, QdrantError> {
+        let c = self.col(name)?;
+        let ids = ids.to_vec();
+        blocking(move || c.contains(&ids)).await
     }
 
     pub async fn set_payloads(

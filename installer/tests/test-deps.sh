@@ -15,4 +15,5 @@ case "$msg" in *"unknown service: redis (available: qdrant llm kiwix sausagewiki
 check "unknown_service_message" "$r" "yes"
 check "maps_pulls_fetch" "$(deps_order maps)" "fetch maps"
 check "comma_list" "$(deps_order "kiwix,core")" "qdrant kiwix core"
+check "disk_core_alone" "$(INDEX=disk deps_order core)" "core"
 finish

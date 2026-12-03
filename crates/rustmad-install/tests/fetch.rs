@@ -20,6 +20,8 @@ fn sample(mode: Mode, components: &[&str]) -> Answers {
             user: "rustmad".into(),
         }),
         components: components.iter().map(|s| s.to_string()).collect(),
+        index: rustmad_install::answers::IndexChoice::Disk,
+        qdrant_url: None,
     }
 }
 

@@ -33,7 +33,7 @@ reset() { /bin/rm -rf "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUST
 shares_n() { if [ -f "$RUSTMAD_STATE_DIR/shares" ]; then grep -c nullfs "$RUSTMAD_STATE_DIR/shares"; else echo 0; fi; }
 conf() { sed -n "s/^$1 = \"\\(.*\\)\"\$/\\1/p" "$RUSTMAD_CONFIG"; }
 
-$I --yes --backend=mock --services=kiwix,sausagewiki,core --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+$I --yes --backend=mock --index=qdrant --services=kiwix,sausagewiki,core --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
 check "full_install_exit" "$?" "0"
 check "create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-qdrant rustmad-kiwix rustmad-sausagewiki rustmad-core "
 check "provision_order" "$(cut -d' ' -f1 "$PROV" | tr '\n' ' ')" "qdrant kiwix sausagewiki rustmad-core proxy "
@@ -86,7 +86,7 @@ check "remove_unmounts" "$(grep -c '^umount ' "$TMP/mount.log")" "1"
 reset
 mkdir -p "$RUSTMAD_MOCK_DIR/root/qdrant"
 echo running > "$RUSTMAD_MOCK_DIR/qdrant"
-$I --yes --backend=mock --services=core --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+$I --yes --backend=mock --index=qdrant --services=core --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
 check "reuse_existing_not_created" "$(grep -c '^backend_create rustmad-qdrant' "$RUSTMAD_MOCK_LOG")" "0"
 check "reuse_existing_not_provisioned" "$(grep -c '^qdrant ' "$PROV")" "0"
 check "reuse_existing_url" "$(conf qdrant_url)" "http://$(backend_addr qdrant):6333"
@@ -134,7 +134,7 @@ reset
 fake_addr_dir=$RUSTMAD_MOCK_DIR/addr
 $I --yes --backend=mock --services=qdrant > /dev/null 2>&1
 echo '1.2.3.4;w /etc/x' > "$fake_addr_dir/rustmad-qdrant"
-$I --yes --backend=mock --services=core --provider-url=http://10.9.9.9:11434 > /dev/null 2>&1
+$I --yes --backend=mock --index=qdrant --services=core --provider-url=http://10.9.9.9:11434 > /dev/null 2>&1
 check "bad_addr_refused" "$?" "1"
 $I --yes --backend=mock --services= > /dev/null 2>&1
 check "empty_selection_exit_2" "$?" "2"
@@ -169,7 +169,7 @@ reset
 fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log'
 MQTT_PASSWORD=mq-secret $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
 check "maps_install_exit" "$?" "0"
-check "maps_create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-qdrant rustmad-core rustmad-fetch rustmad-maps "
+check "maps_create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-fetch rustmad-maps "
 check "fetch_uid" "$(grep -c '^rustmad-fetch .*UID=8090$' "$PROV")" "1"
 check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090$' "$PROV")" "1"
 check "fetch_started" "$(grep -c 'service rustmad_fetch start' "$TMP/jexec.log")" "1"

@@ -15,8 +15,8 @@ fn run(input: &str, flags: &[&str]) -> (rustmad_install::answers::Answers, Strin
 #[test]
 fn asks_language_first_then_uses_it() {
     // 1 = English; 2 = local; then Enter for every default; n = no wiki;
-    // Enter = no MQTT broker (no components).
-    let (a, out) = run("1\n2\n\n\n\n\nn\n\n", &["--dir=/tmp/rm"]);
+    // Enter = no MQTT broker (no components); Enter = disk index.
+    let (a, out) = run("1\n2\n\n\n\n\nn\n\n\n", &["--dir=/tmp/rm"]);
     assert!(a.mqtt.is_none() && a.components.is_empty());
     assert_eq!(a.lang, "en");
     assert_eq!(a.mode, Mode::Local);
@@ -46,6 +46,7 @@ fn flags_skip_questions() {
             "--no-wiki",
             "--no-assistant",
             "--no-components",
+            "--index=disk",
         ],
     );
     assert_eq!(
@@ -58,7 +59,7 @@ fn flags_skip_questions() {
 #[test]
 fn bad_choice_is_asked_again() {
     let (a, out) = run(
-        "9\nx\n1\n",
+        "9\nx\n1\n\n",
         &[
             "--mode=docker",
             "--dir=/x",
@@ -77,7 +78,7 @@ fn bad_choice_is_asked_again() {
 #[test]
 fn asks_broker_then_maps() {
     let (a, out) = run(
-        "10.10.0.5\n\nbob\n\n",
+        "10.10.0.5\n\nbob\n\n\n",
         &[
             "--lang=en",
             "--mode=docker",

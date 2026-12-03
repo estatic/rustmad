@@ -23,6 +23,8 @@ fn sample(mode: Mode) -> Answers {
             user: "rustmad".into(),
         }),
         components: vec!["maps".into()],
+        index: rustmad_install::answers::IndexChoice::Disk,
+        qdrant_url: None,
     }
 }
 

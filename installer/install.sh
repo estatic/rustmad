@@ -9,6 +9,7 @@
 #        --mqtt-host=HOST — MQTT broker for components ([mqtt] in rustmad.toml);
 #        --mqtt-jail=JAIL — Mosquitto broker jail: create the rustmad account without a question
 #        --searxng-url=URL — web search: SearXNG ([web] in rustmad.toml); off — turn off
+#        --index=disk|qdrant — search index; a change on an existing core starts a migration
 # Secrets only from the environment or a dialog: ZEROCLAW_TOKEN, MQTT_PASSWORD, the Sylve password (RUSTMAD_SYLVE_PASS_FILE).
 # Exit codes: 0 — success; 1 — error; 2 — argument error; 3 — refused to protect data.
 set -u
@@ -38,6 +39,7 @@ opt_provider_model=""
 opt_zeroclaw_url=""
 opt_mqtt_host=""
 opt_mqtt_jail=""
+opt_index=""
 opt_reuse=1
 UI_YES=0
 for a; do
@@ -52,6 +54,7 @@ for a; do
         --mqtt-host=*) opt_mqtt_host=${a#*=} ;;
         --searxng-url=*) WEB_URL=${a#*=}; export WEB_URL ;;
         --mqtt-jail=*) opt_mqtt_jail=${a#*=} ;;
+        --index=*) opt_index=${a#*=} ;;
         --lang=*) UI_LANG=${a#*=}; export UI_LANG ;;
         --yes) UI_YES=1 ;;
         --no-reuse) opt_reuse=0 ;;
@@ -62,6 +65,7 @@ for a; do
 done
 export UI_YES
 [ -z "$opt_mqtt_jail" ] || [ -n "$opt_mqtt_host" ] || die 2 "--mqtt-jail needs --mqtt-host"
+case $opt_index in "" | disk | qdrant) ;; *) die 2 "--index: disk or qdrant, not $opt_index" ;; esac
 
 # Privilege prefix for the provision.sh templates (like as_root).
 if [ -n "${RUSTMAD_AS_ROOT+x}" ]; then
@@ -216,6 +220,95 @@ unshare_library() {
     rm -f "$_lines"
 }
 
+# The core config inside the core environment (the core template installs it there).
+LIVE_CONF=/usr/local/etc/rustmad/rustmad.toml
+
+# _conf_index <file> — [index] backend of a config on this host; no [index] backend — qdrant
+# (the core default). No file — exit 1.
+_conf_index() {
+    [ -n "$1" ] && [ -f "$1" ] || return 1
+    _b=$(sed -n '/^\[index\]$/,/^\[/s/^backend = "\(.*\)"$/\1/p' "$1")
+    echo "${_b:-qdrant}"
+}
+
+# core_running — the core environment when it runs; "" otherwise.
+core_running() {
+    _ce=$(find_existing core) || exit 1
+    [ -n "$_ce" ] && [ "$(backend_status "$_ce")" = running ] && echo "$_ce"
+    return 0
+}
+
+# _live_index <env> — [index] backend of the config inside the core jail. Read inside the jail
+# (jexec): a link in the jail resolves in the jail and cannot reach a host file.
+_live_index() {
+    # shellcheck disable=SC2016 # the inner sh expands $1 and $b
+    backend_exec "$1" sh -c '[ -f "$1" ] || exit 3; b=$(sed -n "/^\[index\]\$/,/^\[/s/^backend = \"\(.*\)\"\$/\1/p" "$1"); echo "${b:-qdrant}"' _ "$LIVE_CONF"
+}
+
+# current_index — index of the installed core (the config in the running core jail, else the
+# master copy); "" — none.
+current_index() {
+    _ce=$(core_running) || exit 1
+    if [ -n "$_ce" ]; then
+        _i=$(_live_index "$_ce") || _i=""
+        [ -n "$_i" ] && { echo "$_i"; return 0; }
+    fi
+    _conf_index "$CONF" || true
+}
+
+# choose_index — INDEX from --index, else (with --yes) the current one or disk, else a dialog.
+choose_index() {
+    CUR_INDEX=$(current_index) || exit 1
+    if [ -n "$opt_index" ]; then
+        INDEX=$opt_index
+    elif [ "$UI_YES" = 1 ]; then
+        INDEX=${CUR_INDEX:-disk}
+    else
+        INDEX=$(ui_menu "Search index:" "${CUR_INDEX:-disk}" \
+            disk "on disk: low memory, slower search (default)" \
+            qdrant "Qdrant: fast search, needs several GB of RAM") || die 1 "cancelled"
+    fi
+    export INDEX
+}
+
+# _set_qdrant_url <env> <url> — replace qdrant_url in the config inside the core jail, in place
+# (owner and mode stay). Runs inside the jail: a link cannot redirect the write to the host.
+_set_qdrant_url() {
+    # shellcheck disable=SC2016 # the inner sh expands $1 and $2
+    backend_exec "$1" sh -c 'sed "s|^qdrant_url = .*|qdrant_url = \"$2\"|" "$1" > "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"' _ "$LIVE_CONF" "$2"
+}
+
+# start_migration <core env> — move the index of a running core to $INDEX, detached: a migration
+# of millions of points takes days. migrate-index --switch writes [index] backend only after the
+# quality gate passes; then the core restarts. Log: /var/db/rustmad/migrate.log in the core jail.
+start_migration() {
+    case $INDEX in
+        disk) _dir=--from-qdrant ;;
+        qdrant)
+            _dir=--to-qdrant
+            _qu=http://${ADDR_qdrant:?}:6333
+            _set_qdrant_url "$1" "$_qu"
+            # The master copy is the user's own file on this host.
+            if [ -f "$CONF" ]; then
+                sed "s|^qdrant_url = .*|qdrant_url = \"$_qu\"|" "$CONF" > "$CONF.new" && cat "$CONF.new" > "$CONF" && rm -f "$CONF.new"
+            fi
+            ;;
+    esac
+    _m="su -m rustmad -c 'rustmad-core migrate-index $_dir --switch $LIVE_CONF'"
+    if [ "$INDEX" = qdrant ]; then
+        # The core on the disk index holds its redb databases open (one process each): stop
+        # it for the migration; it starts on Qdrant after a switch, else on the disk index.
+        _m="service rustmad stop; $_m; service rustmad start"
+    else
+        # The core keeps serving from Qdrant meanwhile; restart after the switch.
+        _m="$_m && service rustmad restart"
+    fi
+    backend_exec "$1" daemon -o /var/db/rustmad/migrate.log sh -c "$_m"
+    REPORT="$REPORT$(printf '%-12s migration started (%s -> %s); log /var/db/rustmad/migrate.log in %s' index "$CUR_INDEX" "$INDEX" "$1")
+"
+    MIGRATING=1
+}
+
 do_status() {
     for _s in $SERVICES; do
         _n=$(find_existing "$_s") || exit 1
@@ -228,6 +321,8 @@ do_status() {
             printf '%-12s %-20s %-8s %s\n' "$_s" "$_n" "$_st" "$_a"
         fi
     done
+    _i=$(current_index) || exit 1
+    printf '%-12s %s\n' index "${_i:-none}"
 }
 
 do_remove() {
@@ -259,7 +354,7 @@ do_install() {
         _sel=$arg
     else
         _sel=$(ui_checklist "Select services:" \
-            qdrant "vector database (the core needs it)" on \
+            qdrant "vector database (only for the Qdrant search index)" off \
             kiwix "Kiwix: ZIM reading" on \
             sausagewiki "wiki" on \
             core "rustmad-core + nginx" on \
@@ -268,6 +363,11 @@ do_install() {
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
     [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "no service selected"
+    INDEX=""
+    MIGRATING=0
+    case " $(printf '%s' "$_sel" | tr ',' ' ') " in
+        *" core "*) choose_index ;;
+    esac
     _order=$(deps_order "$_sel") || exit 2
     # Components need the user's existing MQTT broker: refuse before any jail is created.
     case " $_order " in
@@ -311,20 +411,42 @@ do_install() {
         case $_s in
             qdrant | llm | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
             sausagewiki) [ "$_new" = 1 ] && provision sausagewiki WIKI_ADDR="$_addr" ;;
-            core) [ "$_new" = 1 ] && install_core ;;
+            core)
+                if [ "$_new" = 1 ]; then
+                    install_core
+                elif [ -n "$CUR_INDEX" ] && [ "$INDEX" != "$CUR_INDEX" ]; then
+                    start_migration "$ENV_NAME"
+                fi
+                ;;
             fetch) [ "$_new" = 1 ] && install_fetch ;;
             maps) [ "$_new" = 1 ] && install_maps ;;
         esac
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
     done
+    if [ -n "$INDEX" ] && [ "$MIGRATING" = 0 ]; then
+        REPORT="$REPORT$(printf '%-12s %s' index "$INDEX")
+"
+    fi
+    if [ "$INDEX" = disk ]; then
+        _qe=$(find_existing qdrant) || exit 1
+        [ -n "$_qe" ] && REPORT="$REPORT$(printf '%-12s %-20s unused (index = disk); remove with: install.sh remove qdrant' qdrant "$_qe")
+"
+    fi
     report
 }
 
 # install_core — rustmad.toml (master copy for the user, 600), the core, nginx, the shared library.
 # shellcheck disable=SC2034 # config_write (lib/config.sh) reads the address variables
 install_core() {
-    QDRANT_URL=http://${ADDR_qdrant:?}:6333
+    # The config needs qdrant_url also with the disk index (unused then).
+    if [ -n "${ADDR_qdrant:-}" ]; then
+        QDRANT_URL=http://$ADDR_qdrant:6333
+    else
+        QDRANT_URL=$(_toml_get "$CONF" qdrant_url)
+        QDRANT_URL=${QDRANT_URL:-http://localhost:6333}
+    fi
+    INDEX_BACKEND=$INDEX
     KIWIX_URL=""
     WIKI_URL=""
     _kv=$(find_existing kiwix) || exit 1

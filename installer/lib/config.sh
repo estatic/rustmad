@@ -26,6 +26,7 @@ _keep_or_new() {
 # EMBED_MODEL, ZEROCLAW_URL, ZEROCLAW_TOKEN, BACKEND, MQTT_HOST, MQTT_PORT, MQTT_PASSWORD, WEB_URL.
 # Empty optional ones are not written. No MQTT_HOST — no [mqtt] section (components without the bus).
 # WEB_URL — SearXNG address ([web] searxng_url); empty — the previous one from the file; off — no section.
+# INDEX_BACKEND — search index ([index] backend: disk, qdrant); empty — the previous one, else qdrant.
 # UI_LANG — application language ([ui] lang: en, ru, pl, de); empty — the previous one from the file, else en.
 config_write() {
     [ -n "${QDRANT_URL:-}" ] || die 2 "config: QDRANT_URL is required"
@@ -45,6 +46,12 @@ config_write() {
         *) die 2 "config: language $_lang is not supported (en, ru, pl, de)" ;;
     esac
     [ "$_web" = off ] && _web=""
+    _index=${INDEX_BACKEND:-$(_toml_sec_get "$1" index backend)}
+    _index=${_index:-qdrant}
+    case $_index in
+        disk | qdrant) ;;
+        *) die 2 "config: index $_index is not supported (disk, qdrant)" ;;
+    esac
     printf '%s' "$_web" | grep -q '["\\]' && die 2 "config: a quote or backslash in WEB_URL"
     (
         umask 077
@@ -70,6 +77,10 @@ config_write() {
             echo
             echo "[ui]"
             echo "lang = \"$_lang\""
+            echo
+            echo "[index]"
+            echo "backend = \"$_index\""
+            echo 'dir = "/var/db/rustmad/index"'
             echo
             echo "[deploy]"
             echo "backend = \"${BACKEND:-sylve}\""

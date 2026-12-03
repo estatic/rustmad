@@ -1,6 +1,6 @@
 //! `rustmad.toml` for Docker Compose and local services.
 
-use crate::answers::{Answers, Mode};
+use crate::answers::{Answers, IndexChoice, Mode};
 
 /// 64 hex characters from two random UUIDs.
 pub fn new_token() -> String {
@@ -31,6 +31,55 @@ pub fn data_dir(a: &Answers) -> String {
         Mode::Docker => "/var/db/rustmad".into(),
         _ => a.dir.join("data").display().to_string(),
     }
+}
+
+fn prev_index(previous: Option<&str>) -> Option<IndexChoice> {
+    let v: toml::Value = toml::from_str(previous?).ok()?;
+    IndexChoice::parse(v.get("index")?.get("backend")?.as_str()?).ok()
+}
+
+/// The previous config has another `[index] backend` than the answer: `(from, to)`.
+/// The written config keeps `from`; `migrate-index` switches after its quality gate.
+pub fn index_change(a: &Answers, previous: Option<&str>) -> Option<(IndexChoice, IndexChoice)> {
+    let from = prev_index(previous)?;
+    (from != a.index).then_some((from, a.index))
+}
+
+/// Commands that move the index from `from` to `to` (shown, not run: a migration of
+/// millions of points takes hours to days).
+pub fn index_steps(a: &Answers, from: IndexChoice, to: IndexChoice) -> Vec<String> {
+    let dir = match (from, to) {
+        (IndexChoice::Qdrant, IndexChoice::Disk) => "--from-qdrant",
+        (IndexChoice::Disk, IndexChoice::Qdrant) => "--to-qdrant",
+        _ => return Vec::new(),
+    };
+    let cfg = a.dir.join("rustmad.toml").display().to_string();
+    let mut v = Vec::new();
+    match a.mode {
+        Mode::Docker => {
+            if to == IndexChoice::Qdrant {
+                v.push("docker compose up -d qdrant".to_string());
+                // The core holds the disk index open (one process per redb database).
+                v.push("docker compose stop core".to_string());
+            }
+            v.push(format!(
+                "docker compose run --rm core rustmad-core migrate-index {dir} /usr/local/etc/rustmad/rustmad.toml"
+            ));
+            v.push(format!(
+                "{cfg}: [index] backend = \"{}\" (the container mounts it read-only)",
+                to.as_str()
+            ));
+            v.push("docker compose up -d".to_string());
+        }
+        _ => {
+            if to == IndexChoice::Qdrant {
+                v.push("stop the rustmad core service".to_string());
+            }
+            v.push(format!("rustmad-core migrate-index {dir} --switch {cfg}"));
+            v.push("start (or restart) the rustmad core service".to_string());
+        }
+    }
+    v
 }
 
 /// Renders `rustmad.toml`. `previous` — the current file: its tokens are kept.
@@ -78,8 +127,16 @@ pub fn render_config_with(
         "library_dir = {}\n\n",
         q(&format!("{data}/library"))
     ));
-    // The disk index is used; qdrant_url is required by the config but unused.
-    out.push_str("qdrant_url = \"http://localhost:6333\"\n");
+    // The config needs qdrant_url also with the disk index (unused then).
+    let qdrant = match (a.index, a.mode) {
+        (IndexChoice::Qdrant, Mode::Docker) => "http://qdrant:6333".to_string(),
+        (IndexChoice::Qdrant, _) => a
+            .qdrant_url
+            .clone()
+            .unwrap_or_else(|| crate::answers::DEFAULT_QDRANT_URL.into()),
+        _ => crate::answers::DEFAULT_QDRANT_URL.into(),
+    };
+    out.push_str(&format!("qdrant_url = {}\n", q(&qdrant)));
     out.push_str(&format!("kiwix_url = {}\n", q(host[0])));
     if a.wiki {
         out.push_str(&format!("wiki_url = {}\n", q(host[1])));
@@ -109,7 +166,9 @@ pub fn render_config_with(
         _ => a.repo.join("themes").display().to_string(),
     };
     out.push_str(&format!("themes_dir = {}\n\n", q(&themes)));
-    out.push_str("[index]\nbackend = \"disk\"\n");
+    // A change of the index keeps the old backend until the migration switches it.
+    let backend = prev_index(previous).unwrap_or(a.index);
+    out.push_str(&format!("[index]\nbackend = {}\n", q(backend.as_str())));
     out.push_str(&format!("dir = {}\n", q(&format!("{data}/index"))));
     if let Some(m) = &a.mqtt {
         let password = mqtt_password.map(str::to_string).unwrap_or_else(|| {

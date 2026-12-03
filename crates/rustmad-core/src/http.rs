@@ -300,6 +300,13 @@ impl AppState {
         self.web.as_ref()
     }
 
+    /// The search index target (`index` — disk, `qdrant`) of the service list.
+    pub fn index_target(&self) -> Option<&ServiceTarget> {
+        self.services
+            .iter()
+            .find(|t| t.name == "index" || t.name == "qdrant")
+    }
+
     pub fn with_services(mut self, targets: Vec<ServiceTarget>) -> Self {
         self.services = Arc::new(targets);
         self

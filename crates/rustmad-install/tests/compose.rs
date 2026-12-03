@@ -15,6 +15,8 @@ fn sample() -> Answers {
         repo: "/src/rustmad".into(),
         mqtt: None,
         components: vec![],
+        index: rustmad_install::answers::IndexChoice::Disk,
+        qdrant_url: None,
     }
 }
 

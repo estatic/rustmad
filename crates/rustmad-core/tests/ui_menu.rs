@@ -514,3 +514,43 @@ async fn status_page_has_background_tasks() {
         "no progress bar"
     );
 }
+
+/// The settings page shows the search index (read only) and how to change it.
+#[tokio::test]
+async fn settings_show_the_index() {
+    use rustmad_core::services::ServiceTarget;
+    for (target, want) in [
+        (
+            ServiceTarget::new("index", "file:///var/db/rustmad/index", ""),
+            "<p id=\"index-backend\">On disk</p>",
+        ),
+        (
+            ServiceTarget::new("qdrant", "http://user:pw@q.home:6333", "/healthz"),
+            "<p id=\"index-backend\">Qdrant</p>",
+        ),
+    ] {
+        let cfg = ProviderCfg {
+            base_url: "http://127.0.0.1:1".into(),
+            model: "llm".into(),
+            api_key: None,
+        };
+        let search = SearchService::new(
+            QdrantClient::new("http://127.0.0.1:1"),
+            Embedder::new(&cfg, "nomic-embed-text"),
+        );
+        let state = AppState::new(Arc::new(search))
+            .with_lang(rustmad_core::i18n::Lang::En)
+            .with_services(vec![target]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
+        let (_, html) = get(&format!("http://{addr}/ui/settings"), None).await;
+        assert!(html.contains("<legend>Search index</legend>"), "{html}");
+        assert!(html.contains(want), "{want}\n{html}");
+        assert!(html.contains("--index=disk"), "{html}");
+        // The shell is public: no addresses or paths.
+        for secret in ["/var/db/rustmad/index", "q.home", "pw@"] {
+            assert!(!html.contains(secret), "{secret} leaked\n{html}");
+        }
+    }
+}

@@ -100,6 +100,10 @@ t089 = "Agent"
 t090 = "Assistant"
 t091 = "Navigator"
 t092 = "Assistant: the library. Navigator: routes and places. Alt+N switches."
+t093 = "Search index"
+t094 = "On disk"
+t095 = "Qdrant"
+t096 = "Change: run the installer with --index=disk or --index=qdrant. The index moves without re-indexing."
 
 [js]
 t001 = "Error:"

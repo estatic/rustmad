@@ -1,10 +1,13 @@
 //! `compose.yaml` and `.env` for Docker Compose.
 //! Secrets go only to `.env` (mode 600); `compose.yaml` holds none.
 
-use crate::answers::Answers;
+use crate::answers::{Answers, IndexChoice};
 
 /// Kiwix image (official, with kiwix-serve and kiwix-manage).
 pub const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-tools:3.7.0";
+
+/// Qdrant image: the version that runs on the FreeBSD host (aaaei, 2026-12-03).
+pub const QDRANT_IMAGE: &str = "qdrant/qdrant:v1.19.1";
 
 fn token(cfg: &toml::Value, key: &str) -> String {
     cfg.get(key)
@@ -61,6 +64,18 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     } else {
         "      - ./components.toml:/usr/local/etc/rustmad/components.toml:ro\n"
     };
+    // Qdrant runs when it is chosen or still in use (a change waits for the migration).
+    let qdrant = a.index == IndexChoice::Qdrant
+        || cfg
+            .get("index")
+            .and_then(|i| i.get("backend"))
+            .and_then(|b| b.as_str())
+            == Some("qdrant");
+    let depends = if qdrant {
+        "    depends_on:\n      - qdrant\n"
+    } else {
+        ""
+    };
     let mut c = String::new();
     c.push_str("# rustmad — written by rustmad-install. Start: docker compose up -d --build\n");
     c.push_str("name: rustmad\n\nservices:\n");
@@ -75,7 +90,7 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     volumes:
       - ./rustmad.toml:/usr/local/etc/rustmad/rustmad.toml:ro
       - core-data:/var/db/rustmad
-{registry}{hosts}
+{registry}{depends}{hosts}
   kiwix:
     image: {KIWIX_IMAGE}
     restart: unless-stopped
@@ -89,6 +104,17 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
       - {repo}/deploy/kiwix/freebsd/kiwix-sync.sh:/rustmad/kiwix-sync.sh:ro
 "
     ));
+    if qdrant {
+        c.push_str(&format!(
+            "
+  qdrant:
+    image: {QDRANT_IMAGE}
+    restart: unless-stopped
+    volumes:
+      - qdrant-data:/qdrant/storage
+"
+        ));
+    }
     if a.wiki {
         c.push_str(&format!(
             "
@@ -152,6 +178,9 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
         ));
     }
     c.push_str("\nvolumes:\n  core-data:\n  kiwix-data:\n");
+    if qdrant {
+        c.push_str("  qdrant-data:\n");
+    }
     if a.wiki {
         c.push_str("  wiki-data:\n");
     }

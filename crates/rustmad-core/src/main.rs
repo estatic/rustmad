@@ -20,9 +20,17 @@ async fn main() -> ExitCode {
             return rebuild_index(collection.as_deref(), &config).await
         }
         Ok(Command::GeoIndex { config }) => return geo_index(&config),
-        Ok(Command::MigrateIndex { collection, config }) => {
-            return migrate_index(collection.as_deref(), &config).await
-        }
+        Ok(Command::MigrateIndex {
+            direction,
+            collection,
+            switch,
+            config,
+        }) => return migrate_index(direction, collection.as_deref(), switch, &config).await,
+        Ok(Command::CheckIndex {
+            collection,
+            nprobe,
+            config,
+        }) => return check_index(collection.as_deref(), &nprobe, &config).await,
         Err(e) => {
             eprintln!("rustmad-core: {e}");
             return ExitCode::FAILURE;
@@ -319,8 +327,36 @@ async fn rebuild_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
 
 /// `migrate-index --from-qdrant`: перенос коллекций из Qdrant и проверка качества.
 /// Выход 0 — все коллекции прошли порог; 1 — нет или ошибка.
-async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode {
-    use rustmad_core::index::migrate::{check_queries, migrate, MigrateOptions};
+async fn migrate_index(
+    direction: rustmad_core::cli::Direction,
+    only: Option<&str>,
+    switch: bool,
+    config: &std::path::Path,
+) -> ExitCode {
+    use rustmad_core::index::migrate::{run_migrate, MigrateOptions};
+    let mut out = std::io::stdout();
+    match run_migrate(
+        config,
+        direction,
+        only,
+        switch,
+        &MigrateOptions::default(),
+        &mut out,
+    )
+    .await
+    {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("rustmad-core: migrate-index: {e} (повторный запуск продолжит с места сбоя)");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `check-index`: recall@10 of the disk index at several `nprobe` values (read only).
+async fn check_index(only: Option<&str>, nprobe: &[usize], config: &std::path::Path) -> ExitCode {
+    use rustmad_core::index::migrate::{check, check_queries};
     let cfg = match Config::load(config) {
         Ok(cfg) => cfg,
         Err(err) => {
@@ -335,25 +371,23 @@ async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
             return ExitCode::FAILURE;
         }
     };
-    let qdrant = rustmad_core::qdrant::QdrantClient::new(&cfg.qdrant_url);
+    let names = match only {
+        Some(n) => vec![n.to_string()],
+        None => match idx.list_collections() {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("rustmad-core: check-index: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let embedder = Embedder::new(&cfg.provider, &cfg.embed_model);
     let mut out = std::io::stdout();
-    match migrate(
-        &qdrant,
-        &idx,
-        &embedder,
-        &check_queries(),
-        only,
-        &MigrateOptions::default(),
-        &mut out,
-    )
-    .await
-    {
-        Ok(reports) if reports.iter().all(|r| r.passed) => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
-        Err(e) => {
-            eprintln!("rustmad-core: migrate-index: {e} (повторный запуск продолжит с места сбоя)");
-            ExitCode::FAILURE
+    for name in names {
+        if let Err(e) = check(&idx, &embedder, &check_queries(), &name, nprobe, &mut out).await {
+            eprintln!("rustmad-core: check-index: {e}");
+            return ExitCode::FAILURE;
         }
     }
+    ExitCode::SUCCESS
 }
