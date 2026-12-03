@@ -266,15 +266,13 @@ fn ops_shell(state: &AppState, title: &str, current: &str, shown: &[&str]) -> Ht
     let items = component_items(state);
     let mut body = OPS_BODY.replace("{HEADER}", &header(title, Some(current), &items));
     // Read only: the index changes through the installer (a migration, not a setting).
+    // The shell is public: the kind only, no address or path (a URL may hold a password).
     let index = match state.index_target() {
-        Some(t) if t.name == "index" => format!(
-            "@@ui.t089@@ {}",
-            esc(t.url.strip_prefix("file://").unwrap_or(&t.url))
-        ),
-        Some(t) => format!("@@ui.t090@@ {}", esc(&t.url)),
-        None => "—".to_string(),
+        Some(t) if t.name == "index" => "@@ui.t089@@",
+        Some(_) => "@@ui.t090@@",
+        None => "—",
     };
-    body = body.replace("{INDEX}", &index);
+    body = body.replace("{INDEX}", index);
     // Открытый режим: токен не нужен — формы токена нет, ops.js шлёт запросы без него.
     if open {
         body = body

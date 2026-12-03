@@ -499,11 +499,11 @@ async fn settings_show_the_index() {
     for (target, want) in [
         (
             ServiceTarget::new("index", "file:///var/db/rustmad/index", ""),
-            "On disk: /var/db/rustmad/index",
+            "<p id=\"index-backend\">On disk</p>",
         ),
         (
-            ServiceTarget::new("qdrant", "http://q.home:6333", "/healthz"),
-            "Qdrant: http://q.home:6333",
+            ServiceTarget::new("qdrant", "http://user:pw@q.home:6333", "/healthz"),
+            "<p id=\"index-backend\">Qdrant</p>",
         ),
     ] {
         let cfg = ProviderCfg {
@@ -525,5 +525,9 @@ async fn settings_show_the_index() {
         assert!(html.contains("<legend>Search index</legend>"), "{html}");
         assert!(html.contains(want), "{want}\n{html}");
         assert!(html.contains("--index=disk"), "{html}");
+        // The shell is public: no addresses or paths.
+        for secret in ["/var/db/rustmad/index", "q.home", "pw@"] {
+            assert!(!html.contains(secret), "{secret} leaked\n{html}");
+        }
     }
 }
