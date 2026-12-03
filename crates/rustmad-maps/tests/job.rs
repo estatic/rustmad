@@ -139,14 +139,17 @@ async fn cuts_all_leaves_with_gzip_bbox_and_zoom() {
 }
 
 #[tokio::test]
-async fn second_start_409_job_continues() {
+async fn second_start_adds_region() {
     let e = env("");
     let j = jobs(&e);
     j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
-    let again = j.start(sel(&["liechtenstein"]), &e.catalog, true);
-    assert!(matches!(again, Err(MapsError::Busy)), "{again:?}");
+    j.start(sel(&["monaco", "liechtenstein"]), &e.catalog, true)
+        .unwrap();
     assert_eq!(wait_idle(&j).await, JobState::Done);
-    assert_eq!(calls(&e.dir), ["monaco.pmtiles"]);
+    let mut c = calls(&e.dir);
+    c.sort();
+    assert_eq!(c, ["liechtenstein.pmtiles", "monaco.pmtiles"]);
+    assert_eq!(j.snapshot().gen, 1, "one job");
 }
 
 #[tokio::test]
@@ -504,5 +507,91 @@ async fn new_job_new_gen() {
     assert_eq!(
         e.fake.refs("turn"),
         ["maps:tiles:1:monaco", "maps:tiles:2:monaco"]
+    );
+}
+
+#[tokio::test]
+async fn removed_queued_region_cancelled() {
+    let e = env("");
+    e.fake
+        .hold_turns
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let j = jobs(&e);
+    j.start(sel(&["monaco", "liechtenstein"]), &e.catalog, true)
+        .unwrap();
+    // The catalog order puts liechtenstein first; wait for its turn request.
+    until(|| e.fake.refs("turn").len() == 1).await;
+    let first = e.fake.refs("turn")[0].clone();
+    assert_eq!(first, "maps:tiles:1:liechtenstein");
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    until(|| e.fake.refs("cancel") == [first.clone()]).await;
+    until(|| e.fake.refs("turn").len() == 2).await;
+    e.fake.grant_all();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert_eq!(calls(&e.dir), ["monaco.pmtiles"]);
+    assert!(!e.dir.join("tiles/liechtenstein.pmtiles").exists());
+    let ids: Vec<String> = j.snapshot().regions.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(ids, ["monaco"]);
+}
+
+#[tokio::test]
+async fn zoom_change_during_job_busy() {
+    let e = env("");
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    let mut s = sel(&["monaco"]);
+    s.max_zoom = 13;
+    assert!(matches!(
+        j.start(s, &e.catalog, true),
+        Err(MapsError::Busy)
+    ));
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn region_added_during_graph_rebuilds() {
+    let mut e = env("");
+    serve_pbf(&mut e, true);
+    let li = "http://geofabrik.test/europe/liechtenstein-latest.osm.pbf";
+    let li_body = vec![7u8; 3000];
+    {
+        let mut f = e.fake.files.lock().unwrap();
+        f.insert(
+            format!("{li}.md5"),
+            format!("{}  x\n", md5_hex(&li_body)).into_bytes(),
+        );
+        f.insert(li.into(), li_body);
+    }
+    let built: Built = Default::default();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let go_rx = Mutex::new(go_rx);
+    let b2 = built.clone();
+    let j = jobs(&e).with_graph_build(Arc::new(move |p: &[PathBuf]| {
+        let first = {
+            let mut b = b2.lock().unwrap();
+            b.push(p.to_vec());
+            b.len() == 1
+        };
+        if first {
+            go_rx.lock().unwrap().recv().unwrap();
+        }
+        Ok(())
+    }));
+    j.start(routing(&["monaco"]), &e.catalog, true).unwrap();
+    until(|| built.lock().unwrap().len() == 1).await;
+    j.start(routing(&["monaco", "liechtenstein"]), &e.catalog, true)
+        .unwrap();
+    go_tx.send(()).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    let b = built.lock().unwrap().clone();
+    assert_eq!(b.len(), 2, "{b:?}");
+    let mut last = b[1].clone();
+    last.sort();
+    assert_eq!(
+        last,
+        [
+            e.dir.join("pbf/liechtenstein.osm.pbf"),
+            e.dir.join("pbf/monaco.osm.pbf")
+        ]
     );
 }

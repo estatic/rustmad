@@ -275,11 +275,8 @@ impl AppState {
         })
     }
 
-    /// Validate and store a new selection; refused while a job runs.
+    /// Validate and store a new selection (also during a job: "Download" adds it).
     pub fn select(&self, sel: &Selection) -> Result<Estimate, MapsError> {
-        if self.jobs.snapshot().state == job::JobState::Running {
-            return Err(MapsError::Busy);
-        }
         let e = self.estimate(sel)?;
         sel.save(&self.cfg.dir)?;
         Ok(e)

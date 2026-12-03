@@ -78,6 +78,9 @@ pub struct RegionState {
     pub pbf_url: String,
     #[serde(default)]
     pub pbf_done: bool,
+    /// Taken out of the selection during the job: not cut, dropped at the end.
+    #[serde(default)]
+    pub removed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -249,37 +252,18 @@ impl Jobs {
         if !confirm {
             return Err(MapsError::Invalid("confirm the download first".into()));
         }
-        if self.is_running() {
-            return Err(MapsError::Busy);
-        }
         sel.validate(catalog)?;
         let leaves = expand(catalog, &sel.regions);
         if leaves.is_empty() {
             return Err(MapsError::Invalid("no regions selected".into()));
         }
-        let mut regions = Vec::new();
-        for id in &leaves {
-            let r = catalog.iter().find(|r| &r.id == id).expect("expanded id");
-            let file = self.tiles_dir().join(format!("{}.pmtiles", file_stem(id)));
-            let have = pmtiles_max_zoom(&file) == Some(sel.max_zoom);
-            regions.push(RegionState {
-                id: id.clone(),
-                status: if have {
-                    RegionStatus::Done
-                } else {
-                    RegionStatus::Pending
-                },
-                bytes: if have { file_len(&file) } else { 0 },
-                expected: estimate(&[r], sel.max_zoom, &self.ratio),
-                bbox: r.bbox,
-                pbf_url: r.pbf_url.replacen(
-                    "https://download.geofabrik.de/",
-                    &self.geofabrik_url,
-                    1,
-                ),
-                pbf_done: false,
-            });
+        if self.is_running() {
+            return self.merge(sel, &leaves, catalog);
         }
+        let regions: Vec<RegionState> = leaves
+            .iter()
+            .map(|id| self.region_state(id, catalog, sel.max_zoom))
+            .collect();
         let need: u64 = regions
             .iter()
             .filter(|r| r.status != RegionStatus::Done)
@@ -307,6 +291,74 @@ impl Jobs {
         }
         self.save();
         self.spawn();
+        Ok(())
+    }
+
+    fn region_state(&self, id: &str, catalog: &[Region], max_zoom: u8) -> RegionState {
+        let r = catalog.iter().find(|r| r.id == id).expect("expanded id");
+        let file = self.tiles_dir().join(format!("{}.pmtiles", file_stem(id)));
+        let have = pmtiles_max_zoom(&file) == Some(max_zoom);
+        RegionState {
+            id: id.to_string(),
+            status: if have {
+                RegionStatus::Done
+            } else {
+                RegionStatus::Pending
+            },
+            bytes: if have { file_len(&file) } else { 0 },
+            expected: estimate(&[r], max_zoom, &self.ratio),
+            bbox: r.bbox,
+            pbf_url: r
+                .pbf_url
+                .replacen("https://download.geofabrik.de/", &self.geofabrik_url, 1),
+            pbf_done: false,
+            removed: false,
+        }
+    }
+
+    /// A new selection while the job runs: new regions join the job, regions taken out
+    /// are marked `removed` (a cut still waiting in the queue is cancelled). Another
+    /// zoom → `Busy`.
+    fn merge(&self, sel: Selection, leaves: &[String], catalog: &[Region]) -> Result<(), MapsError> {
+        let mut cancel = Vec::new();
+        {
+            let mut s = self.snap.lock().unwrap();
+            if s.max_zoom != sel.max_zoom {
+                return Err(MapsError::Busy);
+            }
+            let mut added = Vec::new();
+            for id in leaves {
+                match s.regions.iter_mut().find(|r| &r.id == id) {
+                    Some(r) => r.removed = false,
+                    None => added.push(self.region_state(id, catalog, sel.max_zoom)),
+                }
+            }
+            let need: u64 = added
+                .iter()
+                .filter(|r| r.status != RegionStatus::Done)
+                .map(|r| r.expected)
+                .sum();
+            check_space(need, free_bytes(&self.dir)?)?;
+            let gen = s.gen;
+            for r in s.regions.iter_mut() {
+                if !leaves.contains(&r.id) && !r.removed {
+                    r.removed = true;
+                    let tref = format!("maps:tiles:{gen}:{}", file_stem(&r.id));
+                    if r.status == RegionStatus::Running
+                        && self.fetch.state(&tref).as_deref() == Some("queued")
+                    {
+                        cancel.push(tref);
+                    }
+                }
+            }
+            s.regions.extend(added);
+            s.routing = sel.routing;
+        }
+        sel.save(&self.dir)?;
+        self.save();
+        for r in cancel {
+            let _ = self.fetch.send(json!({"op": "cancel", "ref": r}));
+        }
         Ok(())
     }
 
@@ -349,34 +401,49 @@ impl Jobs {
         }
     }
 
+    /// Tiles, then road data and the graph; again while the selection grows.
     async fn run(self: Arc<Self>) {
         let started = Instant::now();
         let max_zoom = self.snapshot().max_zoom;
         loop {
-            let next = {
-                let mut s = self.snap.lock().unwrap();
-                let i = s
-                    .regions
-                    .iter()
-                    .position(|r| r.status == RegionStatus::Pending);
-                if let Some(i) = i {
-                    s.regions[i].status = RegionStatus::Running;
+            loop {
+                let next = {
+                    let mut s = self.snap.lock().unwrap();
+                    let i = s
+                        .regions
+                        .iter()
+                        .position(|r| r.status == RegionStatus::Pending && !r.removed);
+                    if let Some(i) = i {
+                        s.regions[i].status = RegionStatus::Running;
+                        s.phase = "tiles".into();
+                    }
+                    i.map(|i| s.regions[i].clone())
+                };
+                self.save();
+                let Some(region) = next else { break };
+                if let Err(reason) = self.cut(&region, max_zoom, started).await {
+                    if self.is_removed(&region.id) {
+                        continue;
+                    }
+                    self.fail(&region.id, reason);
+                    return;
                 }
-                i.map(|i| s.regions[i].clone())
-            };
-            self.save();
-            let Some(region) = next else { break };
-            if let Err(reason) = self.cut(&region, max_zoom, started).await {
-                self.fail(&region.id, reason);
-                return;
+            }
+            if self.snapshot().routing {
+                if let Err((region, reason)) = self.routing_phases().await {
+                    self.fail(&region, reason);
+                    return;
+                }
+            }
+            if !self.has_work() {
+                break;
             }
         }
-        if self.snapshot().routing {
-            if let Err((region, reason)) = self.routing_phases().await {
-                self.fail(&region, reason);
-                return;
-            }
-        }
+        self.snap
+            .lock()
+            .unwrap()
+            .regions
+            .retain(|r| !r.removed);
         self.remove_deselected();
         self.tiles.reload(&self.dir).await;
         {
@@ -390,6 +457,21 @@ impl Jobs {
         self.save();
         let p = self.snapshot().progress;
         self.sink.publish("done", json!(p));
+    }
+
+    fn is_removed(&self, id: &str) -> bool {
+        self.snapshot()
+            .regions
+            .iter()
+            .any(|r| r.id == id && r.removed)
+    }
+
+    /// Regions added during the job still need tiles or road data.
+    fn has_work(&self) -> bool {
+        let s = self.snapshot();
+        s.regions.iter().filter(|r| !r.removed).any(|r| {
+            r.status == RegionStatus::Pending || (s.routing && !r.pbf_done)
+        })
     }
 
     fn fail(&self, region: &str, reason: String) {
@@ -514,8 +596,13 @@ impl Jobs {
     async fn routing_phases(self: &Arc<Self>) -> Result<(), (String, String)> {
         self.set_phase("pbf");
         let gen = self.snapshot().gen;
-        let regions = self.snapshot().regions;
-        for r in regions.iter().filter(|r| !r.pbf_done) {
+        while let Some(r) = self
+            .snapshot()
+            .regions
+            .into_iter()
+            .find(|r| !r.pbf_done && !r.removed)
+        {
+            let r = &r;
             self.fetch_pbf(r, gen)
                 .await
                 .map_err(|e| (r.id.clone(), e))?;
@@ -532,9 +619,19 @@ impl Jobs {
             self.save();
         }
         self.set_phase("graph");
-        let paths: Vec<PathBuf> = regions.iter().map(|r| self.pbf_path(&r.id)).collect();
-        if let Some(f) = &self.graph_build {
-            return f(&paths).map_err(|e| ("graph".to_string(), e));
+        let paths: Vec<PathBuf> = self
+            .snapshot()
+            .regions
+            .iter()
+            .filter(|r| !r.removed)
+            .map(|r| self.pbf_path(&r.id))
+            .collect();
+        if let Some(f) = self.graph_build.clone() {
+            let p = paths.clone();
+            return tokio::task::spawn_blocking(move || f(&p))
+                .await
+                .map_err(|e| ("graph".to_string(), e.to_string()))?
+                .map_err(|e| ("graph".to_string(), e));
         }
         let me = self.clone();
         let started = Instant::now();

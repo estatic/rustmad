@@ -71,7 +71,7 @@ async fn download_without_confirm_400() {
 }
 
 #[tokio::test]
-async fn selection_put_while_running_409() {
+async fn selection_during_job_adds_zoom_change_409() {
     let s = serve(true).await;
     s.send(
         "PUT",
@@ -83,18 +83,37 @@ async fn selection_put_while_running_409() {
         .send("POST", "/api/download", json!({"confirm": true}))
         .await;
     assert_eq!(r.status(), 202);
-    let busy = s
+    let add = s
         .send(
             "PUT",
             "/api/selection",
-            json!({"regions": ["liechtenstein"], "max_zoom": 12}),
+            json!({"regions": ["monaco", "liechtenstein"], "max_zoom": 12}),
         )
         .await;
-    assert_eq!(busy.status(), 409);
+    assert_eq!(add.status(), 200);
     let again = s
         .send("POST", "/api/download", json!({"confirm": true}))
         .await;
-    assert_eq!(again.status(), 409);
+    assert_eq!(again.status(), 202);
+    let ids: Vec<String> = s
+        .state
+        .jobs
+        .snapshot()
+        .regions
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ids, ["monaco", "liechtenstein"]);
+    s.send(
+        "PUT",
+        "/api/selection",
+        json!({"regions": ["monaco"], "max_zoom": 13}),
+    )
+    .await;
+    let zoom = s
+        .send("POST", "/api/download", json!({"confirm": true}))
+        .await;
+    assert_eq!(zoom.status(), 409);
 }
 
 #[tokio::test]
