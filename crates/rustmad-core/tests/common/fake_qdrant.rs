@@ -224,9 +224,22 @@ async fn retrieve(
         .unwrap()
         .iter()
         .filter_map(|id| {
-            col.points
-                .get(&key(id))
-                .map(|(_, p)| json!({"id": id, "payload": p}))
+            col.points.get(&key(id)).map(|(v, p)| {
+                let mut out = json!({"id": id, "payload": p});
+                match &body["with_vector"] {
+                    Value::Bool(true) => out["vector"] = v.clone(),
+                    Value::Array(names) => {
+                        let named: serde_json::Map<String, Value> = names
+                            .iter()
+                            .filter_map(|n| n.as_str())
+                            .map(|n| (n.to_string(), v[n].clone()))
+                            .collect();
+                        out["vector"] = Value::Object(named);
+                    }
+                    _ => {}
+                }
+                out
+            })
         })
         .collect();
     ok(json!(found))

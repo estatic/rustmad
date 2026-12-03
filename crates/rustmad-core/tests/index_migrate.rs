@@ -350,3 +350,133 @@ async fn check_index_reports_recall_per_nprobe() -> Result<(), QdrantError> {
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
 }
+
+/// After a migration: 30 new points in Qdrant (ids N+1..=N+30), points 1..=20 deleted.
+async fn change_source(client: &QdrantClient) -> Result<(), QdrantError> {
+    let pts: Vec<Point> = (1..=30u64)
+        .map(|i| {
+            let text = format!("new {i}");
+            Point {
+                id: PointId::Num(N + i),
+                vector: rand_vec(90_000 + i * 7919),
+                payload: json!({"type": "chunk", "text": text, "sources": []}),
+                sparse: Some(lexical::doc_vector(&text, &[])),
+            }
+        })
+        .collect();
+    client.upsert("library", pts).await?;
+    let gone: Vec<PointId> = (1..=20u64).map(PointId::Num).collect();
+    client.delete_points("library", &gone).await
+}
+
+async fn assert_caught_up(disk: &DiskIndex) -> Result<(), QdrantError> {
+    assert_eq!(disk.count("library").await?, N + 10);
+    let new_ids: Vec<PointId> = (1..=30u64).map(|i| PointId::Num(N + i)).collect();
+    let got = disk.get_points("library", &new_ids).await?;
+    assert_eq!(got.len(), 30);
+    for (i, p) in got.iter().enumerate() {
+        assert_eq!(p.payload["text"], format!("new {}", i + 1));
+    }
+    let gone: Vec<PointId> = (1..=20u64).map(PointId::Num).collect();
+    assert!(disk.get_points("library", &gone).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn migrate_catch_up_adds_and_removes() -> Result<(), QdrantError> {
+    let e = env().await;
+    let d = tmp("catchup");
+    let disk = DiskIndex::open(d.clone(), Some(16))?;
+    let client = QdrantClient::new(&e.q.uri());
+    let opts = MigrateOptions {
+        batch: 100,
+        ..MigrateOptions::default()
+    };
+    let lib = Some("library");
+    migrate(
+        &client,
+        &disk,
+        &e.embedder,
+        &e.queries,
+        lib,
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    change_source(&client).await?;
+    let mut out = Vec::new();
+    let r = migrate(
+        &client,
+        &disk,
+        &e.embedder,
+        &e.queries,
+        lib,
+        &opts,
+        &mut out,
+    )
+    .await?;
+    assert_eq!((r[0].added, r[0].removed), (30, 20), "{r:?}");
+    assert!(r[0].passed, "{r:?}");
+    assert_caught_up(&disk).await?;
+    assert!(String::from_utf8(out).unwrap().contains("+30"));
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}
+
+#[tokio::test]
+async fn migrate_catch_up_resumes() -> Result<(), QdrantError> {
+    let e = env().await;
+    let d = tmp("catchup-resume");
+    let disk = DiskIndex::open(d.clone(), Some(16))?;
+    let client = QdrantClient::new(&e.q.uri());
+    let lib = Some("library");
+    let opts = MigrateOptions {
+        batch: 100,
+        ..MigrateOptions::default()
+    };
+    migrate(
+        &client,
+        &disk,
+        &e.embedder,
+        &e.queries,
+        lib,
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    change_source(&client).await?;
+    let stop = MigrateOptions {
+        batch: 10,
+        fail_after_batches: Some(1),
+        ..MigrateOptions::default()
+    };
+    let err = migrate(
+        &client,
+        &disk,
+        &e.embedder,
+        &e.queries,
+        lib,
+        &stop,
+        &mut Vec::new(),
+    )
+    .await;
+    assert!(err.is_err());
+    let small = MigrateOptions {
+        batch: 10,
+        ..MigrateOptions::default()
+    };
+    let r = migrate(
+        &client,
+        &disk,
+        &e.embedder,
+        &e.queries,
+        lib,
+        &small,
+        &mut Vec::new(),
+    )
+    .await?;
+    assert!(r[0].passed, "{r:?}");
+    assert_caught_up(&disk).await?;
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}

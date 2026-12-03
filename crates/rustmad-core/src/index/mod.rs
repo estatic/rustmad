@@ -259,6 +259,23 @@ impl DiskIndex {
         blocking(move || c.get_vectors(&ids)).await
     }
 
+    /// Ids in key order after `after`; see [`Collection::scroll_ids`].
+    pub async fn scroll_ids(
+        &self,
+        name: &str,
+        after: Option<PointId>,
+        limit: usize,
+    ) -> Result<(Vec<PointId>, Option<PointId>), QdrantError> {
+        let c = self.col(name)?;
+        blocking(move || c.scroll_ids(after.as_ref(), limit)).await
+    }
+
+    pub async fn contains(&self, name: &str, ids: &[PointId]) -> Result<Vec<bool>, QdrantError> {
+        let c = self.col(name)?;
+        let ids = ids.to_vec();
+        blocking(move || c.contains(&ids)).await
+    }
+
     pub async fn set_payloads(
         &self,
         name: &str,

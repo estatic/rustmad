@@ -22,6 +22,7 @@ pub const CHECK_QUERIES: &str = include_str!("../../data/index-check-queries.txt
 pub const RECALL_GATE: f32 = 0.9;
 
 const STATE_KEY: &str = "migrate_state";
+const CATCHUP_KEY: &str = "catchup_state";
 
 /// Collections the core uses. Without `--collection` only these move, under these
 /// names: Qdrant may be shared with other programs, and an alias (`library` →
@@ -59,6 +60,9 @@ pub struct MigrateReport {
     pub recall_at_10: f32,
     pub hybrid_overlap_at_10: f32,
     pub passed: bool,
+    /// Catch-up of a finished migration: points copied / deleted.
+    pub added: u64,
+    pub removed: u64,
 }
 
 /// Ход переезда коллекции: где продолжить и эталон точного перебора.
@@ -220,6 +224,15 @@ async fn migrate_one(
     let mut state = saved.unwrap_or_default();
     state.truth.resize_with(qvecs.len(), Vec::new);
     let mut batches = 0usize;
+    let mut cu = CatchUp::default();
+    if state.done {
+        cu = catch_up(qdrant, disk, &col, name, schema, qvecs, &mut state, opts).await?;
+        let _ = writeln!(
+            report,
+            "migrate-index: {name}: догнано +{}, −{}",
+            cu.added, cu.removed
+        );
+    }
     while !state.done {
         let (page, next) = qdrant
             .scroll_vectors(name, opts.batch, state.next.clone())
@@ -314,6 +327,8 @@ async fn migrate_one(
         recall_at_10: recall,
         hybrid_overlap_at_10: overlap,
         passed,
+        added: cu.added,
+        removed: cu.removed,
     })
 }
 
@@ -395,4 +410,130 @@ pub async fn check(
         });
     }
     Ok(rows)
+}
+
+/// Progress of a catch-up pass (meta key `catchup_state`; empty — none).
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct CatchUp {
+    /// Pass A (copy points missing on disk) is done; pass B deletes.
+    deleting: bool,
+    next_qdrant: Option<PointId>,
+    next_disk: Option<PointId>,
+    added: u64,
+    removed: u64,
+}
+
+async fn save_meta(
+    col: &std::sync::Arc<crate::index::collection::Collection>,
+    state: &State,
+    cu: Option<&CatchUp>,
+) -> Result<(), QdrantError> {
+    let s = serde_json::to_vec(state).map_err(io)?;
+    let c = match cu {
+        Some(cu) => serde_json::to_vec(cu).map_err(io)?,
+        None => Vec::new(),
+    };
+    let col = col.clone();
+    tokio::task::spawn_blocking(move || col.set_meta(&[(STATE_KEY, &s), (CATCHUP_KEY, &c)]))
+        .await
+        .map_err(io)?
+}
+
+/// A finished migration: copy the points added to Qdrant since, delete the points
+/// removed from it. Pages through ids on both sides (no full id set in memory);
+/// resumes from `catchup_state`. Payload changes of existing points are not compared.
+#[allow(clippy::too_many_arguments)]
+async fn catch_up(
+    qdrant: &QdrantClient,
+    disk: &DiskIndex,
+    col: &std::sync::Arc<crate::index::collection::Collection>,
+    name: &str,
+    schema: Schema,
+    qvecs: &[Vec<f32>],
+    state: &mut State,
+    opts: &MigrateOptions,
+) -> Result<CatchUp, QdrantError> {
+    let mut cu: CatchUp = match col.get_meta(CATCHUP_KEY)? {
+        Some(b) if !b.is_empty() => {
+            serde_json::from_slice(&b).map_err(|e| QdrantError::Decode(e.to_string()))?
+        }
+        _ => CatchUp::default(),
+    };
+    let using = match schema {
+        Schema::Hybrid => Some(crate::qdrant::DENSE),
+        Schema::Dense => None,
+    };
+    let mut batches = 0usize;
+    let hook = |batches: usize| -> Result<(), QdrantError> {
+        if opts.fail_after_batches.is_some_and(|n| batches >= n) {
+            return Err(QdrantError::Io(format!(
+                "test hook: stop after {batches} batches"
+            )));
+        }
+        Ok(())
+    };
+    while !cu.deleting {
+        let (ids, next) = qdrant
+            .scroll_ids(name, opts.batch, cu.next_qdrant.clone())
+            .await?;
+        let have = disk.contains(name, &ids).await?;
+        let missing: Vec<PointId> = ids
+            .into_iter()
+            .zip(have)
+            .filter(|(_, h)| !h)
+            .map(|(id, _)| id)
+            .collect();
+        let got = qdrant.get_vectors(name, &missing, using).await?;
+        cu.added += got.len() as u64;
+        let mut pts = Vec::with_capacity(got.len());
+        for (id, v, payload) in got {
+            let mut n = v.clone();
+            quant::normalize(&mut n);
+            for (qi, q) in qvecs.iter().enumerate() {
+                push_top(&mut state.truth[qi], &id, dotf(q, &n));
+            }
+            pts.push(Point {
+                id,
+                vector: v,
+                payload,
+                sparse: None,
+            });
+        }
+        disk.upsert(name, pts).await?;
+        cu.deleting = next.is_none();
+        cu.next_qdrant = next;
+        save_meta(col, state, Some(&cu)).await?;
+        batches += 1;
+        hook(batches)?;
+    }
+    loop {
+        let (ids, next) = disk
+            .scroll_ids(name, cu.next_disk.clone(), opts.batch as usize)
+            .await?;
+        let present: HashSet<PointId> = qdrant
+            .get_points(name, &ids)
+            .await?
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let gone: Vec<PointId> = ids.into_iter().filter(|i| !present.contains(i)).collect();
+        if !gone.is_empty() {
+            disk.delete_points(name, &gone).await?;
+            cu.removed += gone.len() as u64;
+            let gone: HashSet<&PointId> = gone.iter().collect();
+            for t in &mut state.truth {
+                t.retain(|(id, _)| !gone.contains(id));
+            }
+        }
+        // The page boundary may itself be deleted: the next page starts after it all the same.
+        let last = next.is_none();
+        cu.next_disk = next;
+        if last {
+            save_meta(col, state, None).await?;
+            return Ok(cu);
+        }
+        save_meta(col, state, Some(&cu)).await?;
+        batches += 1;
+        hook(batches)?;
+    }
 }

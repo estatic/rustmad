@@ -367,6 +367,39 @@ impl QdrantClient {
         Ok((env.result.points, env.result.next_page_offset))
     }
 
+    /// A page of point ids only (no payload, no vectors).
+    pub async fn scroll_ids(
+        &self,
+        name: &str,
+        limit: u64,
+        offset: Option<PointId>,
+    ) -> Result<(Vec<PointId>, Option<PointId>), QdrantError> {
+        let url = format!("{}/points/scroll", self.collection_url(name)?);
+        let mut body = json!({"limit": limit, "with_payload": false, "with_vector": false});
+        if let Some(offset) = offset {
+            body["offset"] = json!(offset);
+        }
+        let resp = self.send(self.http.post(&url).json(&body)).await?;
+        #[derive(Deserialize)]
+        struct P {
+            id: PointId,
+        }
+        #[derive(Deserialize)]
+        struct Page {
+            points: Vec<P>,
+            next_page_offset: Option<PointId>,
+        }
+        #[derive(Deserialize)]
+        struct Envelope {
+            result: Page,
+        }
+        let env: Envelope = decode(check(resp).await?).await?;
+        Ok((
+            env.result.points.into_iter().map(|p| p.id).collect(),
+            env.result.next_page_offset,
+        ))
+    }
+
     /// Страница всех точек с payload и смысловым вектором (для переезда индекса).
     /// Гибридная схема — вектор `dense`, схема `Dense` — безымянный вектор.
     pub async fn scroll_vectors(
