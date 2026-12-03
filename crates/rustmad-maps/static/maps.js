@@ -28,7 +28,11 @@ async function api(method, path, body) {
   });
   const text = await r.text();
   const data = text ? JSON.parse(text) : {};
-  if (!r.ok) throw new Error(data.error || r.status);
+  if (!r.ok) {
+    const err = new Error(data.error || r.status);
+    err.status = r.status;
+    throw err;
+  }
   return data;
 }
 
@@ -131,7 +135,8 @@ $("maps-download").addEventListener("click", async () => {
     await api("PUT", "/selection", selection());
     await api("POST", "/download", { confirm: true });
   } catch (err) {
-    $("maps-estimate").textContent = err.message;
+    // A running job takes new regions, not a new zoom.
+    $("maps-estimate").textContent = err.status === 409 ? T.zoom_busy : err.message;
   }
   pollState();
 });
@@ -148,17 +153,18 @@ $("maps-resume").addEventListener("click", async () => {
 // --- Progress ---
 
 let phase = "";
+let waiting = "";
 
 function showProgress(state, p, reason) {
   const bar = $("maps-progress").querySelector("progress");
   const text = $("maps-progress").querySelector("span");
   bar.value = p ? p.percent : 0;
   $("maps-resume").hidden = !(state === "interrupted" || state === "failed");
-  $("maps-download").disabled = state === "running";
   if (state === "running" && p) {
     const eta = p.eta_secs != null ? `, ${duration(p.eta_secs)} ${T.left}` : "";
     const ph = phase ? ` (${T["phase_" + phase] || phase})` : "";
-    text.textContent = `${T.state_running}${ph}: ${p.regions_done}/${p.regions_total}, ${Math.floor(p.percent)} %${eta}`;
+    const w = waiting ? `. ${T["wait_" + waiting] || waiting}` : "";
+    text.textContent = `${T.state_running}${ph}: ${p.regions_done}/${p.regions_total}, ${Math.floor(p.percent)} %${eta}${w}`;
   } else if (state === "failed") {
     text.textContent = `${T.state_failed} ${reason || ""}`;
   } else {
@@ -170,6 +176,7 @@ async function pollState() {
   try {
     const s = await api("GET", "/state");
     phase = s.phase || "";
+    waiting = s.waiting || "";
     showProgress(s.state, s.progress, s.reason);
     if (s.state === "done") reloadTiles();
     if (s.state === "running") setTimeout(pollState, 5000);

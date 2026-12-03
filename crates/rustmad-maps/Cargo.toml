@@ -28,6 +28,8 @@ unicode-normalization = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 
 [dev-dependencies]
+rustmad-fetch = { path = "../rustmad-fetch" }
+rumqttd = "0.20"
 tempfile = "3"
 pmtiles = { version = "0.28", default-features = false, features = ["mmap-async-tokio", "write"] }
 sha2 = "0.10"

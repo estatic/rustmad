@@ -296,8 +296,13 @@ fn job_line(s: &AppState) -> String {
         (JobState::Running, Some(e)) => format!(", about {e} s left"),
         _ => String::new(),
     };
+    let wait = match snap.waiting.as_deref() {
+        Some("fetch_offline") => "; waiting: the download service is offline",
+        Some("queue") => "; waiting in the download queue",
+        _ => "",
+    };
     format!(
-        "{state}; regions {}/{}; {:.0} %{eta}",
+        "{state}; regions {}/{}; {:.0} %{eta}{wait}",
         p.regions_done, p.regions_total, p.percent
     )
 }
