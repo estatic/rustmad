@@ -316,3 +316,83 @@ async fn migrate_one(
         passed,
     })
 }
+
+/// One row of `check-index`: recall and search time at one `nprobe`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckRow {
+    pub nprobe: usize,
+    pub recall_at_10: f32,
+    pub ms_per_query: f64,
+}
+
+/// Recall@10 of the dense search of a migrated collection at each `nprobe`, against
+/// the exact top-10 saved by `migrate-index`. Reads only: no Qdrant, no flag change.
+pub async fn check(
+    disk: &DiskIndex,
+    embedder: &Embedder,
+    queries: &[String],
+    name: &str,
+    nprobes: &[usize],
+    report: &mut dyn Write,
+) -> Result<Vec<CheckRow>, QdrantError> {
+    let col = disk.col(name)?;
+    let state: State = match col.get_meta(STATE_KEY)? {
+        Some(b) => serde_json::from_slice(&b).map_err(|e| QdrantError::Decode(e.to_string()))?,
+        None => State::default(),
+    };
+    if !state.done || state.truth.len() != queries.len() {
+        return Err(QdrantError::Io(format!(
+            "{name}: no finished migration with these check queries; run migrate-index first"
+        )));
+    }
+    let mut qvecs = Vec::with_capacity(queries.len());
+    for q in queries {
+        let mut v = embedder
+            .embed_query(q)
+            .await
+            .map_err(|e| QdrantError::Io(format!("embedding: {e}")))?;
+        quant::normalize(&mut v);
+        qvecs.push(v);
+    }
+    let truth: Vec<HashSet<PointId>> = state
+        .truth
+        .iter()
+        .map(|t| t.iter().map(|(id, _)| id.clone()).collect())
+        .collect();
+    let truth = std::sync::Arc::new(truth);
+    let qvecs = std::sync::Arc::new(qvecs);
+    let mut rows = Vec::new();
+    for &np in nprobes {
+        let (c, t, qv) = (col.clone(), truth.clone(), qvecs.clone());
+        let (recall, ms) = tokio::task::spawn_blocking(move || {
+            let start = std::time::Instant::now();
+            let mut sum = 0.0f32;
+            for (q, want) in qv.iter().zip(t.iter()) {
+                let hits = c.search_dense(q, TOP, np)?;
+                let found = hits.iter().filter(|h| want.contains(&h.id)).count();
+                sum += if want.is_empty() {
+                    1.0
+                } else {
+                    found as f32 / want.len() as f32
+                };
+            }
+            let n = qv.len().max(1);
+            Ok::<_, QdrantError>((
+                sum / n as f32,
+                start.elapsed().as_secs_f64() * 1000.0 / n as f64,
+            ))
+        })
+        .await
+        .map_err(io)??;
+        let _ = writeln!(
+            report,
+            "check-index: {name}: nprobe {np}, recall@10 {recall:.3} (порог {RECALL_GATE}), {ms:.0} ms/запрос"
+        );
+        rows.push(CheckRow {
+            nprobe: np,
+            recall_at_10: recall,
+            ms_per_query: ms,
+        });
+    }
+    Ok(rows)
+}

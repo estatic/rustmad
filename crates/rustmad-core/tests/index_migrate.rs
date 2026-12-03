@@ -288,3 +288,65 @@ async fn migrate_default_moves_only_core_collections() -> Result<(), QdrantError
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
 }
+
+#[tokio::test]
+async fn check_index_reports_recall_per_nprobe() -> Result<(), QdrantError> {
+    use rustmad_core::index::migrate::check;
+    let e = env().await;
+    let d = tmp("check");
+    let disk = DiskIndex::open(d.clone(), 1)?;
+    let opts = MigrateOptions {
+        batch: 100,
+        k: Some(10),
+        ..MigrateOptions::default()
+    };
+    migrate(
+        &QdrantClient::new(&e.q.uri()),
+        &disk,
+        &e.embedder,
+        &e.queries,
+        Some("library"),
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    let flag_before = d.join("MIGRATING").exists();
+    let mut out = Vec::new();
+    let rows = check(
+        &disk,
+        &e.embedder,
+        &e.queries,
+        "library",
+        &[1, 10],
+        &mut out,
+    )
+    .await?;
+    assert_eq!(
+        rows.iter().map(|r| r.nprobe).collect::<Vec<_>>(),
+        vec![1, 10]
+    );
+    // All 10 groups: only int8 rounding can miss a point.
+    assert!(rows[1].recall_at_10 >= 0.95, "{rows:?}");
+    assert!(rows[0].recall_at_10 <= rows[1].recall_at_10, "{rows:?}");
+    assert!(
+        rows[0].recall_at_10 < 0.9,
+        "one of 10 groups must miss points: {rows:?}"
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("nprobe 10") && text.contains("ms/"), "{text}");
+    // A check does not change the migration flag.
+    assert_eq!(d.join("MIGRATING").exists(), flag_before);
+    // No migration state: an error, not a recall of 1.0.
+    assert!(check(
+        &disk,
+        &e.embedder,
+        &e.queries,
+        "wiki",
+        &[1],
+        &mut Vec::new()
+    )
+    .await
+    .is_err());
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}

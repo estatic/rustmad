@@ -16,6 +16,24 @@ pub enum Command {
         collection: Option<String>,
         config: PathBuf,
     },
+    /// `check-index [--collection NAME] [--nprobe 16,32,...] [CONFIG]`.
+    CheckIndex {
+        collection: Option<String>,
+        nprobe: Vec<usize>,
+        config: PathBuf,
+    },
+}
+
+const DEFAULT_NPROBE: [usize; 5] = [16, 32, 64, 128, 256];
+
+/// `16,64` → `[16, 64]`; every value is at least 1.
+fn nprobe_list(v: &str) -> Result<Vec<usize>, String> {
+    v.split(',')
+        .map(|p| match p.trim().parse::<usize>() {
+            Ok(n) if n > 0 => Ok(n),
+            _ => Err(format!("--nprobe: bad value {p}")),
+        })
+        .collect()
 }
 
 const DEFAULT_CONFIG: &str = "rustmad.toml";
@@ -61,6 +79,24 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 .collect();
             let (collection, config) = sub_args(&rest)?;
             Ok(Command::MigrateIndex { collection, config })
+        }
+        Some("check-index") => {
+            let mut nprobe = DEFAULT_NPROBE.to_vec();
+            let mut rest = Vec::new();
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                if a == "--nprobe" {
+                    nprobe = nprobe_list(it.next().ok_or("--nprobe needs values")?)?;
+                } else {
+                    rest.push(a.clone());
+                }
+            }
+            let (collection, config) = sub_args(&rest)?;
+            Ok(Command::CheckIndex {
+                collection,
+                nprobe,
+                config,
+            })
         }
         Some(path) => Ok(Command::Serve(PathBuf::from(path))),
         None => Ok(Command::Serve(PathBuf::from(DEFAULT_CONFIG))),

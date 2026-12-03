@@ -61,3 +61,32 @@ fn cli_migrate_index_needs_from_qdrant() {
     );
     assert!(parse(&args(&["migrate-index"])).is_err());
 }
+
+#[test]
+fn check_index_args() {
+    assert_eq!(
+        parse(&args(&["check-index"])),
+        Ok(Command::CheckIndex {
+            collection: None,
+            nprobe: vec![16, 32, 64, 128, 256],
+            config: PathBuf::from("rustmad.toml")
+        })
+    );
+    assert_eq!(
+        parse(&args(&[
+            "check-index",
+            "--nprobe",
+            "8,64",
+            "--collection",
+            "library",
+            "/c.toml"
+        ])),
+        Ok(Command::CheckIndex {
+            collection: Some("library".into()),
+            nprobe: vec![8, 64],
+            config: PathBuf::from("/c.toml")
+        })
+    );
+    assert!(parse(&args(&["check-index", "--nprobe", "0"])).is_err());
+    assert!(parse(&args(&["check-index", "--nprobe", "x"])).is_err());
+}

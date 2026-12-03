@@ -22,6 +22,11 @@ async fn main() -> ExitCode {
         Ok(Command::MigrateIndex { collection, config }) => {
             return migrate_index(collection.as_deref(), &config).await
         }
+        Ok(Command::CheckIndex {
+            collection,
+            nprobe,
+            config,
+        }) => return check_index(collection.as_deref(), &nprobe, &config).await,
         Err(e) => {
             eprintln!("rustmad-core: {e}");
             return ExitCode::FAILURE;
@@ -314,4 +319,42 @@ async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
             ExitCode::FAILURE
         }
     }
+}
+
+/// `check-index`: recall@10 of the disk index at several `nprobe` values (read only).
+async fn check_index(only: Option<&str>, nprobe: &[usize], config: &std::path::Path) -> ExitCode {
+    use rustmad_core::index::migrate::{check, check_queries};
+    let cfg = match Config::load(config) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("rustmad-core: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let idx = match rustmad_core::index::DiskIndex::open(cfg.index.dir.clone(), cfg.index.nprobe) {
+        Ok(idx) => idx,
+        Err(e) => {
+            eprintln!("rustmad-core: index {}: {e}", cfg.index.dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let names = match only {
+        Some(n) => vec![n.to_string()],
+        None => match idx.list_collections() {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("rustmad-core: check-index: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let embedder = Embedder::new(&cfg.provider, &cfg.embed_model);
+    let mut out = std::io::stdout();
+    for name in names {
+        if let Err(e) = check(&idx, &embedder, &check_queries(), &name, nprobe, &mut out).await {
+            eprintln!("rustmad-core: check-index: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
 }

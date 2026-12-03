@@ -56,6 +56,18 @@ migrate-index: library: points 8400000, recall@10 0.953 (gate 0.9), hybrid top-1
 - Hybrid top-10 overlap is for information only. Word ranking differs (standard tantivy BM25), so a full match is not expected.
 - Exit 0 — all collections passed the gate. Exit 1 — not: the `MIGRATING` flag is removed, no switch.
 
+### Check without migrating
+
+A finished index keeps the exact top-10 of the check queries. The command measures
+recall@10 at several `nprobe` values and changes nothing (no Qdrant needed, only the
+embedding provider):
+
+```sh
+rustmad-core check-index --collection library --nprobe 16,32,64,128 /usr/local/etc/rustmad/rustmad.toml
+```
+
+Put the chosen value into `[index] nprobe` in `rustmad.toml`.
+
 ## Switch
 
 1. In `rustmad.toml`: `[index] backend = "disk"`.
