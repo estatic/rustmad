@@ -1,5 +1,8 @@
 #![cfg(unix)]
-//! Download job with a fake `versatiles` CLI.
+//! Download job with a fake `versatiles` CLI and a fake download service.
+
+mod common;
+use common::fake_fetch::FakeFetch;
 
 use rustmad_maps::catalog::{parse_index, Region};
 use rustmad_maps::config::Config;
@@ -40,6 +43,7 @@ struct Env {
     cfg: Config,
     catalog: Vec<Region>,
     sink: Arc<Sink>,
+    fake: Arc<FakeFetch>,
 }
 
 fn env(fail_on: &str) -> Env {
@@ -62,14 +66,20 @@ fn env(fail_on: &str) -> Env {
     Env {
         cfg: Config::load(&p).unwrap(),
         catalog: parse_index(include_bytes!("fixtures/geofabrik-mini.json")).unwrap(),
+        fake: FakeFetch::new(dir.clone()),
         dir,
         sink: Arc::new(Sink::default()),
     }
 }
 
 fn jobs(e: &Env) -> Arc<Jobs> {
-    Jobs::new(&e.cfg, Arc::new(TileStore::default()), e.sink.clone())
-        .with_tick(Duration::from_millis(50))
+    Jobs::new(
+        &e.cfg,
+        Arc::new(TileStore::default()),
+        e.sink.clone(),
+        e.fake.client(),
+    )
+    .with_tick(Duration::from_millis(50))
 }
 
 fn sel(ids: &[&str]) -> Selection {
@@ -264,7 +274,12 @@ async fn no_space_refused_before_cut() {
     let e = env("");
     let mut cfg = e.cfg.clone();
     cfg.ratio = [(12u8, 1e15)].into_iter().collect();
-    let j = Jobs::new(&cfg, Arc::new(TileStore::default()), e.sink.clone());
+    let j = Jobs::new(
+        &cfg,
+        Arc::new(TileStore::default()),
+        e.sink.clone(),
+        e.fake.client(),
+    );
     let r = j.start(sel(&["monaco"]), &e.catalog, true);
     assert!(matches!(r, Err(MapsError::NoSpace { .. })), "{r:?}");
     assert!(calls(&e.dir).is_empty());
@@ -312,4 +327,122 @@ async fn pbf_md5_mismatch_fails_job_after_tiles() {
     assert_eq!(snap.phase, "pbf");
     assert!(e.dir.join("tiles/monaco.pmtiles").exists(), "tiles kept");
     assert!(!e.dir.join("pbf/monaco.osm.pbf").exists());
+}
+
+/// Wait until `f` holds (5 s).
+async fn until(f: impl Fn() -> bool) {
+    let t = Instant::now();
+    while !f() {
+        assert!(t.elapsed() < Duration::from_secs(5), "condition not reached");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn cut_waits_for_turn() {
+    let e = env("");
+    e.fake
+        .hold_turns
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(calls(&e.dir).is_empty(), "cut before the turn");
+    assert_eq!(j.snapshot().waiting.as_deref(), Some("queue"));
+    e.fake.grant_all();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert_eq!(j.snapshot().waiting, None);
+    assert_eq!(calls(&e.dir), ["monaco.pmtiles"]);
+}
+
+#[tokio::test]
+async fn offline_fetch_shows_waiting() {
+    let e = env("");
+    e.fake.client().set_online(false);
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(calls(&e.dir).is_empty());
+    assert_eq!(j.snapshot().waiting.as_deref(), Some("fetch_offline"));
+    e.fake.client().set_online(true);
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+}
+
+#[tokio::test]
+async fn turn_messages_in_order() {
+    let e = env("");
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    let b = e.fake.bodies();
+    let ops: Vec<&str> = b.iter().map(|b| b["op"].as_str().unwrap()).collect();
+    assert_eq!(ops.first(), Some(&"turn"), "{ops:?}");
+    assert_eq!(ops.last(), Some(&"release"), "{ops:?}");
+    assert!(ops.contains(&"progress"), "{ops:?}");
+    assert_eq!(b[0]["ref"], "maps:tiles:1:monaco");
+    assert_eq!(b[0]["label"], "map tiles: monaco");
+    assert_eq!(b.last().unwrap()["ok"], true);
+}
+
+#[tokio::test]
+async fn cli_failure_releases_not_ok() {
+    let e = env("monaco");
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    assert!(matches!(wait_idle(&j).await, JobState::Failed(_)));
+    let b = e.fake.bodies();
+    let last = b.last().unwrap();
+    assert_eq!(last["op"], "release");
+    assert_eq!(last["ok"], false);
+}
+
+#[tokio::test]
+async fn cancelled_in_downloads_fails_job_resume_works() {
+    let e = env("");
+    e.fake
+        .cancel_on_progress
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    match wait_idle(&j).await {
+        JobState::Failed(r) => assert!(r.contains("cancelled in Downloads"), "{r}"),
+        other => panic!("{other:?}"),
+    }
+    // The cut process is gone: its temp file does not grow any more.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(!e.dir.join("tiles/monaco.pmtiles").exists());
+    j.resume().unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert_eq!(
+        e.fake.refs("turn"),
+        ["maps:tiles:1:monaco", "maps:tiles:2:monaco"]
+    );
+}
+
+#[tokio::test]
+async fn regranted_turn_after_cut_is_released() {
+    let e = env("");
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    let n = e.fake.refs("release").len();
+    // fetch restarted: the finished turn is granted again.
+    e.fake.set("maps:tiles:1:monaco", "turn");
+    until(|| e.fake.refs("release").len() > n).await;
+    assert_eq!(e.fake.bodies().last().unwrap()["ok"], true);
+    assert_eq!(calls(&e.dir).len(), 1);
+}
+
+#[tokio::test]
+async fn new_job_new_gen() {
+    let e = env("");
+    let j = jobs(&e);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert_eq!(
+        e.fake.refs("turn"),
+        ["maps:tiles:1:monaco", "maps:tiles:2:monaco"]
+    );
 }

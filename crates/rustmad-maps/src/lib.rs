@@ -97,12 +97,16 @@ pub struct Estimate {
 impl AppState {
     /// No events (tests, no broker).
     pub fn new(cfg: Config) -> Self {
-        Self::with_sink(cfg, Arc::new(NoEvents))
+        Self::with_sink(cfg, Arc::new(NoEvents), fetch::FetchClient::offline())
     }
 
-    pub fn with_sink(cfg: Config, sink: Arc<dyn EventSink>) -> Self {
+    pub fn with_sink(
+        cfg: Config,
+        sink: Arc<dyn EventSink>,
+        fetch: Arc<fetch::FetchClient>,
+    ) -> Self {
         let tiles = Arc::new(TileStore::default());
-        let jobs = Jobs::new(&cfg, tiles.clone(), sink);
+        let jobs = Jobs::new(&cfg, tiles.clone(), sink, fetch);
         jobs.recover();
         // A stored graph: build the CCH in the background (about a second per country).
         let slot = jobs.router();

@@ -147,6 +147,7 @@ async fn maps_component_through_the_core() {
     let maps = Arc::new(rustmad_maps::AppState::with_sink(
         cfg,
         Arc::new(PresenceSink(p.clone())),
+        GrantTurns::client(),
     ));
     serve_on(l, rustmad_maps::http::router(maps.clone())).await;
 
@@ -260,4 +261,32 @@ async fn maps_component_through_the_core() {
     })
     .await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A download queue that grants every turn at once (the queue is tested in rustmad-maps).
+#[derive(Default)]
+struct GrantTurns(std::sync::Mutex<Option<Arc<rustmad_maps::fetch::FetchClient>>>);
+
+impl GrantTurns {
+    fn client() -> Arc<rustmad_maps::fetch::FetchClient> {
+        let g = Arc::new(GrantTurns::default());
+        let c = rustmad_maps::fetch::FetchClient::new(g.clone());
+        c.set_online(true);
+        *g.0.lock().unwrap() = Some(c.clone());
+        c
+    }
+}
+
+impl rustmad_maps::fetch::Outbox for GrantTurns {
+    fn send(&self, body: serde_json::Value) -> Result<(), String> {
+        let c = self.0.lock().unwrap().clone().unwrap();
+        let r = body["ref"].as_str().unwrap_or_default().to_string();
+        let state = match body["op"].as_str() {
+            Some("turn") => "turn",
+            Some("release") => "done",
+            _ => return Ok(()),
+        };
+        c.on_task(&r, json!({"ref": r, "state": state}).to_string().as_bytes());
+        Ok(())
+    }
 }

@@ -8,6 +8,7 @@ use crate::catalog::{expand, file_stem, Region};
 use crate::config::Config;
 use crate::error::MapsError;
 use crate::estimate::{check_space, estimate, free_bytes};
+use crate::fetch::{FetchClient, Until, Waiting};
 use crate::progress::{progress, Progress};
 use crate::selection::Selection;
 use crate::tiles::TileStore;
@@ -91,6 +92,13 @@ pub struct Snapshot {
     /// `tiles`, `pbf`, `graph` while running.
     #[serde(default)]
     pub phase: String,
+    /// Job generation: part of every download queue ref; up on every start and resume,
+    /// so old retained task states never match a new request.
+    #[serde(default)]
+    pub gen: u64,
+    /// `fetch_offline` or `queue` while the job waits for the download service.
+    #[serde(default)]
+    pub waiting: Option<String>,
 }
 
 /// The current router, swapped after a graph build.
@@ -106,12 +114,21 @@ pub struct Jobs {
     router: SharedRouter,
     tiles: Arc<TileStore>,
     sink: Arc<dyn EventSink>,
+    fetch: Arc<FetchClient>,
+    /// Tile turns this process finished: a repeated grant is released at once.
+    finished: Arc<Mutex<BTreeSet<String>>>,
+    watcher: std::sync::Once,
     snap: Mutex<Snapshot>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Jobs {
-    pub fn new(cfg: &Config, tiles: Arc<TileStore>, sink: Arc<dyn EventSink>) -> Arc<Jobs> {
+    pub fn new(
+        cfg: &Config,
+        tiles: Arc<TileStore>,
+        sink: Arc<dyn EventSink>,
+        fetch: Arc<FetchClient>,
+    ) -> Arc<Jobs> {
         Arc::new(Jobs {
             dir: cfg.dir.clone(),
             versatiles: cfg.versatiles.clone(),
@@ -122,6 +139,9 @@ impl Jobs {
             tick: Duration::from_secs(2),
             tiles,
             sink,
+            fetch,
+            finished: Default::default(),
+            watcher: std::sync::Once::new(),
             snap: Mutex::new(Snapshot::default()),
             task: Mutex::new(None),
         })
@@ -253,7 +273,10 @@ impl Jobs {
             if s.state == JobState::Running {
                 return Err(MapsError::Busy);
             }
+            let gen = s.gen + 1;
             *s = Snapshot {
+                gen,
+                waiting: None,
                 state: JobState::Running,
                 max_zoom: sel.max_zoom,
                 regions,
@@ -283,6 +306,8 @@ impl Jobs {
                 }
             }
             s.state = JobState::Running;
+            s.gen += 1;
+            s.waiting = None;
         }
         self.save();
         self.spawn();
@@ -290,6 +315,7 @@ impl Jobs {
     }
 
     fn spawn(self: &Arc<Self>) {
+        self.watcher.call_once(|| self.watch_regrants());
         let me = self.clone();
         let h = tokio::spawn(async move { me.run().await });
         *self.task.lock().unwrap() = Some(h);
@@ -357,6 +383,39 @@ impl Jobs {
         self.save();
         self.sink
             .publish("failed", json!({ "region": region, "reason": reason }));
+    }
+
+    /// fetch restarted during or after a cut and grants a finished turn again: give it back.
+    fn watch_regrants(&self) {
+        let fetch = self.fetch.clone();
+        let finished = self.finished.clone();
+        let mut rx = fetch.changes();
+        tokio::spawn(async move {
+            while rx.changed().await.is_ok() {
+                let refs: Vec<String> = finished.lock().unwrap().iter().cloned().collect();
+                for r in refs {
+                    if fetch.state(&r).as_deref() == Some("turn") {
+                        let _ = fetch.send(json!({"op": "release", "ref": r, "ok": true}));
+                    }
+                }
+            }
+        });
+    }
+
+    fn set_waiting(&self, w: Option<Waiting>) {
+        let w = w.map(|w| match w {
+            Waiting::Offline => "fetch_offline".to_string(),
+            Waiting::Queue => "queue".to_string(),
+        });
+        let changed = {
+            let mut s = self.snap.lock().unwrap();
+            let c = s.waiting != w;
+            s.waiting = w;
+            c
+        };
+        if changed {
+            self.save();
+        }
     }
 
     fn set_phase(&self, phase: &str) {
@@ -436,9 +495,19 @@ impl Jobs {
         Ok(())
     }
 
-    /// One region: run the CLI, poll the size of its temp file for progress.
+    /// One region: take a turn on the download queue, run the CLI, poll the size of its
+    /// temp file for progress, give the turn back.
     async fn cut(&self, r: &RegionState, max_zoom: u8, started: Instant) -> Result<(), String> {
         let stem = file_stem(&r.id);
+        let tref = format!("maps:tiles:{}:{stem}", self.snapshot().gen);
+        self.fetch
+            .request(
+                json!({"op": "turn", "ref": tref, "label": format!("map tiles: {}", r.id),
+                       "bytes": r.expected}),
+                Until::Turn,
+                &|w| self.set_waiting(w),
+            )
+            .await?;
         let out = self.tiles_dir().join(format!("{stem}.pmtiles"));
         let tmp = self.tiles_dir().join(format!(".{stem}.pmtiles.tmp"));
         let bbox = format!("{},{},{},{}", r.bbox[0], r.bbox[1], r.bbox[2], r.bbox[3]);
@@ -459,13 +528,32 @@ impl Jobs {
         let wait = child.wait();
         tokio::pin!(wait);
         let mut tick = tokio::time::interval(self.tick);
+        let mut changes = self.fetch.changes();
         let result = loop {
             tokio::select! {
-                res = &mut wait => break res,
-                _ = tick.tick() => self.report(&r.id, file_len(&tmp), started),
+                res = &mut wait => break res.map_err(|e| e.to_string()),
+                _ = tick.tick() => {
+                    let done = file_len(&tmp);
+                    self.report(&r.id, done, started);
+                    let _ = self.fetch.send(json!({"op": "progress", "ref": tref,
+                        "done": done, "total": r.expected}));
+                }
+                _ = changes.changed() => match self.fetch.state(&tref).as_deref() {
+                    // Dropping the wait future kills the CLI's process group.
+                    Some("cancelled") => break Err("cancelled in Downloads".to_string()),
+                    Some("failed") => break Err("the download service ended the turn".to_string()),
+                    _ => {}
+                },
             }
         };
-        result.map_err(|e| e.to_string())?;
+        let ok = result.is_ok();
+        if ok {
+            self.finished.lock().unwrap().insert(tref.clone());
+        }
+        let _ = self
+            .fetch
+            .send(json!({"op": "release", "ref": tref, "ok": ok}));
+        result?;
         let bytes = file_len(&out);
         {
             let mut s = self.snap.lock().unwrap();

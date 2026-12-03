@@ -75,7 +75,18 @@ async fn main() {
         Some(p) => Arc::new(PresenceSink(p.clone())),
         None => Arc::new(NoEvents),
     };
-    let state = Arc::new(AppState::with_sink(cfg, sink));
+    // All downloads of the job go through the project's download queue.
+    let fetch = match &presence {
+        Some(p) => match rustmad_maps::fetch::connect(p.clone()) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("rustmad-maps: download queue: {e}");
+                std::process::exit(2);
+            }
+        },
+        None => rustmad_maps::fetch::FetchClient::offline(),
+    };
+    let state = Arc::new(AppState::with_sink(cfg, sink, fetch));
     state.tiles.reload(&state.cfg.dir).await;
     if let Some(p) = presence.clone() {
         // The core publishes the application language; follow it.

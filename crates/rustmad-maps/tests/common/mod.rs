@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 //! Test service: config in a temp dir, the mini catalog, a fake `versatiles`.
 
+pub mod fake_fetch;
+
 use rustmad_maps::{config::Config, http, AppState};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,7 +48,12 @@ pub async fn serve(slow_cli: bool) -> Svc {
         ),
     )
     .unwrap();
-    let state = Arc::new(AppState::new(Config::load(&p).unwrap()));
+    let fake = fake_fetch::FakeFetch::new(dir.clone());
+    let state = Arc::new(AppState::with_sink(
+        Config::load(&p).unwrap(),
+        Arc::new(rustmad_maps::job::NoEvents),
+        fake.client(),
+    ));
     let app = http::router(state.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
