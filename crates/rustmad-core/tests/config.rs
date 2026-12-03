@@ -396,3 +396,66 @@ fn index_nprobe_defaults_to_auto() {
         Some(64)
     );
 }
+
+#[test]
+fn set_backend_appends_index_section() {
+    use rustmad_core::config::{set_index_backend, Backend};
+    let d = std::env::temp_dir().join(format!("rustmad-setb-a-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("rustmad.toml");
+    let orig = format!("# my comment\n{MIN}");
+    std::fs::write(&p, &orig).unwrap();
+    set_index_backend(&p, Backend::Disk).unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(got, format!("{orig}\n[index]\nbackend = \"disk\"\n"));
+    assert_eq!(Config::load(&p).unwrap().index.backend, Backend::Disk);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn set_backend_replaces_only_backend_line() {
+    use rustmad_core::config::{set_index_backend, Backend};
+    let d = std::env::temp_dir().join(format!("rustmad-setb-r-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("rustmad.toml");
+    let head = MIN.replace(
+        "[provider]",
+        "# keep\n[index]\nbackend = \"qdrant\"   # old\ndir = \"/x\"\nnprobe = 64\n\n[provider]",
+    );
+    std::fs::write(&p, &head).unwrap();
+    set_index_backend(&p, Backend::Disk).unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(
+        got,
+        head.replace("backend = \"qdrant\"   # old", "backend = \"disk\"")
+    );
+    // [index] without backend: the key is added inside the section.
+    let no_key = MIN.replace("[provider]", "[index]\ndir = \"/x\"\n[provider]");
+    std::fs::write(&p, &no_key).unwrap();
+    set_index_backend(&p, Backend::Qdrant).unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(
+        got,
+        MIN.replace(
+            "[provider]",
+            "[index]\ndir = \"/x\"\nbackend = \"qdrant\"\n[provider]"
+        )
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[cfg(unix)]
+#[test]
+fn set_backend_keeps_mode() {
+    use rustmad_core::config::{set_index_backend, Backend};
+    use std::os::unix::fs::PermissionsExt;
+    let d = std::env::temp_dir().join(format!("rustmad-setb-m-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("rustmad.toml");
+    std::fs::write(&p, MIN).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o660)).unwrap();
+    set_index_backend(&p, Backend::Disk).unwrap();
+    let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o660);
+    let _ = std::fs::remove_dir_all(&d);
+}

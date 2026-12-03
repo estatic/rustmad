@@ -22,9 +22,9 @@ async fn main() -> ExitCode {
         Ok(Command::MigrateIndex {
             direction,
             collection,
-            switch: _,
+            switch,
             config,
-        }) => return migrate_index(direction, collection.as_deref(), &config).await,
+        }) => return migrate_index(direction, collection.as_deref(), switch, &config).await,
         Ok(Command::CheckIndex {
             collection,
             nprobe,
@@ -288,55 +288,23 @@ async fn rebuild_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
 async fn migrate_index(
     direction: rustmad_core::cli::Direction,
     only: Option<&str>,
+    switch: bool,
     config: &std::path::Path,
 ) -> ExitCode {
-    use rustmad_core::index::migrate::{check_queries, migrate, MigrateOptions};
-    let cfg = match Config::load(config) {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            eprintln!("rustmad-core: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let idx = match rustmad_core::index::DiskIndex::open(cfg.index.dir.clone(), cfg.index.nprobe) {
-        Ok(idx) => idx,
-        Err(e) => {
-            eprintln!("rustmad-core: index {}: {e}", cfg.index.dir.display());
-            return ExitCode::FAILURE;
-        }
-    };
-    let qdrant = rustmad_core::qdrant::QdrantClient::new(&cfg.qdrant_url);
-    let embedder = Embedder::new(&cfg.provider, &cfg.embed_model);
+    use rustmad_core::index::migrate::{run_migrate, MigrateOptions};
     let mut out = std::io::stdout();
-    let res = match direction {
-        rustmad_core::cli::Direction::FromQdrant => {
-            migrate(
-                &qdrant,
-                &idx,
-                &embedder,
-                &check_queries(),
-                only,
-                &MigrateOptions::default(),
-                &mut out,
-            )
-            .await
-        }
-        rustmad_core::cli::Direction::ToQdrant => {
-            rustmad_core::index::to_qdrant::to_qdrant(
-                &idx,
-                &qdrant,
-                &check_queries(),
-                &embedder,
-                only,
-                &MigrateOptions::default(),
-                &mut out,
-            )
-            .await
-        }
-    };
-    match res {
-        Ok(reports) if reports.iter().all(|r| r.passed) => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
+    match run_migrate(
+        config,
+        direction,
+        only,
+        switch,
+        &MigrateOptions::default(),
+        &mut out,
+    )
+    .await
+    {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("rustmad-core: migrate-index: {e} (повторный запуск продолжит с места сбоя)");
             ExitCode::FAILURE

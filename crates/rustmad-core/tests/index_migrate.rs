@@ -629,3 +629,89 @@ async fn to_qdrant_resumes() -> Result<(), QdrantError> {
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
 }
+
+/// A config file for `run_migrate`: the fake Qdrant, the embedding mock, `index_dir`.
+fn write_cfg(e: &Env, index_dir: &std::path::Path, extra: &str) -> PathBuf {
+    let p = index_dir.with_extension("toml");
+    std::fs::write(
+        &p,
+        format!(
+            "qdrant_url = \"{}\"\nembed_model = \"e\"\n[provider]\nbase_url = \"{}\"\nmodel = \"m\"\n\
+             [index]\nbackend = \"qdrant\"\ndir = \"{}\"\n{extra}",
+            e.q.uri(),
+            e._embed.uri(),
+            index_dir.display()
+        ),
+    )
+    .unwrap();
+    p
+}
+
+#[tokio::test]
+async fn switch_not_written_when_gate_fails() -> Result<(), QdrantError> {
+    use rustmad_core::cli::Direction;
+    use rustmad_core::index::migrate::run_migrate;
+    let e = env().await;
+    let d = tmp("switch-fail");
+    let cfg = write_cfg(&e, &d, "nprobe = 1\n");
+    let before = std::fs::read(&cfg).unwrap();
+    let opts = MigrateOptions {
+        batch: 100,
+        k: Some(10),
+        ..MigrateOptions::default()
+    };
+    let ok = run_migrate(
+        &cfg,
+        Direction::FromQdrant,
+        Some("library"),
+        true,
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    assert!(!ok);
+    assert_eq!(std::fs::read(&cfg).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_file(&cfg);
+    Ok(())
+}
+
+#[tokio::test]
+async fn switch_written_when_gate_passes() -> Result<(), QdrantError> {
+    use rustmad_core::cli::Direction;
+    use rustmad_core::config::{Backend, Config};
+    use rustmad_core::index::migrate::run_migrate;
+    let e = env().await;
+    let d = tmp("switch-ok");
+    let cfg = write_cfg(&e, &d, "");
+    let opts = MigrateOptions {
+        batch: 100,
+        ..MigrateOptions::default()
+    };
+    let mut out = Vec::new();
+    let ok = run_migrate(
+        &cfg,
+        Direction::FromQdrant,
+        Some("library"),
+        true,
+        &opts,
+        &mut out,
+    )
+    .await?;
+    assert!(ok, "{}", String::from_utf8_lossy(&out));
+    assert_eq!(Config::load(&cfg).unwrap().index.backend, Backend::Disk);
+    // Without --switch the config stays.
+    let ok = run_migrate(
+        &cfg,
+        Direction::FromQdrant,
+        Some("library"),
+        false,
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    assert!(ok);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_file(&cfg);
+    Ok(())
+}

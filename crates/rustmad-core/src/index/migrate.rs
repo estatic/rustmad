@@ -546,3 +546,51 @@ async fn catch_up(
         hook(batches)?;
     }
 }
+
+/// `migrate-index` from a config file: opens both indexes, runs the direction, and
+/// with `switch` writes `[index] backend` when every collection passed the gate.
+/// `Ok(true)` — all passed.
+pub async fn run_migrate(
+    config: &std::path::Path,
+    direction: crate::cli::Direction,
+    only: Option<&str>,
+    switch: bool,
+    opts: &MigrateOptions,
+    out: &mut dyn Write,
+) -> Result<bool, QdrantError> {
+    use crate::cli::Direction;
+    use crate::config::{set_index_backend, Backend, Config};
+    let cfg = Config::load(config).map_err(|e| QdrantError::Io(e.to_string()))?;
+    let disk = DiskIndex::open(cfg.index.dir.clone(), cfg.index.nprobe)?;
+    let qdrant = QdrantClient::new(&cfg.qdrant_url);
+    let embedder = Embedder::new(&cfg.provider, &cfg.embed_model);
+    let queries = check_queries();
+    let (reports, target) = match direction {
+        Direction::FromQdrant => (
+            migrate(&qdrant, &disk, &embedder, &queries, only, opts, out).await?,
+            Backend::Disk,
+        ),
+        Direction::ToQdrant => (
+            crate::index::to_qdrant::to_qdrant(
+                &disk, &qdrant, &queries, &embedder, only, opts, out,
+            )
+            .await?,
+            Backend::Qdrant,
+        ),
+    };
+    let passed = reports.iter().all(|r| r.passed);
+    if passed && switch {
+        set_index_backend(config, target).map_err(io)?;
+        let _ = writeln!(
+            out,
+            "migrate-index: backend = \"{}\" записан в {}; перезапустите ядро",
+            if target == Backend::Disk {
+                "disk"
+            } else {
+                "qdrant"
+            },
+            config.display()
+        );
+    }
+    Ok(passed)
+}

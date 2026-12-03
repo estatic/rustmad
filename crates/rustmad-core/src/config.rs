@@ -452,3 +452,47 @@ impl Config {
         Ok(cfg)
     }
 }
+
+/// Writes `[index] backend` into a config file: replaces the `backend` line of
+/// `[index]`, adds the key to an existing `[index]`, or appends the section. Other
+/// lines and comments stay. Written in place: the owner and mode of the file stay
+/// (the core user may write the file but not create files next to it).
+pub fn set_index_backend(path: &Path, backend: Backend) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let line = format!(
+        "backend = \"{}\"",
+        match backend {
+            Backend::Qdrant => "qdrant",
+            Backend::Disk => "disk",
+        }
+    );
+    let mut out: Vec<String> = Vec::new();
+    let (mut in_index, mut seen, mut done) = (false, false, false);
+    for l in text.lines() {
+        let t = l.trim();
+        if t.starts_with('[') {
+            if in_index && !done {
+                out.push(line.clone());
+                done = true;
+            }
+            in_index = t == "[index]";
+            seen |= in_index;
+        } else if in_index && !done && t.split('=').next().map(str::trim) == Some("backend") {
+            out.push(line.clone());
+            done = true;
+            continue;
+        }
+        out.push(l.to_string());
+    }
+    if in_index && !done {
+        out.push(line.clone());
+    }
+    let mut s = out.join("\n");
+    if text.ends_with('\n') || !seen {
+        s.push('\n');
+    }
+    if !seen {
+        s.push_str(&format!("\n[index]\n{line}\n"));
+    }
+    std::fs::write(path, s)
+}
