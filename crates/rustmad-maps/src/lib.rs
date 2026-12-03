@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod config;
 pub mod error;
 pub mod estimate;
+pub mod fetch;
 pub mod geo;
 pub mod graph;
 pub mod http;
