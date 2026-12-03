@@ -1,8 +1,8 @@
 //! Questions in the terminal: numbered choices, text with a default, yes/no.
 
 use crate::answers::{
-    default_dir, default_provider_url, default_repo, Answers, Flags, Mode, DEFAULT_CHAT_MODEL,
-    DEFAULT_EMBED_MODEL, LANGS,
+    default_dir, default_provider_url, default_repo, Answers, Flags, IndexChoice, Mode,
+    DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, DEFAULT_QDRANT_URL, LANGS,
 };
 use crate::i18n::t;
 use std::io::{self, BufRead, Write};
@@ -119,6 +119,8 @@ pub fn ask_answers<R: BufRead, W: Write>(f: &Flags, p: &mut Prompter<R, W>) -> i
         assistant: true,
         wiki: true,
         repo: f.repo.clone().unwrap_or_else(default_repo),
+        index: f.index.unwrap_or(IndexChoice::Disk),
+        qdrant_url: f.qdrant_url.clone(),
     };
     if mode == Mode::FreeBsd {
         return Ok(a);
@@ -147,5 +149,16 @@ pub fn ask_answers<R: BufRead, W: Write>(f: &Flags, p: &mut Prompter<R, W>) -> i
         Some(v) => v,
         None => p.yes_no(&t(l, "wiki"), true, &t(l, "yes_no"))?,
     };
+    a.index = match f.index {
+        Some(i) => i,
+        None => {
+            let items = vec![t(l, "index_disk"), t(l, "index_qdrant")];
+            [IndexChoice::Disk, IndexChoice::Qdrant]
+                [p.choose(&t(l, "index"), &items, 0, &t(l, "choice"))?]
+        }
+    };
+    if mode == Mode::Local && a.index == IndexChoice::Qdrant && a.qdrant_url.is_none() {
+        a.qdrant_url = Some(p.text(&t(l, "qdrant_url"), DEFAULT_QDRANT_URL)?);
+    }
     Ok(a)
 }

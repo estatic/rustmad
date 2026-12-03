@@ -13,6 +13,8 @@ fn sample() -> Answers {
         assistant: true,
         wiki: true,
         repo: "/src/rustmad".into(),
+        index: rustmad_install::answers::IndexChoice::Disk,
+        qdrant_url: None,
     }
 }
 
