@@ -102,8 +102,8 @@ pub struct IndexCfg {
     pub backend: Backend,
     /// Каталог дискового индекса.
     pub dir: PathBuf,
-    /// Сколько групп IVF читать на запрос.
-    pub nprobe: usize,
+    /// Сколько групп IVF читать на запрос; `None` — max(16, групп / 32).
+    pub nprobe: Option<usize>,
 }
 
 impl Default for IndexCfg {
@@ -111,7 +111,7 @@ impl Default for IndexCfg {
         Self {
             backend: Backend::Qdrant,
             dir: PathBuf::from("/var/db/rustmad/index"),
-            nprobe: 16,
+            nprobe: None,
         }
     }
 }

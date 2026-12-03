@@ -114,7 +114,7 @@ fn tmp(name: &str) -> PathBuf {
 async fn migrate_copies_all_points_and_payload() -> Result<(), QdrantError> {
     let e = env().await;
     let d = tmp("copy");
-    let disk = DiskIndex::open(d.clone(), 16)?;
+    let disk = DiskIndex::open(d.clone(), Some(16))?;
     let opts = MigrateOptions {
         batch: 100,
         ..MigrateOptions::default()
@@ -172,7 +172,7 @@ async fn migrate_resumes_from_offset() -> Result<(), QdrantError> {
     };
     // Эталон: прогон без сбоя.
     let clean_dir = tmp("clean");
-    let clean = DiskIndex::open(clean_dir.clone(), 2)?;
+    let clean = DiskIndex::open(clean_dir.clone(), Some(2))?;
     let want = migrate(
         &qc,
         &clean,
@@ -185,7 +185,7 @@ async fn migrate_resumes_from_offset() -> Result<(), QdrantError> {
     .await?;
 
     let d = tmp("resume");
-    let disk = DiskIndex::open(d.clone(), 2)?;
+    let disk = DiskIndex::open(d.clone(), Some(2))?;
     let failing = MigrateOptions {
         fail_after_batches: Some(2),
         ..base.clone()
@@ -224,7 +224,7 @@ async fn migrate_resumes_from_offset() -> Result<(), QdrantError> {
 async fn migrate_gate_fails_below_threshold() -> Result<(), QdrantError> {
     let e = env().await;
     let d = tmp("gate");
-    let disk = DiskIndex::open(d.clone(), 1)?;
+    let disk = DiskIndex::open(d.clone(), Some(1))?;
     let opts = MigrateOptions {
         batch: 100,
         k: Some(10),
@@ -267,7 +267,7 @@ async fn migrate_default_moves_only_core_collections() -> Result<(), QdrantError
         )
         .await?;
     let d = tmp("own");
-    let disk = DiskIndex::open(d.clone(), 16)?;
+    let disk = DiskIndex::open(d.clone(), Some(16))?;
     let opts = MigrateOptions {
         batch: 100,
         ..MigrateOptions::default()
@@ -294,7 +294,7 @@ async fn check_index_reports_recall_per_nprobe() -> Result<(), QdrantError> {
     use rustmad_core::index::migrate::check;
     let e = env().await;
     let d = tmp("check");
-    let disk = DiskIndex::open(d.clone(), 1)?;
+    let disk = DiskIndex::open(d.clone(), Some(1))?;
     let opts = MigrateOptions {
         batch: 100,
         k: Some(10),

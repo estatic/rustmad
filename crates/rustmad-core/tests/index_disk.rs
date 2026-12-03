@@ -42,7 +42,7 @@ fn cos(a: &[f32], b: &[f32]) -> f32 {
 #[tokio::test]
 async fn disk_reupsert_after_delete_single_hit() -> Result<(), QdrantError> {
     let d = tmp("reupsert");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     idx.ensure_collection("c", 4).await?;
     let a = PointId::Num(7);
     idx.upsert("c", vec![pt(7, e(0), src("s"))]).await?;
@@ -58,7 +58,7 @@ async fn disk_reupsert_after_delete_single_hit() -> Result<(), QdrantError> {
 async fn disk_truncates_orphan_tail_on_open() -> Result<(), QdrantError> {
     let d = tmp("orphan");
     {
-        let idx = DiskIndex::open(d.clone(), 16)?;
+        let idx = DiskIndex::open(d.clone(), Some(16))?;
         idx.ensure_collection("c", 4).await?;
         idx.upsert("c", vec![pt(1, e(0), src("s")), pt(2, e(1), src("s"))])
             .await?;
@@ -69,7 +69,7 @@ async fn disk_truncates_orphan_tail_on_open() -> Result<(), QdrantError> {
     orphan[15] = 99;
     lists.append(0, &[(orphan, quant::encode(&e(2)))]).unwrap();
 
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     let hits = idx.search_dense("c", e(2), 10).await?;
     assert_eq!(hits.len(), 2, "{hits:?}");
     assert!(hits.iter().all(|h| h.id != PointId::Num(99)));
@@ -87,7 +87,7 @@ async fn disk_truncates_orphan_tail_on_open() -> Result<(), QdrantError> {
 #[tokio::test]
 async fn disk_upsert_existing_keeps_vector() -> Result<(), QdrantError> {
     let d = tmp("existing");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     idx.ensure_collection("c", 4).await?;
     idx.upsert("c", vec![pt(1, e(0), json!({"p": 1}))]).await?;
     idx.upsert("c", vec![pt(1, e(1), json!({"p": 2}))]).await?;
@@ -102,7 +102,7 @@ async fn disk_upsert_existing_keeps_vector() -> Result<(), QdrantError> {
 #[tokio::test]
 async fn disk_set_payloads_updates_series() -> Result<(), QdrantError> {
     let d = tmp("series");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     idx.ensure_collection("c", 4).await?;
     let a = PointId::Num(1);
     idx.upsert("c", vec![pt(1, e(0), src("s1"))]).await?;
@@ -125,7 +125,7 @@ async fn disk_set_payloads_updates_series() -> Result<(), QdrantError> {
 #[tokio::test]
 async fn disk_scroll_series_pages() -> Result<(), QdrantError> {
     let d = tmp("pages");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     idx.ensure_collection("c", 4).await?;
     let pts = (1..=5).map(|i| pt(i, e(0), src("s"))).collect();
     idx.upsert("c", pts).await?;
@@ -150,7 +150,7 @@ async fn disk_scroll_series_pages() -> Result<(), QdrantError> {
 #[tokio::test]
 async fn disk_dim_mismatch() -> Result<(), QdrantError> {
     let d = tmp("dim");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     idx.ensure_collection("c", 4).await?;
     let err = idx.ensure_collection("c", 8).await.unwrap_err();
     assert!(matches!(err, QdrantError::DimMismatch { .. }), "{err}");
@@ -161,7 +161,7 @@ async fn disk_dim_mismatch() -> Result<(), QdrantError> {
 #[tokio::test]
 async fn disk_missing_collection_is_404() -> Result<(), QdrantError> {
     let d = tmp("missing");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     let err = idx.search_dense("nope", e(0), 3).await.unwrap_err();
     assert!(
         matches!(err, QdrantError::Status { status: 404, .. }),
@@ -269,7 +269,7 @@ fn disk_auto_train_threshold() {
 #[tokio::test]
 async fn disk_index_rebuild_by_name() -> Result<(), QdrantError> {
     let d = tmp("rebuild-name");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     idx.ensure_collection("c", 8).await?;
     idx.upsert("c", clouds(50)).await?;
     idx.rebuild("c").await?;
@@ -315,7 +315,7 @@ fn max_rss_kb() -> i64 {
 #[ignore]
 async fn disk_rss_bench() -> Result<(), QdrantError> {
     let d = tmp("rss");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     let dim = 768;
     idx.ensure_collection("c", dim as u64).await?;
     let mut s = 11u64;
@@ -370,4 +370,13 @@ async fn disk_rss_bench() -> Result<(), QdrantError> {
     );
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
+}
+
+#[test]
+fn auto_nprobe_scales_with_groups() {
+    use rustmad_core::index::auto_nprobe;
+    assert_eq!(auto_nprobe(0), 16);
+    assert_eq!(auto_nprobe(24), 16);
+    assert_eq!(auto_nprobe(4096), 128);
+    assert_eq!(auto_nprobe(8192), 256);
 }

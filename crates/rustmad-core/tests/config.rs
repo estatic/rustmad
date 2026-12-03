@@ -343,7 +343,7 @@ fn index_defaults_to_qdrant() {
     let cfg = Config::from_toml_str(MIN, no_env).unwrap();
     assert_eq!(cfg.index.backend, Backend::Qdrant);
     assert_eq!(cfg.index.dir, PathBuf::from("/var/db/rustmad/index"));
-    assert_eq!(cfg.index.nprobe, 16);
+    assert_eq!(cfg.index.nprobe, None);
 }
 
 #[test]
@@ -353,7 +353,7 @@ fn index_disk_from_toml() {
     let cfg = Config::from_toml_str(&toml, no_env).unwrap();
     assert_eq!(cfg.index.backend, Backend::Disk);
     assert_eq!(cfg.index.dir, PathBuf::from("/tmp/x"));
-    assert_eq!(cfg.index.nprobe, 16);
+    assert_eq!(cfg.index.nprobe, None);
 }
 
 #[test]
@@ -375,4 +375,24 @@ fn index_env_overrides() {
     assert_eq!(cfg.index.dir, PathBuf::from("/tmp/y"));
     let bad = |k: &str| (k == "RUSTMAD_INDEX_BACKEND").then(|| "lance".to_string());
     assert!(Config::from_toml_str(MIN, bad).is_err());
+}
+
+#[test]
+fn index_nprobe_defaults_to_auto() {
+    let base = r#"
+        qdrant_url = "http://q:6333"
+        embed_model = "m"
+        [provider]
+        base_url = "http://p:11434"
+        model = "m"
+        "#;
+    assert_eq!(
+        Config::from_toml_str(base, no_env).unwrap().index.nprobe,
+        None
+    );
+    let set = format!("{base}\n[index]\nnprobe = 64\n");
+    assert_eq!(
+        Config::from_toml_str(&set, no_env).unwrap().index.nprobe,
+        Some(64)
+    );
 }

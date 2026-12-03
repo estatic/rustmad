@@ -59,7 +59,7 @@ async fn qdrant_store_contract() -> R {
 async fn disk_store_contract() -> R {
     let d = std::env::temp_dir().join(format!("rustmad-store-contract-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let store = Store::Disk(rustmad_core::index::DiskIndex::open(d.clone(), 16)?);
+    let store = Store::Disk(rustmad_core::index::DiskIndex::open(d.clone(), Some(16))?);
     let r = contract(&store).await;
     let _ = std::fs::remove_dir_all(&d);
     r
