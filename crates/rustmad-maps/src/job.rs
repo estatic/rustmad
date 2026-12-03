@@ -104,6 +104,15 @@ pub struct Snapshot {
 /// The current router, swapped after a graph build.
 pub type SharedRouter = Arc<std::sync::RwLock<Option<Arc<crate::route::Router>>>>;
 
+/// Test seam for the graph phase: gets the PBF paths.
+pub type GraphBuild = Arc<dyn Fn(&[PathBuf]) -> Result<(), String> + Send + Sync>;
+
+async fn md5_async(p: PathBuf) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || crate::pbf::md5_file(&p))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 pub struct Jobs {
     dir: PathBuf,
     versatiles: PathBuf,
@@ -118,6 +127,7 @@ pub struct Jobs {
     /// Tile turns this process finished: a repeated grant is released at once.
     finished: Arc<Mutex<BTreeSet<String>>>,
     watcher: std::sync::Once,
+    graph_build: Option<GraphBuild>,
     snap: Mutex<Snapshot>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -142,6 +152,7 @@ impl Jobs {
             fetch,
             finished: Default::default(),
             watcher: std::sync::Once::new(),
+            graph_build: None,
             snap: Mutex::new(Snapshot::default()),
             task: Mutex::new(None),
         })
@@ -151,6 +162,15 @@ impl Jobs {
     pub fn with_tick(self: Arc<Self>, tick: Duration) -> Arc<Self> {
         let mut j = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("with_tick before use"));
         j.tick = tick;
+        Arc::new(j)
+    }
+
+    /// Test seam: the graph phase calls `f(paths)` in place of the real build.
+    #[doc(hidden)]
+    pub fn with_graph_build(self: Arc<Self>, f: GraphBuild) -> Arc<Self> {
+        let mut j =
+            Arc::try_unwrap(self).unwrap_or_else(|_| panic!("with_graph_build before use"));
+        j.graph_build = Some(f);
         Arc::new(j)
     }
 
@@ -439,28 +459,64 @@ impl Jobs {
         self.sink.publish("progress", data);
     }
 
+    /// One region's PBF through the download queue: its `.md5` first (a good file in
+    /// place is kept), then the PBF, then the md5 check.
+    async fn fetch_pbf(&self, r: &RegionState, gen: u64) -> Result<(), String> {
+        let stem = file_stem(&r.id);
+        let pbf = self.pbf_path(&r.id);
+        let md5p = self.dir.join("pbf").join(format!("{stem}.osm.pbf.md5"));
+        self.fetch
+            .request(
+                json!({"op": "download", "ref": format!("maps:md5:{gen}:{stem}"),
+                       "url": format!("{}.md5", r.pbf_url),
+                       "dest": format!("pbf/{stem}.osm.pbf.md5"),
+                       "label": format!("road data: {} (md5)", r.id)}),
+                Until::Done,
+                &|w| self.set_waiting(w),
+            )
+            .await?;
+        let text = std::fs::read_to_string(&md5p);
+        let _ = std::fs::remove_file(&md5p);
+        let text = text.map_err(|e| format!("{}: {e}", md5p.display()))?;
+        let want =
+            crate::pbf::parse_md5(&text).map_err(|e| format!("{}.md5: {e}", r.pbf_url))?;
+        if pbf.exists() && md5_async(pbf.clone()).await? == want {
+            return Ok(());
+        }
+        let pref = format!("maps:pbf:{gen}:{stem}");
+        let started = Instant::now();
+        self.fetch
+            .request(
+                json!({"op": "download", "ref": pref, "url": r.pbf_url,
+                       "dest": format!("pbf/{stem}.osm.pbf"),
+                       "label": format!("road data: {}", r.id)}),
+                Until::Done,
+                &|w| {
+                    self.set_waiting(w);
+                    if let Some((d, t)) = self.fetch.progress(&pref) {
+                        self.report_phase(&r.id, d, t.unwrap_or(d), started);
+                    }
+                },
+            )
+            .await?;
+        let got = md5_async(pbf.clone()).await?;
+        if got != want {
+            let _ = std::fs::remove_file(&pbf);
+            return Err(format!(
+                "{}: md5 mismatch (got {got}, want {want})",
+                r.pbf_url
+            ));
+        }
+        Ok(())
+    }
+
     /// PBF downloads, then the graph build and the router swap. Error: (region, reason).
     async fn routing_phases(self: &Arc<Self>) -> Result<(), (String, String)> {
         self.set_phase("pbf");
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(20))
-            .user_agent("rustmad-maps")
-            .build()
-            .map_err(|e| (String::new(), e.to_string()))?;
+        let gen = self.snapshot().gen;
         let regions = self.snapshot().regions;
         for r in regions.iter().filter(|r| !r.pbf_done) {
-            let started = Instant::now();
-            let me = self.clone();
-            let id = r.id.clone();
-            let last = Mutex::new(Instant::now() - self.tick);
-            let progress = move |done: u64, total: u64| {
-                let mut l = last.lock().unwrap();
-                if l.elapsed() >= me.tick || done == total {
-                    *l = Instant::now();
-                    me.report_phase(&id, done, total, started);
-                }
-            };
-            crate::pbf::download(&http, &r.pbf_url, &self.pbf_path(&r.id), &progress)
+            self.fetch_pbf(r, gen)
                 .await
                 .map_err(|e| (r.id.clone(), e))?;
             if let Some(x) = self
@@ -477,6 +533,9 @@ impl Jobs {
         }
         self.set_phase("graph");
         let paths: Vec<PathBuf> = regions.iter().map(|r| self.pbf_path(&r.id)).collect();
+        if let Some(f) = &self.graph_build {
+            return f(&paths).map_err(|e| ("graph".to_string(), e));
+        }
         let me = self.clone();
         let started = Instant::now();
         let built = tokio::task::spawn_blocking(move || {

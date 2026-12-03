@@ -106,7 +106,7 @@ pub fn read_pbf(paths: &[PathBuf], progress: &dyn Fn(f32)) -> Result<RoadGraph, 
 }
 
 /// MD5 of a file, lowercase hex.
-fn md5_file(p: &std::path::Path) -> Result<String, String> {
+pub fn md5_file(p: &std::path::Path) -> Result<String, String> {
     use md5::{Digest, Md5};
     let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let mut h = Md5::new();
@@ -121,83 +121,16 @@ fn md5_file(p: &std::path::Path) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Download a Geofabrik PBF to `dest`: resume `<dest>.part` with HTTP Range, check the
-/// `.md5` published next to it. A good `dest` is kept. `progress(done, total)` in bytes.
-pub async fn download(
-    http: &reqwest::Client,
-    url: &str,
-    dest: &std::path::Path,
-    progress: &(dyn Fn(u64, u64) + Send + Sync),
-) -> Result<(), String> {
-    use tokio::io::AsyncWriteExt;
-    let want: String = http
-        .get(format!("{url}.md5"))
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("{url}.md5: {e}"))?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?
+/// The sum from a Geofabrik `.md5` file (`<hex>  <name>`), lowercase.
+pub fn parse_md5(text: &str) -> Result<String, String> {
+    let h = text
         .split_whitespace()
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if want.len() != 32 || !want.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("{url}.md5: not an md5 sum"));
+    if h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(h)
+    } else {
+        Err("not an md5 sum".into())
     }
-    if dest.exists() {
-        let d = dest.to_path_buf();
-        if tokio::task::spawn_blocking(move || md5_file(&d))
-            .await
-            .map_err(|e| e.to_string())??
-            == want
-        {
-            return Ok(());
-        }
-    }
-    let part = dest.with_extension("pbf.part");
-    if let Some(dir) = part.parent() {
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    let mut req = http.get(url);
-    if have > 0 {
-        req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
-    }
-    let mut resp = req.send().await.map_err(|e| format!("{url}: {e}"))?;
-    let resumed = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-    if !resumed && !resp.status().is_success() {
-        return Err(format!("{url}: HTTP {}", resp.status()));
-    }
-    let start = if resumed { have } else { 0 };
-    let total = start + resp.content_length().unwrap_or(0);
-    let mut f = tokio::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .append(resumed)
-        .truncate(!resumed)
-        .open(&part)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut done = start;
-    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("{url}: {e}"))? {
-        f.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        done += chunk.len() as u64;
-        progress(done, total.max(done));
-    }
-    f.flush().await.map_err(|e| e.to_string())?;
-    drop(f);
-    let p2 = part.clone();
-    let got = tokio::task::spawn_blocking(move || md5_file(&p2))
-        .await
-        .map_err(|e| e.to_string())??;
-    if got != want {
-        let _ = std::fs::remove_file(&part);
-        return Err(format!("{url}: md5 mismatch (got {got}, want {want})"));
-    }
-    std::fs::rename(&part, dest).map_err(|e| e.to_string())?;
-    Ok(())
 }

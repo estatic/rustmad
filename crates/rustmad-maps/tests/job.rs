@@ -285,23 +285,6 @@ async fn no_space_refused_before_cut() {
     assert!(calls(&e.dir).is_empty());
 }
 
-/// A Geofabrik stand-in: serves a PBF and a wrong `.md5`.
-async fn geofabrik_bad_md5() -> String {
-    let app = axum::Router::new()
-        .route(
-            "/europe/monaco-latest.osm.pbf",
-            axum::routing::get(|| async { vec![1u8; 1000] }),
-        )
-        .route(
-            "/europe/monaco-latest.osm.pbf.md5",
-            axum::routing::get(|| async { format!("{}  monaco-latest.osm.pbf", "0".repeat(32)) }),
-        );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let a = l.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    format!("http://{a}/")
-}
-
 #[tokio::test]
 async fn routing_off_skips_pbf() {
     let e = env("");
@@ -311,14 +294,52 @@ async fn routing_off_skips_pbf() {
     assert!(!e.dir.join("pbf").exists());
 }
 
+const MONACO_PBF: &str = "http://geofabrik.test/europe/monaco-latest.osm.pbf";
+
+fn md5_hex(b: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The fake queue serves the monaco PBF; `good`: its true md5, else zeros.
+fn serve_pbf(e: &mut Env, good: bool) -> Vec<u8> {
+    e.cfg.geofabrik_url = "http://geofabrik.test/".into();
+    let body: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+    let sum = if good { md5_hex(&body) } else { "0".repeat(32) };
+    let mut f = e.fake.files.lock().unwrap();
+    f.insert(MONACO_PBF.into(), body.clone());
+    f.insert(
+        format!("{MONACO_PBF}.md5"),
+        format!("{sum}  monaco-latest.osm.pbf\n").into_bytes(),
+    );
+    body
+}
+
+type Built = Arc<Mutex<Vec<Vec<PathBuf>>>>;
+
+/// Graph seam: records the PBF paths of every build.
+fn with_seam(j: Arc<Jobs>) -> (Arc<Jobs>, Built) {
+    let built: Built = Default::default();
+    let b2 = built.clone();
+    let j = j.with_graph_build(Arc::new(move |p: &[PathBuf]| {
+        b2.lock().unwrap().push(p.to_vec());
+        Ok(())
+    }));
+    (j, built)
+}
+
+fn routing(ids: &[&str]) -> Selection {
+    let mut s = sel(ids);
+    s.routing = true;
+    s
+}
+
 #[tokio::test]
 async fn pbf_md5_mismatch_fails_job_after_tiles() {
     let mut e = env("");
-    e.cfg.geofabrik_url = geofabrik_bad_md5().await;
-    let j = jobs(&e);
-    let mut s = sel(&["monaco"]);
-    s.routing = true;
-    j.start(s, &e.catalog, true).unwrap();
+    serve_pbf(&mut e, false);
+    let (j, _) = with_seam(jobs(&e));
+    j.start(routing(&["monaco"]), &e.catalog, true).unwrap();
     match wait_idle(&j).await {
         JobState::Failed(r) => assert!(r.contains("md5"), "{r}"),
         other => panic!("{other:?}"),
@@ -327,6 +348,45 @@ async fn pbf_md5_mismatch_fails_job_after_tiles() {
     assert_eq!(snap.phase, "pbf");
     assert!(e.dir.join("tiles/monaco.pmtiles").exists(), "tiles kept");
     assert!(!e.dir.join("pbf/monaco.osm.pbf").exists());
+}
+
+#[tokio::test]
+async fn pbf_via_queue_builds_graph() {
+    let mut e = env("");
+    let body = serve_pbf(&mut e, true);
+    let (j, built) = with_seam(jobs(&e));
+    j.start(routing(&["monaco"]), &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    let dl: Vec<serde_json::Value> = e
+        .fake
+        .bodies()
+        .into_iter()
+        .filter(|b| b["op"] == "download")
+        .collect();
+    assert_eq!(dl.len(), 2, "{dl:?}");
+    assert_eq!(dl[0]["dest"], "pbf/monaco.osm.pbf.md5");
+    assert_eq!(dl[0]["ref"], "maps:md5:1:monaco");
+    assert_eq!(dl[1]["dest"], "pbf/monaco.osm.pbf");
+    assert_eq!(dl[1]["ref"], "maps:pbf:1:monaco");
+    assert_eq!(dl[1]["url"], MONACO_PBF);
+    assert_eq!(
+        *built.lock().unwrap(),
+        [vec![e.dir.join("pbf/monaco.osm.pbf")]]
+    );
+    assert_eq!(std::fs::read(e.dir.join("pbf/monaco.osm.pbf")).unwrap(), body);
+    assert!(!e.dir.join("pbf/monaco.osm.pbf.md5").exists());
+}
+
+#[tokio::test]
+async fn good_pbf_not_downloaded_again() {
+    let mut e = env("");
+    let body = serve_pbf(&mut e, true);
+    std::fs::create_dir_all(e.dir.join("pbf")).unwrap();
+    std::fs::write(e.dir.join("pbf/monaco.osm.pbf"), &body).unwrap();
+    let (j, _) = with_seam(jobs(&e));
+    j.start(routing(&["monaco"]), &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert_eq!(e.fake.refs("download"), ["maps:md5:1:monaco"]);
 }
 
 /// Wait until `f` holds (5 s).
