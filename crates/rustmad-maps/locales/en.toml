@@ -98,3 +98,4 @@ route_not_connected = "The downloaded roads do not join these points: a region b
 wait_fetch_offline = "Download service is offline. The job waits."
 wait_queue = "Waiting in the download queue."
 zoom_busy = "Change the zoom after the current download."
+phase_finishing = "finishing"

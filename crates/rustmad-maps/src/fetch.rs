@@ -170,7 +170,10 @@ impl FetchClient {
         until: Until,
         wait: &(dyn Fn(Option<Waiting>) + Sync),
     ) -> Result<(), String> {
-        let r = body["ref"].as_str().ok_or("request without ref")?.to_string();
+        let r = body["ref"]
+            .as_str()
+            .ok_or("request without ref")?
+            .to_string();
         let mut rx = self.changes();
         let mut sent_epoch = None;
         loop {
@@ -202,8 +205,7 @@ impl FetchClient {
             if !online {
                 wait(Some(Waiting::Offline));
             } else {
-                if task.is_none() && sent_epoch != Some(epoch) && self.send(body.clone()).is_ok()
-                {
+                if task.is_none() && sent_epoch != Some(epoch) && self.send(body.clone()).is_ok() {
                     sent_epoch = Some(epoch);
                 }
                 match task.as_ref().map(|(s, _)| s.as_str()) {

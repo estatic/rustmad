@@ -171,8 +171,7 @@ impl Jobs {
     /// Test seam: the graph phase calls `f(paths)` in place of the real build.
     #[doc(hidden)]
     pub fn with_graph_build(self: Arc<Self>, f: GraphBuild) -> Arc<Self> {
-        let mut j =
-            Arc::try_unwrap(self).unwrap_or_else(|_| panic!("with_graph_build before use"));
+        let mut j = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("with_graph_build before use"));
         j.graph_build = Some(f);
         Arc::new(j)
     }
@@ -319,11 +318,19 @@ impl Jobs {
     /// A new selection while the job runs: new regions join the job, regions taken out
     /// are marked `removed` (a cut still waiting in the queue is cancelled). Another
     /// zoom → `Busy`.
-    fn merge(&self, sel: Selection, leaves: &[String], catalog: &[Region]) -> Result<(), MapsError> {
+    fn merge(
+        &self,
+        sel: Selection,
+        leaves: &[String],
+        catalog: &[Region],
+    ) -> Result<(), MapsError> {
         let mut cancel = Vec::new();
         {
             let mut s = self.snap.lock().unwrap();
-            if s.max_zoom != sel.max_zoom {
+            // The job ended or is closing since the caller looked: a short window, the
+            // user presses Download again.
+            if s.state != JobState::Running || s.phase == "finishing" || s.max_zoom != sel.max_zoom
+            {
                 return Err(MapsError::Busy);
             }
             let mut added = Vec::new();
@@ -435,15 +442,20 @@ impl Jobs {
                     return;
                 }
             }
-            if !self.has_work() {
+            // Check and close under one lock: a region added in between is not lost.
+            let more = {
+                let mut s = self.snap.lock().unwrap();
+                let more = has_work(&s);
+                if !more {
+                    s.phase = "finishing".into();
+                    s.regions.retain(|r| !r.removed);
+                }
+                more
+            };
+            if !more {
                 break;
             }
         }
-        self.snap
-            .lock()
-            .unwrap()
-            .regions
-            .retain(|r| !r.removed);
         self.remove_deselected();
         self.tiles.reload(&self.dir).await;
         {
@@ -464,14 +476,6 @@ impl Jobs {
             .regions
             .iter()
             .any(|r| r.id == id && r.removed)
-    }
-
-    /// Regions added during the job still need tiles or road data.
-    fn has_work(&self) -> bool {
-        let s = self.snapshot();
-        s.regions.iter().filter(|r| !r.removed).any(|r| {
-            r.status == RegionStatus::Pending || (s.routing && !r.pbf_done)
-        })
     }
 
     fn fail(&self, region: &str, reason: String) {
@@ -560,8 +564,7 @@ impl Jobs {
         let text = std::fs::read_to_string(&md5p);
         let _ = std::fs::remove_file(&md5p);
         let text = text.map_err(|e| format!("{}: {e}", md5p.display()))?;
-        let want =
-            crate::pbf::parse_md5(&text).map_err(|e| format!("{}.md5: {e}", r.pbf_url))?;
+        let want = crate::pbf::parse_md5(&text).map_err(|e| format!("{}.md5: {e}", r.pbf_url))?;
         if pbf.exists() && md5_async(pbf.clone()).await? == want {
             return Ok(());
         }
@@ -781,6 +784,14 @@ impl Jobs {
             }
         }
     }
+}
+
+/// Regions added during the job still need tiles or road data.
+fn has_work(s: &Snapshot) -> bool {
+    s.regions
+        .iter()
+        .filter(|r| !r.removed)
+        .any(|r| r.status == RegionStatus::Pending || (s.routing && !r.pbf_done))
 }
 
 fn file_len(p: &Path) -> u64 {

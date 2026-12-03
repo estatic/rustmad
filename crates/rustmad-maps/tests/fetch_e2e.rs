@@ -70,7 +70,8 @@ async fn geofabrik(body: Vec<u8>) -> String {
     format!("http://{a}/")
 }
 
-const FAKE_CLI: &str = "#!/bin/sh\nfor a in \"$@\"; do out=\"$a\"; done\nhead -c 1000 /dev/zero > \"$out\"\n";
+const FAKE_CLI: &str =
+    "#!/bin/sh\nfor a in \"$@\"; do out=\"$a\"; done\nhead -c 1000 /dev/zero > \"$out\"\n";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maps_job_through_fetch() {
@@ -151,17 +152,19 @@ async fn maps_job_through_fetch() {
 
     let t = Instant::now();
     while j.snapshot().state == JobState::Running {
-        assert!(
-            t.elapsed() < Duration::from_secs(30),
-            "{:?}",
-            j.snapshot()
-        );
+        assert!(t.elapsed() < Duration::from_secs(30), "{:?}", j.snapshot());
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(j.snapshot().state, JobState::Done, "{:?}", j.snapshot());
-    assert_eq!(std::fs::read(maps_dir.join("pbf/monaco.osm.pbf")).unwrap(), pbf);
+    assert_eq!(
+        std::fs::read(maps_dir.join("pbf/monaco.osm.pbf")).unwrap(),
+        pbf
+    );
     assert!(maps_dir.join("tiles/monaco.pmtiles").exists());
-    assert_eq!(*built.lock().unwrap(), [vec![maps_dir.join("pbf/monaco.osm.pbf")]]);
+    assert_eq!(
+        *built.lock().unwrap(),
+        [vec![maps_dir.join("pbf/monaco.osm.pbf")]]
+    );
     // The retained task states came over MQTT.
     let t = Instant::now();
     while client.state("maps:tiles:1:monaco").as_deref() != Some("done") {

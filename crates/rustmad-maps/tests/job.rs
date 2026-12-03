@@ -376,7 +376,10 @@ async fn pbf_via_queue_builds_graph() {
         *built.lock().unwrap(),
         [vec![e.dir.join("pbf/monaco.osm.pbf")]]
     );
-    assert_eq!(std::fs::read(e.dir.join("pbf/monaco.osm.pbf")).unwrap(), body);
+    assert_eq!(
+        std::fs::read(e.dir.join("pbf/monaco.osm.pbf")).unwrap(),
+        body
+    );
     assert!(!e.dir.join("pbf/monaco.osm.pbf.md5").exists());
 }
 
@@ -396,7 +399,10 @@ async fn good_pbf_not_downloaded_again() {
 async fn until(f: impl Fn() -> bool) {
     let t = Instant::now();
     while !f() {
-        assert!(t.elapsed() < Duration::from_secs(5), "condition not reached");
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "condition not reached"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -541,10 +547,7 @@ async fn zoom_change_during_job_busy() {
     j.start(sel(&["monaco"]), &e.catalog, true).unwrap();
     let mut s = sel(&["monaco"]);
     s.max_zoom = 13;
-    assert!(matches!(
-        j.start(s, &e.catalog, true),
-        Err(MapsError::Busy)
-    ));
+    assert!(matches!(j.start(s, &e.catalog, true), Err(MapsError::Busy)));
     assert_eq!(wait_idle(&j).await, JobState::Done);
 }
 
