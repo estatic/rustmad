@@ -367,6 +367,30 @@ impl QdrantClient {
         Ok((env.result.points, env.result.next_page_offset))
     }
 
+    /// Which of `ids` exist (no payload, no vectors).
+    pub async fn existing_ids(
+        &self,
+        name: &str,
+        ids: &[PointId],
+    ) -> Result<Vec<PointId>, QdrantError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/points", self.collection_url(name)?);
+        let body = json!({"ids": ids, "with_payload": false, "with_vector": false});
+        let resp = self.send(self.http.post(&url).json(&body)).await?;
+        #[derive(Deserialize)]
+        struct P {
+            id: PointId,
+        }
+        #[derive(Deserialize)]
+        struct Envelope {
+            result: Vec<P>,
+        }
+        let env: Envelope = decode(check(resp).await?).await?;
+        Ok(env.result.into_iter().map(|p| p.id).collect())
+    }
+
     /// A page of point ids only (no payload, no vectors).
     pub async fn scroll_ids(
         &self,

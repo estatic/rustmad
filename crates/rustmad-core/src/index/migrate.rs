@@ -519,12 +519,8 @@ async fn catch_up(
         let (ids, next) = disk
             .scroll_ids(name, cu.next_disk.clone(), opts.batch as usize)
             .await?;
-        let present: HashSet<PointId> = qdrant
-            .get_points(name, &ids)
-            .await?
-            .into_iter()
-            .map(|p| p.id)
-            .collect();
+        let present: HashSet<PointId> =
+            qdrant.existing_ids(name, &ids).await?.into_iter().collect();
         let gone: Vec<PointId> = ids.into_iter().filter(|i| !present.contains(i)).collect();
         if !gone.is_empty() {
             disk.delete_points(name, &gone).await?;
