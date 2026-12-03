@@ -19,9 +19,12 @@ async fn main() -> ExitCode {
         Ok(Command::RebuildIndex { collection, config }) => {
             return rebuild_index(collection.as_deref(), &config).await
         }
-        Ok(Command::MigrateIndex { collection, config }) => {
-            return migrate_index(collection.as_deref(), &config).await
-        }
+        Ok(Command::MigrateIndex {
+            direction,
+            collection,
+            switch: _,
+            config,
+        }) => return migrate_index(direction, collection.as_deref(), &config).await,
         Ok(Command::CheckIndex {
             collection,
             nprobe,
@@ -282,7 +285,11 @@ async fn rebuild_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
 
 /// `migrate-index --from-qdrant`: перенос коллекций из Qdrant и проверка качества.
 /// Выход 0 — все коллекции прошли порог; 1 — нет или ошибка.
-async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode {
+async fn migrate_index(
+    direction: rustmad_core::cli::Direction,
+    only: Option<&str>,
+    config: &std::path::Path,
+) -> ExitCode {
     use rustmad_core::index::migrate::{check_queries, migrate, MigrateOptions};
     let cfg = match Config::load(config) {
         Ok(cfg) => cfg,
@@ -301,17 +308,33 @@ async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
     let qdrant = rustmad_core::qdrant::QdrantClient::new(&cfg.qdrant_url);
     let embedder = Embedder::new(&cfg.provider, &cfg.embed_model);
     let mut out = std::io::stdout();
-    match migrate(
-        &qdrant,
-        &idx,
-        &embedder,
-        &check_queries(),
-        only,
-        &MigrateOptions::default(),
-        &mut out,
-    )
-    .await
-    {
+    let res = match direction {
+        rustmad_core::cli::Direction::FromQdrant => {
+            migrate(
+                &qdrant,
+                &idx,
+                &embedder,
+                &check_queries(),
+                only,
+                &MigrateOptions::default(),
+                &mut out,
+            )
+            .await
+        }
+        rustmad_core::cli::Direction::ToQdrant => {
+            rustmad_core::index::to_qdrant::to_qdrant(
+                &idx,
+                &qdrant,
+                &check_queries(),
+                &embedder,
+                only,
+                &MigrateOptions::default(),
+                &mut out,
+            )
+            .await
+        }
+    };
+    match res {
         Ok(reports) if reports.iter().all(|r| r.passed) => ExitCode::SUCCESS,
         Ok(_) => ExitCode::FAILURE,
         Err(e) => {

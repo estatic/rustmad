@@ -28,7 +28,7 @@ const CATCHUP_KEY: &str = "catchup_state";
 /// names: Qdrant may be shared with other programs, and an alias (`library` →
 /// `library_h`) resolves on read, so the disk collection gets the name the core asks for.
 pub const CORE_COLLECTIONS: [&str; 2] = [crate::search::DEFAULT_COLLECTION, "wiki"];
-const TOP: usize = 10;
+pub(crate) const TOP: usize = 10;
 
 #[derive(Debug, Clone)]
 pub struct MigrateOptions {
@@ -84,12 +84,12 @@ pub fn check_queries() -> Vec<String> {
         .collect()
 }
 
-fn dotf(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn dotf(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 /// Вставка в топ-10 без повторов id (повтор пачки после сбоя ничего не меняет).
-fn push_top(top: &mut Vec<(PointId, f32)>, id: &PointId, score: f32) {
+pub(crate) fn push_top(top: &mut Vec<(PointId, f32)>, id: &PointId, score: f32) {
     if top.iter().any(|(i, _)| i == id) {
         return;
     }
@@ -134,15 +134,7 @@ pub async fn migrate(
             v
         }
     };
-    let mut qvecs = Vec::with_capacity(queries.len());
-    for q in queries {
-        let mut v = embedder
-            .embed_query(q)
-            .await
-            .map_err(|e| QdrantError::Io(format!("embedding: {e}")))?;
-        quant::normalize(&mut v);
-        qvecs.push(v);
-    }
+    let qvecs = embed_queries(embedder, queries).await?;
     let mut out = Vec::new();
     for name in names {
         let r = migrate_one(qdrant, disk, &name, queries, &qvecs, opts, report).await?;
@@ -161,6 +153,23 @@ pub async fn migrate(
         );
     }
     Ok(out)
+}
+
+/// Normalized embeddings of the check queries.
+pub(crate) async fn embed_queries(
+    embedder: &Embedder,
+    queries: &[String],
+) -> Result<Vec<Vec<f32>>, QdrantError> {
+    let mut qvecs = Vec::with_capacity(queries.len());
+    for q in queries {
+        let mut v = embedder
+            .embed_query(q)
+            .await
+            .map_err(|e| QdrantError::Io(format!("embedding: {e}")))?;
+        quant::normalize(&mut v);
+        qvecs.push(v);
+    }
+    Ok(qvecs)
 }
 
 async fn migrate_one(

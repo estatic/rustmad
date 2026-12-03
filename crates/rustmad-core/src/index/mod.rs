@@ -9,6 +9,7 @@ pub mod kmeans;
 pub mod lists;
 pub mod migrate;
 pub mod quant;
+pub mod to_qdrant;
 
 use crate::qdrant::{
     is_valid_collection_name, Hit, Point, PointId, QdrantError, Schema, StoredPoint,

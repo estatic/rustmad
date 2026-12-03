@@ -1,4 +1,4 @@
-use rustmad_core::cli::{parse, Command};
+use rustmad_core::cli::{parse, Command, Direction};
 use std::path::PathBuf;
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -42,7 +42,9 @@ fn cli_migrate_index_needs_from_qdrant() {
     assert_eq!(
         parse(&args(&["migrate-index", "--from-qdrant"])),
         Ok(Command::MigrateIndex {
+            direction: Direction::FromQdrant,
             collection: None,
+            switch: false,
             config: PathBuf::from("rustmad.toml")
         })
     );
@@ -55,11 +57,28 @@ fn cli_migrate_index_needs_from_qdrant() {
             "/c.toml"
         ])),
         Ok(Command::MigrateIndex {
+            direction: Direction::FromQdrant,
             collection: Some("library".into()),
+            switch: false,
             config: PathBuf::from("/c.toml")
         })
     );
     assert!(parse(&args(&["migrate-index"])).is_err());
+    assert_eq!(
+        parse(&args(&[
+            "migrate-index",
+            "--to-qdrant",
+            "--switch",
+            "/c.toml"
+        ])),
+        Ok(Command::MigrateIndex {
+            direction: Direction::ToQdrant,
+            collection: None,
+            switch: true,
+            config: PathBuf::from("/c.toml")
+        })
+    );
+    assert!(parse(&args(&["migrate-index", "--to-qdrant", "--from-qdrant"])).is_err());
 }
 
 #[test]

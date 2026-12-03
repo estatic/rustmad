@@ -480,3 +480,152 @@ async fn migrate_catch_up_resumes() -> Result<(), QdrantError> {
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
 }
+
+/// Disk index `library` with 500 points, ids 51..=550, payload text "disk {i}".
+async fn disk_source(name: &str) -> Result<(PathBuf, DiskIndex), QdrantError> {
+    let d = tmp(name);
+    let disk = DiskIndex::open(d.clone(), Some(16))?;
+    disk.ensure_collection("library", DIM as u64).await?;
+    let pts: Vec<Point> = (51..=550u64)
+        .map(|i| Point {
+            id: PointId::Num(i),
+            vector: rand_vec(40_000 + i * 7919),
+            payload: json!({"type": "chunk", "text": format!("disk {i}"),
+                "sources": [{"series": "s", "title": format!("T{i}")}]}),
+            sparse: None,
+        })
+        .collect();
+    disk.upsert("library", pts).await?;
+    Ok((d, disk))
+}
+
+async fn assert_qdrant_equals_disk(q: &FakeQdrant, disk: &DiskIndex) -> Result<(), QdrantError> {
+    let got = q.points("library");
+    let ids: Vec<PointId> = got
+        .iter()
+        .map(|(id, _)| serde_json::from_value(id.clone()).unwrap())
+        .collect();
+    let mut want: Vec<u64> = (51..=550).collect();
+    let mut have: Vec<u64> = ids
+        .iter()
+        .map(|i| match i {
+            PointId::Num(n) => *n,
+            _ => panic!("uuid"),
+        })
+        .collect();
+    have.sort();
+    want.sort();
+    assert_eq!(have, want);
+    let on_disk = disk.get_points("library", &ids).await?;
+    for ((_, p), d) in got.iter().zip(&on_disk) {
+        assert_eq!(p, &d.payload);
+    }
+    for (id, v) in q.vectors("library") {
+        let n = id.as_u64().unwrap();
+        let text = format!("disk {n}");
+        let title = format!("T{n}");
+        let want = serde_json::to_value(lexical::doc_vector(&text, &[&title])).unwrap();
+        assert_eq!(v["bm25"], want, "sparse of {n}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn to_qdrant_copies_points_and_passes_gate() -> Result<(), QdrantError> {
+    use rustmad_core::index::to_qdrant::to_qdrant;
+    let e = env().await;
+    let q = FakeQdrant::start().await;
+    q.rank_by_vector();
+    let (d, disk) = disk_source("toq").await?;
+    let opts = MigrateOptions {
+        batch: 100,
+        ..MigrateOptions::default()
+    };
+    let r = to_qdrant(
+        &disk,
+        &QdrantClient::new(&q.uri()),
+        &e.queries,
+        &e.embedder,
+        None,
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    assert_eq!(r.len(), 1, "only collections that exist on disk: {r:?}");
+    assert!(r[0].passed && r[0].points == 500, "{r:?}");
+    assert_qdrant_equals_disk(&q, &disk).await?;
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}
+
+#[tokio::test]
+async fn to_qdrant_overwrites_stale_collection() -> Result<(), QdrantError> {
+    use rustmad_core::index::to_qdrant::to_qdrant;
+    let e = env().await; // Qdrant already has library ids 1..=500 with other payloads
+    e.q.rank_by_vector();
+    let (d, disk) = disk_source("toq-stale").await?;
+    let opts = MigrateOptions {
+        batch: 100,
+        ..MigrateOptions::default()
+    };
+    let r = to_qdrant(
+        &disk,
+        &QdrantClient::new(&e.q.uri()),
+        &e.queries,
+        &e.embedder,
+        Some("library"),
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    assert!(r[0].passed, "{r:?}");
+    assert_eq!(r[0].removed, 50, "{r:?}");
+    assert_qdrant_equals_disk(&e.q, &disk).await?;
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}
+
+#[tokio::test]
+async fn to_qdrant_resumes() -> Result<(), QdrantError> {
+    use rustmad_core::index::to_qdrant::to_qdrant;
+    let e = env().await;
+    let q = FakeQdrant::start().await;
+    q.rank_by_vector();
+    let client = QdrantClient::new(&q.uri());
+    let (d, disk) = disk_source("toq-resume").await?;
+    let stop = MigrateOptions {
+        batch: 50,
+        fail_after_batches: Some(2),
+        ..MigrateOptions::default()
+    };
+    let err = to_qdrant(
+        &disk,
+        &client,
+        &e.queries,
+        &e.embedder,
+        None,
+        &stop,
+        &mut Vec::new(),
+    )
+    .await;
+    assert!(err.is_err());
+    assert!(d.join("MIGRATING").exists(), "a crash keeps the flag");
+    let opts = MigrateOptions {
+        batch: 50,
+        ..MigrateOptions::default()
+    };
+    let r = to_qdrant(
+        &disk,
+        &client,
+        &e.queries,
+        &e.embedder,
+        None,
+        &opts,
+        &mut Vec::new(),
+    )
+    .await?;
+    assert!(r[0].passed, "{r:?}");
+    assert_qdrant_equals_disk(&q, &disk).await?;
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}

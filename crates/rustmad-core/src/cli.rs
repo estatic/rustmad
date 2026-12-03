@@ -11,9 +11,12 @@ pub enum Command {
         collection: Option<String>,
         config: PathBuf,
     },
-    /// `migrate-index --from-qdrant [--collection NAME] [CONFIG]`.
+    /// `migrate-index --from-qdrant|--to-qdrant [--collection NAME] [--switch] [CONFIG]`.
     MigrateIndex {
+        direction: Direction,
         collection: Option<String>,
+        /// After all collections pass the gate: write `[index] backend` into the config.
+        switch: bool,
         config: PathBuf,
     },
     /// `check-index [--collection NAME] [--nprobe 16,32,...] [CONFIG]`.
@@ -34,6 +37,13 @@ fn nprobe_list(v: &str) -> Result<Vec<usize>, String> {
             _ => Err(format!("--nprobe: bad value {p}")),
         })
         .collect()
+}
+
+/// Direction of `migrate-index`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    FromQdrant,
+    ToQdrant,
 }
 
 const DEFAULT_CONFIG: &str = "rustmad.toml";
@@ -68,17 +78,34 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::RebuildIndex { collection, config })
         }
         Some("migrate-index") => {
-            let rest = &args[1..];
-            if !rest.iter().any(|a| a == "--from-qdrant") {
-                return Err("migrate-index needs --from-qdrant".into());
+            let mut direction = None;
+            let mut switch = false;
+            let mut rest = Vec::new();
+            for a in &args[1..] {
+                let d = match a.as_str() {
+                    "--from-qdrant" => Direction::FromQdrant,
+                    "--to-qdrant" => Direction::ToQdrant,
+                    "--switch" => {
+                        switch = true;
+                        continue;
+                    }
+                    _ => {
+                        rest.push(a.clone());
+                        continue;
+                    }
+                };
+                if direction.replace(d).is_some() {
+                    return Err("migrate-index: give one of --from-qdrant, --to-qdrant".into());
+                }
             }
-            let rest: Vec<String> = rest
-                .iter()
-                .filter(|a| *a != "--from-qdrant")
-                .cloned()
-                .collect();
+            let direction = direction.ok_or("migrate-index needs --from-qdrant or --to-qdrant")?;
             let (collection, config) = sub_args(&rest)?;
-            Ok(Command::MigrateIndex { collection, config })
+            Ok(Command::MigrateIndex {
+                direction,
+                collection,
+                switch,
+                config,
+            })
         }
         Some("check-index") => {
             let mut nprobe = DEFAULT_NPROBE.to_vec();

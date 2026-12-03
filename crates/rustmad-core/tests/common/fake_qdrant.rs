@@ -25,6 +25,8 @@ struct Inner {
     collections: HashMap<String, Collection>,
     upserted: usize,
     payload_updates: usize,
+    /// `query` with a vector ranks points by cosine (off: every point scores 1.0).
+    rank: bool,
 }
 
 #[derive(Clone, Default)]
@@ -58,6 +60,11 @@ impl FakeQdrant {
 
     pub fn uri(&self) -> String {
         self.url.clone()
+    }
+
+    /// From now on a vector `query` ranks points by cosine to their dense vector.
+    pub fn rank_by_vector(&self) {
+        self.inner.lock().unwrap().rank = true;
     }
 
     /// Все точки коллекции: (id, payload).
@@ -355,6 +362,36 @@ async fn query(
         return not_found();
     };
     let limit = body["limit"].as_u64().unwrap_or(10) as usize;
+    if inner.rank {
+        if let Some(q) = body["query"].as_array() {
+            let q: Vec<f64> = q.iter().filter_map(Value::as_f64).collect();
+            let cos = |v: &Value| {
+                let v: Vec<f64> = v
+                    .get("dense")
+                    .unwrap_or(v)
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_f64).collect())
+                    .unwrap_or_default();
+                let dot: f64 = q.iter().zip(&v).map(|(a, b)| a * b).sum();
+                let n = |x: &[f64]| x.iter().map(|a| a * a).sum::<f64>().sqrt().max(1e-12);
+                dot / (n(&q) * n(&v))
+            };
+            let mut scored: Vec<(f64, &String, &Value)> = col
+                .points
+                .iter()
+                .map(|(id, (v, p))| (cos(v), id, p))
+                .collect();
+            scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let points: Vec<Value> = scored
+                .into_iter()
+                .take(limit)
+                .map(|(sc, id, p)| {
+                    json!({"id": serde_json::from_str::<Value>(id).unwrap(), "score": sc, "payload": p})
+                })
+                .collect();
+            return ok(json!({ "points": points }));
+        }
+    }
     let points: Vec<Value> = col
         .points
         .iter()
