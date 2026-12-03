@@ -178,25 +178,37 @@ unshare_library() {
 # The core config inside the core environment (the core template installs it there).
 LIVE_CONF=/usr/local/etc/rustmad/rustmad.toml
 
-# _index_of <file> — [index] backend of a config; no [index] backend — qdrant (the core
-# default). No file — exit 1.
-_index_of() {
-    [ -n "$1" ] && as_root test -f "$1" || return 1
-    _b=$(as_root cat "$1" | sed -n '/^\[index\]$/,/^\[/s/^backend = "\(.*\)"$/\1/p')
+# _conf_index <file> — [index] backend of a config on this host; no [index] backend — qdrant
+# (the core default). No file — exit 1.
+_conf_index() {
+    [ -n "$1" ] && [ -f "$1" ] || return 1
+    _b=$(sed -n '/^\[index\]$/,/^\[/s/^backend = "\(.*\)"$/\1/p' "$1")
     echo "${_b:-qdrant}"
 }
 
-# live_conf — path of the core config of an existing core environment on the host; "" — no core.
-live_conf() {
+# core_running — the core environment when it runs; "" otherwise.
+core_running() {
     _ce=$(find_existing core) || exit 1
-    [ -n "$_ce" ] || return 0
-    echo "$(backend_root "$_ce")$LIVE_CONF"
+    [ -n "$_ce" ] && [ "$(backend_status "$_ce")" = running ] && echo "$_ce"
+    return 0
 }
 
-# current_index — index of the installed core (the live config, else the master copy); "" — none.
+# _live_index <env> — [index] backend of the config inside the core jail. Read inside the jail
+# (jexec): a link in the jail resolves in the jail and cannot reach a host file.
+_live_index() {
+    # shellcheck disable=SC2016 # the inner sh expands $1 and $b
+    backend_exec "$1" sh -c '[ -f "$1" ] || exit 3; b=$(sed -n "/^\[index\]\$/,/^\[/s/^backend = \"\(.*\)\"\$/\1/p" "$1"); echo "${b:-qdrant}"' _ "$LIVE_CONF"
+}
+
+# current_index — index of the installed core (the config in the running core jail, else the
+# master copy); "" — none.
 current_index() {
-    _lc=$(live_conf) || exit 1
-    _index_of "$_lc" || _index_of "$CONF" || true
+    _ce=$(core_running) || exit 1
+    if [ -n "$_ce" ]; then
+        _i=$(_live_index "$_ce") || _i=""
+        [ -n "$_i" ] && { echo "$_i"; return 0; }
+    fi
+    _conf_index "$CONF" || true
 }
 
 # choose_index — INDEX from --index, else (with --yes) the current one or disk, else a dialog.
@@ -214,10 +226,11 @@ choose_index() {
     export INDEX
 }
 
-# _set_qdrant_url <file> <url> — replace the top-level qdrant_url line in place (owner and mode stay).
+# _set_qdrant_url <env> <url> — replace qdrant_url in the config inside the core jail, in place
+# (owner and mode stay). Runs inside the jail: a link cannot redirect the write to the host.
 _set_qdrant_url() {
     # shellcheck disable=SC2016 # the inner sh expands $1 and $2
-    as_root sh -c 'sed "s|^qdrant_url = .*|qdrant_url = \"$1\"|" "$2" > "$2.new" && cat "$2.new" > "$2" && rm -f "$2.new"' _ "$2" "$1"
+    backend_exec "$1" sh -c 'sed "s|^qdrant_url = .*|qdrant_url = \"$2\"|" "$1" > "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"' _ "$LIVE_CONF" "$2"
 }
 
 # start_migration <core env> — move the index of a running core to $INDEX, detached: a migration
@@ -229,8 +242,11 @@ start_migration() {
         qdrant)
             _dir=--to-qdrant
             _qu=http://${ADDR_qdrant:?}:6333
-            _set_qdrant_url "$(live_conf)" "$_qu"
-            [ -f "$CONF" ] && _set_qdrant_url "$CONF" "$_qu"
+            _set_qdrant_url "$1" "$_qu"
+            # The master copy is the user's own file on this host.
+            if [ -f "$CONF" ]; then
+                sed "s|^qdrant_url = .*|qdrant_url = \"$_qu\"|" "$CONF" > "$CONF.new" && cat "$CONF.new" > "$CONF" && rm -f "$CONF.new"
+            fi
             ;;
     esac
     backend_exec "$1" daemon -o /var/db/rustmad/migrate.log sh -c \

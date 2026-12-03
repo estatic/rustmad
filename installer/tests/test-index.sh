@@ -8,7 +8,8 @@
 
 export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
-    RUSTMAD_FSTAB="$TMP/fstab" RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
+    RUSTMAD_FSTAB="$TMP/fstab" RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec" \
+    RUSTMAD_MOCK_EXEC=1
 for s in qdrant llm kiwix sausagewiki rustmad-core proxy; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
     printf '#!/bin/sh\necho "%s JAIL=$JAIL" >> "%s"\n' "$s" "$TMP/prov.log" > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
@@ -55,6 +56,7 @@ check "migration_restarts_core" "$(n 'migrate-index --from-qdrant.*&& service ru
 check "live_conf_untouched" "$(cksum < "$LIVE")" "$before"
 check "migration_report" "$(n 'migration started' "$TMP/out")" "1"
 check "qdrant_kept" "$(n '^backend_destroy' "$RUSTMAD_MOCK_LOG")" "0"
+check "live_read_in_jail" "$(n '^backend_exec rustmad-core sh -c \[ -f' "$RUSTMAD_MOCK_LOG")" "1"
 # The same backend as the live config (no --index): no new migration.
 $I --services=core > /dev/null 2>&1
 check "no_second_migration" "$(n 'migrate-index' "$RUSTMAD_MOCK_LOG")" "1"
@@ -68,6 +70,7 @@ check "to_qdrant_created" "$(n '^backend_create rustmad-qdrant' "$RUSTMAD_MOCK_L
 q=$(backend_addr rustmad-qdrant)
 check "to_qdrant_live_url" "$(sed -n 's/^qdrant_url = "\(.*\)"$/\1/p' "$LIVE")" "http://$q:6333"
 check "to_qdrant_live_backend_kept" "$(sec index backend "$LIVE")" "disk"
+check "to_qdrant_edit_in_jail" "$(n '^backend_exec rustmad-core sh -c sed' "$RUSTMAD_MOCK_LOG")" "1"
 check "to_qdrant_migration" "$(n 'migrate-index --to-qdrant --switch' "$RUSTMAD_MOCK_LOG")" "1"
 reset
 
