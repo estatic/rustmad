@@ -44,7 +44,7 @@
 ## Components
 
 - ✅ Component contract v1: menu, pages through the core, MCP tools, MQTT presence and events
-- ✅ Download queue (`fetch`): every download of the project, one at a time, over MQTT (http, https, ftp, sftp, scp; resume; turns for tools with their own network use); Downloads page; installed with any component in every mode
+- ✅ Download queue (`fetch`): every download of the project, one at a time, over MQTT (http, https, ftp, sftp, scp; resume; turns for tools with their own network use); Downloads page; installed with any component in every mode; maps use it (tile cuts take a turn, road data are queue downloads, regions can be added during a download)
 - 🚧 Navigation: offline maps — component `rustmad-maps` ([design](docs/superpowers/specs/2026-11-30-maps-design.md))
   - ✅ Part 1a in code: Geofabrik region tree, size estimate, download of VersaTiles extracts with progress and ETA, Maps page (MapLibre, offline), MCP tools; install in Docker, local and FreeBSD modes
   - ✅ Part 1a: end-to-end check in Docker on Linux (Rancher Desktop) with an external MQTT broker

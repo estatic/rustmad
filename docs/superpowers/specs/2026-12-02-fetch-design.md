@@ -1,6 +1,6 @@
 # rustmad fetch — one download queue for the whole project (design)
 
-Date: 2026-12-02. Status: draft for the user's approval. "**Claude's call**" marks a choice
+Date: 2026-12-02. Status: approved; built in plans fetch-1 (service), fetch-2 (install), fetch-3 (maps). "**Claude's call**" marks a choice
 the user did not make; it can be challenged.
 
 ## 1. Intent
