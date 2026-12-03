@@ -265,6 +265,16 @@ fn ops_shell(state: &AppState, title: &str, current: &str, shown: &[&str]) -> Ht
     let open = state.open_ops();
     let items = component_items(state);
     let mut body = OPS_BODY.replace("{HEADER}", &header(title, Some(current), &items));
+    // Read only: the index changes through the installer (a migration, not a setting).
+    let index = match state.index_target() {
+        Some(t) if t.name == "index" => format!(
+            "@@ui.t089@@ {}",
+            esc(t.url.strip_prefix("file://").unwrap_or(&t.url))
+        ),
+        Some(t) => format!("@@ui.t090@@ {}", esc(&t.url)),
+        None => "—".to_string(),
+    };
+    body = body.replace("{INDEX}", &index);
     // Открытый режим: токен не нужен — формы токена нет, ops.js шлёт запросы без него.
     if open {
         body = body
@@ -366,6 +376,10 @@ const OPS_BODY: &str = concat!(
     "    <button type=\"button\" id=\"theme-default\">@@ui.t058@@</button>\n",
     "  </form>\n",
     "    <p class=\"hint\">@@ui.t059@@</p>\n",
+    "  </fieldset>\n",
+    "  <fieldset><legend>@@ui.t088@@</legend>\n",
+    "    <p id=\"index-backend\">{INDEX}</p>\n",
+    "    <p class=\"hint\">@@ui.t091@@</p>\n",
     "  </fieldset>\n",
     "  <fieldset><legend>@@ui.t060@@</legend>\n",
     "    <p class=\"hint\">@@ui.t061@@ <a href=\"/ui/status\">@@ui.t020@@</a>.</p>\n",

@@ -95,6 +95,10 @@ t084 = "Close"
 t085 = "Topics the assistant collected from library articles."
 t086 = "Edit the pages in the"
 t087 = "Source:"
+t088 = "Search index"
+t089 = "On disk:"
+t090 = "Qdrant:"
+t091 = "Change: run the installer with --index=disk or --index=qdrant. The index moves without re-indexing."
 
 [js]
 t001 = "Error:"
