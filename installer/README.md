@@ -50,7 +50,7 @@ wait: in the core jail it starts `rustmad-core migrate-index --from-qdrant|--to-
 in the background (log `/var/db/rustmad/migrate.log`); millions of points take hours to days.
 When the quality gate passes, the command writes `[index] backend` and the core restarts; when
 it fails, the core stays on the old index. `--index=qdrant` creates the Qdrant jail first and
-points `qdrant_url` at it. `--index=disk` never removes a Qdrant jail: the report marks it
+points `qdrant_url` at it, and stops the core for the migration (the disk index is one process per database): search is offline until the migration ends. `--index=disk` never removes a Qdrant jail: the report marks it
 unused. `status` shows the current index.
 
 The installer finds an existing service by name: its own environment `rustmad-<svc>` or a legacy name (`qdrant`, `kiwix`, `sausagewiki`, `rustmad`). It offers to reuse what it finds.

@@ -45,7 +45,7 @@ sh installer/install.sh remove kiwix --yes --confirm=kiwix
 запускает в фоне `rustmad-core migrate-index --from-qdrant|--to-qdrant --switch` (лог
 `/var/db/rustmad/migrate.log`); миллионы точек — от часов до суток. Порог качества пройден —
 команда пишет `[index] backend`, ядро перезапускается; не пройден — ядро остаётся на старом
-индексе. `--index=qdrant` сначала создаёт джейл Qdrant и направляет на него `qdrant_url`.
+индексе. `--index=qdrant` сначала создаёт джейл Qdrant и направляет на него `qdrant_url` и останавливает ядро на время переезда (дисковый индекс — один процесс на базу): поиск недоступен до конца переезда.
 `--index=disk` джейл Qdrant не удаляет: в отчёте он помечен как неиспользуемый. `status`
 показывает текущий индекс.
 

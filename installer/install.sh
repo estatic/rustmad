@@ -249,8 +249,16 @@ start_migration() {
             fi
             ;;
     esac
-    backend_exec "$1" daemon -o /var/db/rustmad/migrate.log sh -c \
-        "su -m rustmad -c 'rustmad-core migrate-index $_dir --switch $LIVE_CONF' && service rustmad restart"
+    _m="su -m rustmad -c 'rustmad-core migrate-index $_dir --switch $LIVE_CONF'"
+    if [ "$INDEX" = qdrant ]; then
+        # The core on the disk index holds its redb databases open (one process each): stop
+        # it for the migration; it starts on Qdrant after a switch, else on the disk index.
+        _m="service rustmad stop; $_m; service rustmad start"
+    else
+        # The core keeps serving from Qdrant meanwhile; restart after the switch.
+        _m="$_m && service rustmad restart"
+    fi
+    backend_exec "$1" daemon -o /var/db/rustmad/migrate.log sh -c "$_m"
     REPORT="$REPORT$(printf '%-12s migration started (%s -> %s); log /var/db/rustmad/migrate.log in %s' index "$CUR_INDEX" "$INDEX" "$1")
 "
     MIGRATING=1

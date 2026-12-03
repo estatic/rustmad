@@ -72,6 +72,8 @@ check "to_qdrant_live_url" "$(sed -n 's/^qdrant_url = "\(.*\)"$/\1/p' "$LIVE")" 
 check "to_qdrant_live_backend_kept" "$(sec index backend "$LIVE")" "disk"
 check "to_qdrant_edit_in_jail" "$(n '^backend_exec rustmad-core sh -c sed' "$RUSTMAD_MOCK_LOG")" "1"
 check "to_qdrant_migration" "$(n 'migrate-index --to-qdrant --switch' "$RUSTMAD_MOCK_LOG")" "1"
+# The disk index is one redb database per process: the core stops for the migration, then starts.
+check "to_qdrant_core_stopped" "$(n "sh -c service rustmad stop; su -m rustmad -c 'rustmad-core migrate-index --to-qdrant --switch [^']*'; service rustmad start" "$RUSTMAD_MOCK_LOG")" "1"
 reset
 
 $I --index=bogus --services=core > /dev/null 2>&1
