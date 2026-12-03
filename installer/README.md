@@ -18,7 +18,7 @@ sh installer/install.sh remove kiwix    # remove a service (confirm with the ser
 Without dialogs:
 
 ```sh
-sh installer/install.sh --yes --backend=sylve --services=qdrant,kiwix,sausagewiki,core \
+sh installer/install.sh --yes --backend=sylve --index=qdrant --services=qdrant,kiwix,sausagewiki,core \
     --provider-url=http://10.10.0.143:11434 --provider-model=qwen3:8b
 sh installer/install.sh remove kiwix --yes --confirm=kiwix
 ```
@@ -27,6 +27,7 @@ sh installer/install.sh remove kiwix --yes --confirm=kiwix
 |---|---|
 | `--backend=sylve\|jail` | backend; default `sylve` if Sylve is installed and running |
 | `--services=a,b` | services: `qdrant`, `llm`, `kiwix`, `sausagewiki`, `core` |
+| `--index=disk\|qdrant` | search index ([docs/disk-index.md](../docs/disk-index.md)): `disk` — low memory, slower search; `qdrant` — fast, several GB of RAM. Without the flag — a dialog; with `--yes` — the current index, else `disk`. A change on an existing core starts the migration (see below) |
 | `--provider=local` | local LLM (`ollama` in its own jail) instead of an external one |
 | `--provider-url=`, `--provider-model=` | external LLM provider (OpenAI-compatible) |
 | `--zeroclaw-url=` | ZeroClaw address; the token only via `ZEROCLAW_TOKEN` in the environment or the dialog |
@@ -40,7 +41,17 @@ The installer messages are in English.
 
 ## Services and dependencies
 
-Install order: `qdrant` → `llm` → `kiwix` → `sausagewiki` → `core`. `core` needs `qdrant`. Nginx (TLS, `*.home`) goes into the `core` jail.
+Install order: `qdrant` → `llm` → `kiwix` → `sausagewiki` → `core`. `core` needs `qdrant` only with `--index=qdrant`. Nginx (TLS, `*.home`) goes into the `core` jail.
+
+### Changing the search index
+
+Run the installer with the other `--index` on a host with the core. The installer does not
+wait: in the core jail it starts `rustmad-core migrate-index --from-qdrant|--to-qdrant --switch`
+in the background (log `/var/db/rustmad/migrate.log`); millions of points take hours to days.
+When the quality gate passes, the command writes `[index] backend` and the core restarts; when
+it fails, the core stays on the old index. `--index=qdrant` creates the Qdrant jail first and
+points `qdrant_url` at it. `--index=disk` never removes a Qdrant jail: the report marks it
+unused. `status` shows the current index.
 
 The installer finds an existing service by name: its own environment `rustmad-<svc>` or a legacy name (`qdrant`, `kiwix`, `sausagewiki`, `rustmad`). It offers to reuse what it finds.
 

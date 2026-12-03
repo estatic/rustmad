@@ -14,4 +14,5 @@ msg=$( (deps_order redis) 2>&1)
 case "$msg" in *"unknown service: redis (available: qdrant llm kiwix sausagewiki core)"*) r=yes ;; *) r="$msg" ;; esac
 check "unknown_service_message" "$r" "yes"
 check "comma_list" "$(deps_order "kiwix,core")" "qdrant kiwix core"
+check "disk_core_alone" "$(INDEX=disk deps_order core)" "core"
 finish
