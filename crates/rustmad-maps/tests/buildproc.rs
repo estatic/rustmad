@@ -98,3 +98,24 @@ fn child_over_the_limit_is_memory() {
     assert!(!dir.join("graph").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn limit_from_config_else_three_quarters_of_physical() {
+    use rustmad_maps::buildproc::{limit_bytes, physical_memory};
+    assert_eq!(limit_bytes(Some(2.0)), Some(2 * 1024 * 1024 * 1024));
+    let phys = physical_memory();
+    assert!(phys > 0);
+    assert_eq!(limit_bytes(None), Some(phys / 4 * 3));
+}
+
+#[test]
+fn estimate_and_reason() {
+    use rustmad_maps::buildproc::{estimate, memory_reason};
+    assert!(estimate(1_000_000_000) >= 2_000_000_000);
+    assert_eq!(estimate(0), 0);
+    let r = memory_reason(10 * 1024 * 1024 * 1024, 21 * 1024 * 1024 * 1024);
+    assert_eq!(
+        r,
+        "not enough memory for the routing graph (limit 10.0 GB, estimated need ~21.0 GB)"
+    );
+}

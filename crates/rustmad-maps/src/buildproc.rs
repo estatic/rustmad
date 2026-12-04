@@ -46,6 +46,81 @@ pub fn classify(status: ExitStatus, stderr: &str) -> Result<(), BuildError> {
     Err(BuildError::Failed(last.to_string()))
 }
 
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// Address space of the child per byte of PBF input. Measured on Slovakia (333 MB PBF):
+/// resident peak 520 MB (1.56 ×), address space ≈ 1.35 × resident with two malloc
+/// arenas → 2.1; rounded up.
+pub const GRAPH_BYTES_PER_PBF_BYTE: f64 = 2.2;
+
+/// Estimated memory the build needs for PBFs of `pbf_bytes` in total.
+pub fn estimate(pbf_bytes: u64) -> u64 {
+    (pbf_bytes as f64 * GRAPH_BYTES_PER_PBF_BYTE) as u64
+}
+
+/// The text of a refusal or a failure for lack of memory.
+pub fn memory_reason(limit: u64, need: u64) -> String {
+    format!(
+        "not enough memory for the routing graph (limit {:.1} GB, estimated need ~{:.1} GB)",
+        limit as f64 / GIB,
+        need as f64 / GIB
+    )
+}
+
+/// The child's memory limit: `graph_memory_gb`, else 75 % of the physical memory;
+/// none when the physical memory is unknown.
+pub fn limit_bytes(graph_memory_gb: Option<f64>) -> Option<u64> {
+    match graph_memory_gb {
+        Some(gb) => Some((gb * GIB) as u64),
+        None => match physical_memory() {
+            0 => None,
+            p => Some(p / 4 * 3),
+        },
+    }
+}
+
+/// Physical memory in bytes (0 — unknown). Inside a jail this is the host's memory.
+pub fn physical_memory() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("MemTotal:"))?
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .map_or(0, |kb| kb * 1024)
+    }
+    #[cfg(target_os = "freebsd")]
+    {
+        let mut v: libc::c_ulong = 0;
+        let mut len = std::mem::size_of::<libc::c_ulong>();
+        // SAFETY: the name is a NUL-terminated literal; v and len describe a valid buffer.
+        let rc = unsafe {
+            libc::sysctlbyname(
+                c"hw.physmem".as_ptr(),
+                (&mut v as *mut libc::c_ulong).cast(),
+                &mut len,
+                std::ptr::null(),
+                0,
+            )
+        };
+        if rc == 0 {
+            v as u64
+        } else {
+            0
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    {
+        0
+    }
+}
+
 /// Limit the address space of this process (`RLIMIT_AS`).
 #[cfg(unix)]
 fn set_mem_limit(bytes: u64) -> std::io::Result<()> {

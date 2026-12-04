@@ -354,6 +354,24 @@ async fn pbf_md5_mismatch_fails_job_after_tiles() {
 }
 
 #[tokio::test]
+async fn graph_over_the_memory_limit_refused_with_reason() {
+    let mut e = env("");
+    serve_pbf(&mut e, true);
+    e.cfg.graph_memory_gb = Some(1e-9);
+    let (j, built) = with_seam(jobs(&e));
+    j.start(routing(&["monaco"]), &e.catalog, true).unwrap();
+    match wait_idle(&j).await {
+        JobState::Failed(r) => assert!(
+            r.starts_with("not enough memory for the routing graph"),
+            "{r}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert!(built.lock().unwrap().is_empty(), "no build started");
+    assert!(e.dir.join("tiles/monaco.pmtiles").exists(), "tiles kept");
+}
+
+#[tokio::test]
 async fn pbf_via_queue_builds_graph() {
     let mut e = env("");
     let body = serve_pbf(&mut e, true);

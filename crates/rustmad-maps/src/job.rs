@@ -131,6 +131,8 @@ pub struct Jobs {
     finished: Arc<Mutex<BTreeSet<String>>>,
     watcher: std::sync::Once,
     graph_build: Option<GraphBuild>,
+    /// Memory limit of the graph build child (`buildproc::limit_bytes`).
+    graph_mem: Option<u64>,
     snap: Mutex<Snapshot>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -156,6 +158,7 @@ impl Jobs {
             finished: Default::default(),
             watcher: std::sync::Once::new(),
             graph_build: None,
+            graph_mem: crate::buildproc::limit_bytes(cfg.graph_memory_gb),
             snap: Mutex::new(Snapshot::default()),
             task: Mutex::new(None),
         })
@@ -629,6 +632,21 @@ impl Jobs {
             .filter(|r| !r.removed)
             .map(|r| self.pbf_path(&r.id))
             .collect();
+        let pbf_bytes: u64 = paths
+            .iter()
+            .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
+            .sum();
+        let need = crate::buildproc::estimate(pbf_bytes);
+        let memory = |limit: Option<u64>| match limit {
+            Some(l) => crate::buildproc::memory_reason(l, need),
+            None => format!(
+                "not enough memory for the routing graph (estimated need ~{:.1} GB)",
+                need as f64 / (1u64 << 30) as f64
+            ),
+        };
+        if self.graph_mem.is_some_and(|l| need > l) {
+            return Err(("graph".to_string(), memory(self.graph_mem)));
+        }
         if let Some(f) = self.graph_build.clone() {
             let p = paths.clone();
             return tokio::task::spawn_blocking(move || f(&p))
@@ -636,20 +654,65 @@ impl Jobs {
                 .map_err(|e| ("graph".to_string(), e.to_string()))?
                 .map_err(|e| ("graph".to_string(), e));
         }
-        let me = self.clone();
+        let fail = |e: String| ("graph".to_string(), e);
+        // The build runs in a child with a hard memory limit: over the limit only the
+        // child dies; a stopped job drops the child (kill_on_drop).
+        let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.arg("build-graph");
+        if let Some(l) = self.graph_mem {
+            cmd.arg("--mem-limit").arg(l.to_string());
+        }
+        cmd.arg("--out")
+            .arg(&self.dir)
+            .args(&paths)
+            // glibc: one 64 MB arena per thread counts against RLIMIT_AS.
+            .env("MALLOC_ARENA_MAX", "2")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(|e| fail(format!("build-graph: {e}")))?;
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let err_text = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let mut s = String::new();
+            let _ = tokio::io::BufReader::new(stderr)
+                .read_to_string(&mut s)
+                .await;
+            s
+        });
         let started = Instant::now();
+        {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(stdout).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                if let Some(f) = l
+                    .strip_prefix("progress ")
+                    .and_then(|v| v.parse::<f32>().ok())
+                {
+                    self.report_phase("graph", (f * 1000.0) as u64, 1000, started);
+                }
+            }
+        }
+        let status = child.wait().await.map_err(|e| fail(e.to_string()))?;
+        let err_text = err_text.await.unwrap_or_default();
+        match crate::buildproc::classify(status, &err_text) {
+            Ok(()) => {}
+            Err(crate::buildproc::BuildError::Memory) => return Err(fail(memory(self.graph_mem))),
+            Err(crate::buildproc::BuildError::Failed(m)) => return Err(fail(m)),
+        }
+        let dir = self.dir.clone();
         let built = tokio::task::spawn_blocking(move || {
-            let report = |f: f32| me.report_phase("graph", (f * 500.0) as u64, 1000, started);
-            let g = crate::pbf::read_pbf(&paths, &report)?;
-            let (router, order) = crate::route::Router::new(g, None);
-            router.set_blockages(&crate::blockages::load(&me.dir));
-            report(1.0 * 2.0);
-            crate::graph::save(router.graph(), &order, &me.dir).map_err(|e| e.to_string())?;
+            let (g, order) = crate::graph::load(&dir).map_err(|e| e.to_string())?;
+            let (router, _) = crate::route::Router::new(g, Some(order));
+            router.set_blockages(&crate::blockages::load(&dir));
             Ok::<_, String>(router)
         })
         .await
-        .map_err(|e| ("graph".to_string(), e.to_string()))?
-        .map_err(|e| ("graph".to_string(), e))?;
+        .map_err(|e| fail(e.to_string()))?
+        .map_err(fail)?;
         *self.router.write().unwrap() = Some(Arc::new(built));
         Ok(())
     }
