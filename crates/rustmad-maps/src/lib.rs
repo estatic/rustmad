@@ -3,6 +3,7 @@
 
 pub mod assets;
 pub mod blockages;
+pub mod buildproc;
 pub mod catalog;
 pub mod config;
 pub mod error;
