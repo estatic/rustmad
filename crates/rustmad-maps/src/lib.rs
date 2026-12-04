@@ -112,7 +112,13 @@ impl AppState {
         // A stored graph: build the CCH in the background (about a second per country).
         let slot = jobs.router();
         let dir = cfg.dir.clone();
+        let limit = buildproc::limit_bytes(cfg.graph_memory_gb);
         std::thread::spawn(move || {
+            // A graph too large for the limit is not loaded: it would take the host's memory.
+            if let Some(reason) = buildproc::serve_check(&dir, limit) {
+                eprintln!("rustmad-maps: {reason}");
+                return;
+            }
             if let Ok((g, order)) = graph::load(&dir) {
                 let (r, _) = route::Router::new(g, Some(order));
                 r.set_blockages(&blockages::load(&dir));

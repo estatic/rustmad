@@ -111,11 +111,30 @@ fn limit_from_config_else_three_quarters_of_physical() {
 #[test]
 fn estimate_and_reason() {
     use rustmad_maps::buildproc::{estimate, memory_reason};
-    assert!(estimate(1_000_000_000) >= 2_000_000_000);
+    assert_eq!(estimate(1_000_000_000), 1_500_000_000);
     assert_eq!(estimate(0), 0);
     let r = memory_reason(10 * 1024 * 1024 * 1024, 21 * 1024 * 1024 * 1024);
     assert_eq!(
         r,
         "not enough memory for the routing graph (limit 10.0 GB, estimated need ~21.0 GB)"
+    );
+}
+
+#[test]
+fn serve_need_from_graph_files() {
+    use rustmad_maps::buildproc::{serve_need, serve_reason, SERVE_BYTES_PER_GRAPH_BYTE};
+    let dir = std::env::temp_dir().join(format!("serve-need-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("graph")).unwrap();
+    std::fs::write(dir.join("graph/a.bin"), vec![0u8; 1000]).unwrap();
+    std::fs::write(dir.join("graph/b.bin"), vec![0u8; 3000]).unwrap();
+    assert_eq!(
+        serve_need(&dir).unwrap(),
+        (4000.0 * SERVE_BYTES_PER_GRAPH_BYTE) as u64
+    );
+    assert!(serve_need(&dir.join("none")).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        serve_reason(10 * 1024 * 1024 * 1024, 14 * 1024 * 1024 * 1024),
+        "routing graph too large for the memory limit (limit 10.0 GB, needs ~14.0 GB): routing is off"
     );
 }

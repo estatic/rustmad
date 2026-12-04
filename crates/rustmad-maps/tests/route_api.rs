@@ -130,6 +130,22 @@ async fn stored_graph_loaded_on_start() {
     panic!("graph not loaded");
 }
 
+#[tokio::test]
+async fn stored_graph_over_the_limit_not_loaded() {
+    let s = serve(false).await;
+    let g = small_graph();
+    let (_, order) = Router::new(g.clone(), None);
+    rustmad_maps::graph::save(&g, &order, &s.dir).unwrap();
+    let mut cfg = rustmad_maps::config::Config::load(&s.dir.join("maps.toml")).unwrap();
+    cfg.graph_memory_gb = Some(1e-9);
+    let st = rustmad_maps::AppState::new(cfg);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(
+        st.router().is_none(),
+        "a graph over the limit stays unloaded"
+    );
+}
+
 /// Hidden flag for the core (`library_along`): JSON with the line; not in the schema,
 /// so the model does not ask for a long answer.
 #[tokio::test]

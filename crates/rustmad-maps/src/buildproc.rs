@@ -48,10 +48,39 @@ pub fn classify(status: ExitStatus, stderr: &str) -> Result<(), BuildError> {
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
-/// Address space of the child per byte of PBF input. Measured on Slovakia (333 MB PBF):
-/// resident peak 520 MB (1.56 ×), address space ≈ 1.35 × resident with two malloc
-/// arenas → 2.1; rounded up.
-pub const GRAPH_BYTES_PER_PBF_BYTE: f64 = 2.2;
+/// Memory of a routing graph job per byte of PBF input: the build child and then the
+/// service holding the router. 25 regions (9.6 GB PBF): build peak 9.8 GB, the service
+/// with the router 10.5 GB (peak 13.3 GB) → about 1.4; rounded up. A small extract has a
+/// higher ratio (Slovakia 2.1) but fits anyway; the hard limit is the real guard.
+pub const GRAPH_BYTES_PER_PBF_BYTE: f64 = 1.5;
+
+/// Memory of the service holding a loaded router per byte of the saved `graph/` files
+/// (25 regions: 4.4 GB of files → 13.3 GB peak).
+pub const SERVE_BYTES_PER_GRAPH_BYTE: f64 = 3.1;
+
+/// Estimated memory to load the saved graph of `<dir>/graph` into the router.
+pub fn serve_need(dir: &std::path::Path) -> std::io::Result<u64> {
+    let mut total = 0u64;
+    for e in std::fs::read_dir(dir.join("graph"))? {
+        total += e?.metadata()?.len();
+    }
+    Ok((total as f64 * SERVE_BYTES_PER_GRAPH_BYTE) as u64)
+}
+
+/// The text when a saved graph is too large to load.
+pub fn serve_reason(limit: u64, need: u64) -> String {
+    format!(
+        "routing graph too large for the memory limit (limit {:.1} GB, needs ~{:.1} GB): routing is off",
+        limit as f64 / GIB,
+        need as f64 / GIB
+    )
+}
+
+/// None when the saved graph fits `limit` (or no limit); else the reason.
+pub fn serve_check(dir: &std::path::Path, limit: Option<u64>) -> Option<String> {
+    let need = serve_need(dir).ok()?;
+    limit.filter(|l| need > *l).map(|l| serve_reason(l, need))
+}
 
 /// Estimated memory the build needs for PBFs of `pbf_bytes` in total.
 pub fn estimate(pbf_bytes: u64) -> u64 {

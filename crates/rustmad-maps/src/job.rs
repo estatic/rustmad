@@ -706,6 +706,9 @@ impl Jobs {
             Err(crate::buildproc::BuildError::Memory) => return Err(fail(memory(self.graph_mem))),
             Err(crate::buildproc::BuildError::Failed(m)) => return Err(fail(m)),
         }
+        if let Some(reason) = crate::buildproc::serve_check(&self.dir, self.graph_mem) {
+            return Err(fail(reason));
+        }
         let dir = self.dir.clone();
         let built = tokio::task::spawn_blocking(move || {
             let (g, order) = crate::graph::load(&dir).map_err(|e| e.to_string())?;
