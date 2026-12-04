@@ -62,44 +62,93 @@ pub fn zone_radius_m(population: u64) -> f64 {
     ((population as f64 / 1000.0).powf(0.4) * 1000.0).clamp(500.0, 15_000.0)
 }
 
-/// Mark arcs whose middle geometry point lies in a place zone.
-fn people_mask(g: &RoadGraph) -> Vec<bool> {
+/// Population of a place for its zone: the OSM `population`, else an estimate by kind
+/// (most villages and hamlets have no `population` tag).
+pub fn effective_population(kind: &str, population: u64) -> u64 {
+    if population > 0 {
+        return population;
+    }
+    match kind {
+        "city" => 50_000,
+        "suburb" => 10_000,
+        "town" => 5_000,
+        "village" => 300,
+        "hamlet" => 50,
+        _ => 0,
+    }
+}
+
+/// Weight of a place by its size: `(log10(population) − 1) / 5`, 0.1…1 (hamlet of 50 ≈ 0.14,
+/// village of 300 ≈ 0.3, town of 5 000 ≈ 0.54, city of 100 000 = 0.8, 1 000 000 = 1).
+/// A village centre then costs far less than a city's outskirts.
+pub fn place_weight(population: u64) -> f64 {
+    (((population.max(1) as f64).log10() - 1.0) / 5.0).clamp(0.1, 1.0)
+}
+
+/// Closeness of every arc to populated places, 0…255. At a point: the place weight
+/// (`place_weight`) within half the zone radius of a place, falling linearly to 0 at the
+/// radius; the largest over the places. An arc gets the mean along its length (sampled every ≤ 100 m), so a long arc
+/// that only touches a zone gets little.
+fn people_closeness(g: &RoadGraph) -> Vec<u8> {
     use rstar::AABB;
-    let zones: Vec<GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, usize>> = g
+    /// A place zone's box with (lat, lon, radius m, weight).
+    type Zone = GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, (f64, f64, f64, f64)>;
+    const STEP_M: f64 = 100.0;
+    let zones: Vec<Zone> = g
         .places
         .iter()
-        .enumerate()
-        .filter(|(_, p)| p.population > 0)
-        .map(|(i, p)| {
-            let r = zone_radius_m(p.population);
-            let dlat = r / 111_320.0;
-            let dlon = dlat / p.lat.to_radians().cos().max(0.01);
-            GeomWithData::new(
-                rstar::primitives::Rectangle::from_corners(
-                    [p.lon - dlon, p.lat - dlat],
-                    [p.lon + dlon, p.lat + dlat],
-                ),
-                i,
-            )
+        .filter_map(|p| {
+            let pop = effective_population(&p.kind, p.population);
+            (pop > 0).then(|| {
+                let r = zone_radius_m(pop);
+                let dlat = r / 111_320.0;
+                let dlon = dlat / p.lat.to_radians().cos().max(0.01);
+                GeomWithData::new(
+                    rstar::primitives::Rectangle::from_corners(
+                        [p.lon - dlon, p.lat - dlat],
+                        [p.lon + dlon, p.lat + dlat],
+                    ),
+                    (p.lat, p.lon, r, place_weight(pop)),
+                )
+            })
         })
         .collect();
     if zones.is_empty() {
-        return vec![false; g.head.len()];
+        return vec![0; g.head.len()];
     }
     let tree = RTree::bulk_load(zones);
+    let at = |lat: f64, lon: f64| -> f64 {
+        tree.locate_in_envelope_intersecting(&AABB::from_point([lon, lat]))
+            .map(|z| {
+                let (plat, plon, r, w) = z.data;
+                w * ((r - haversine(plat, plon, lat, lon)) / (r / 2.0)).clamp(0.0, 1.0)
+            })
+            .fold(0.0, f64::max)
+    };
     (0..g.head.len())
         .map(|a| {
             let (s, e) = (
                 g.arc_geom_first[a] as usize,
                 g.arc_geom_first[a + 1] as usize,
             );
-            let m = s + (e - s) / 2;
-            let pt = [g.geom_lon[m] as f64, g.geom_lat[m] as f64];
-            tree.locate_in_envelope_intersecting(&AABB::from_point(pt))
-                .any(|z| {
-                    let p = &g.places[z.data];
-                    haversine(p.lat, p.lon, pt[1], pt[0]) <= zone_radius_m(p.population)
-                })
+            let pt = |k: usize| (g.geom_lat[k] as f64, g.geom_lon[k] as f64);
+            let (mut sum, mut len) = (0.0, 0.0);
+            for k in s..e.saturating_sub(1) {
+                let (p, q) = (pt(k), pt(k + 1));
+                let d = haversine(p.0, p.1, q.0, q.1);
+                let n = (d / STEP_M).ceil().max(1.0) as usize;
+                for i in 0..n {
+                    let t = (i as f64 + 0.5) / n as f64;
+                    sum += d / n as f64 * at(p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+                }
+                len += d;
+            }
+            let c = if len > 0.0 {
+                sum / len
+            } else {
+                at(pt(s).0, pt(s).1)
+            };
+            (c * 255.0).round() as u8
         })
         .collect()
 }
@@ -299,8 +348,8 @@ pub struct Router {
     nodes: RTree<NodePoint>,
     /// Node is in the largest strongly connected component.
     main: Vec<bool>,
-    /// Arc lies in a populated-place zone.
-    people: Vec<bool>,
+    /// Closeness of the arc to populated places, 0…255 (`people_closeness`).
+    people: Vec<u8>,
     /// Travel time in deciseconds per arc (no factors).
     time_ds: Vec<u32>,
     cache: Mutex<Vec<((Settings, u64), Weighted)>>,
@@ -342,7 +391,7 @@ impl Router {
             .map(|i| GeomWithData::new([g.node_lon[i] as f64, g.node_lat[i] as f64], i as u32))
             .collect();
         let main = main_component(&g);
-        let people = people_mask(&g);
+        let people = people_closeness(&g);
         let r = Router {
             nodes: RTree::bulk_load(pts),
             main,
@@ -436,15 +485,16 @@ impl Router {
                 if flags & FLAG_TRACK != 0 {
                     levels.push(s.track);
                 }
-                if self.people.get(a).copied().unwrap_or(false) {
-                    // "forbid" is a heavy penalty: start and finish usually lie in towns.
-                    f *= match s.people {
-                        Level::Allow => 1,
-                        Level::Little => 2,
-                        Level::Strong => 5,
-                        Level::Forbid => 20,
-                    };
-                }
+                // "forbid" is a heavy penalty: start and finish usually lie in towns.
+                let full: u64 = match s.people {
+                    Level::Allow => 1,
+                    Level::Little => 2,
+                    Level::Strong => 5,
+                    Level::Forbid => 20,
+                };
+                // Factor 1 … full by closeness: the router prefers roads farther from people.
+                let near = self.people.get(a).copied().unwrap_or(0) as u64;
+                let people_255 = 255 + (full - 1) * near;
                 for l in levels {
                     match l.factor() {
                         Some(x) => f *= x,
@@ -454,7 +504,8 @@ impl Router {
                 if blocked.get(a).copied().unwrap_or(false) {
                     return INF_WEIGHT;
                 }
-                self.time_ds[a].saturating_mul(f).min(INF_WEIGHT - 1)
+                let w = self.time_ds[a] as u64 * f as u64 * people_255 / 255;
+                w.min((INF_WEIGHT - 1) as u64) as u32
             })
             .collect()
     }
@@ -804,14 +855,15 @@ impl Router {
             .g
             .places
             .iter()
-            .filter(|p| p.population > 0)
             .filter(|p| p.lon >= w && p.lon <= e && p.lat >= s && p.lat <= n)
-            .map(|p| PeopleZone {
+            .map(|p| (p, effective_population(&p.kind, p.population)))
+            .filter(|(_, pop)| *pop > 0)
+            .map(|(p, pop)| PeopleZone {
                 lon: p.lon,
                 lat: p.lat,
-                radius_m: zone_radius_m(p.population),
+                radius_m: zone_radius_m(pop),
                 name: p.name.clone(),
-                population: p.population,
+                population: pop,
             })
             .collect();
         v.sort_by_key(|a| std::cmp::Reverse(a.population));
