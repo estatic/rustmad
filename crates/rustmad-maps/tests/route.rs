@@ -488,11 +488,13 @@ mod people {
         assert_eq!(zone_radius_m(5_000_000), 15_000.0);
     }
 
+    /// A town of 2 000 weighs 0.46: "forbid" takes the 9 km loop instead of 2.4 km
+    /// through the centre ("strong" crosses it: places are weighted by size).
     #[test]
-    fn strong_people_takes_the_loop_around_town() {
+    fn forbid_people_takes_the_loop_around_town() {
         let rt = town("2000");
         let s = Settings {
-            people: Level::Strong,
+            people: Level::Forbid,
             ..Settings::default()
         };
         let r = rt.route(&[A, B], &s).unwrap();
@@ -508,6 +510,124 @@ mod people {
             ..Settings::default()
         };
         assert!(passes(&rt.route(&[A, B], &s).unwrap().geometry, N3));
+    }
+
+    /// The town graph with a place node of `kind` and optional population; the loop
+    /// runs at latitude `loop_lat`.
+    fn place(kind: &str, pop: Option<&str>, loop_lat: f64) -> Router {
+        let mut tags = vec![
+            ("place".to_string(), kind.to_string()),
+            ("name".to_string(), "Place".to_string()),
+        ];
+        if let Some(p) = pop {
+            tags.push(("population".to_string(), p.to_string()));
+        }
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.03),
+            n(3, 45.0, 15.015),
+            n(7, loop_lat, 15.0),
+            n(8, loop_lat, 15.03),
+            Elem::Node {
+                id: 60,
+                lat: 45.0,
+                lon: 15.015,
+                tags,
+            },
+        ];
+        let ways = [
+            way(1, &[1, 3, 2], &[("highway", "residential")]),
+            way(2, &[1, 7, 8, 2], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
+    #[test]
+    fn default_population_by_kind() {
+        use rustmad_maps::route::effective_population as ep;
+        assert_eq!(ep("city", 0), 50_000);
+        assert_eq!(ep("town", 0), 5_000);
+        assert_eq!(ep("suburb", 0), 10_000);
+        assert_eq!(ep("village", 0), 300);
+        assert_eq!(ep("hamlet", 0), 50);
+        assert_eq!(ep("village", 810), 810);
+    }
+
+    #[test]
+    fn village_without_population_is_avoided() {
+        // The village gets a zone (300 people, 0.62 km). A loop just outside it (3.9 km
+        // against 2.4 km through the centre): "forbid" goes round; without a zone every
+        // level would cross.
+        let rt = place("village", None, 45.007);
+        let s = Settings {
+            people: Level::Forbid,
+            ..Settings::default()
+        };
+        let r = rt.route(&[A, B], &s).unwrap();
+        assert!(!passes(&r.geometry, N3), "loop around the village");
+    }
+
+    #[test]
+    fn village_without_population_on_the_layer() {
+        let rt = place("village", None, 45.03);
+        let z = rt.people_in([14.9, 44.9, 15.1, 45.1], 10);
+        assert_eq!(z.len(), 1, "{z:?}");
+        assert_eq!(z[0].population, 300);
+    }
+
+    /// Start and finish 10 km north of a big city's centre, inside its 14.5 km zone; the
+    /// south way passes 7.8 km from the centre and is a little shorter, the north way
+    /// passes 12.2 km away.
+    #[test]
+    fn strong_prefers_the_way_farther_from_the_centre() {
+        let nodes = [
+            n(1, 45.09, 15.0),
+            n(2, 45.09, 15.06),
+            n(3, 45.11, 15.0),
+            n(4, 45.11, 15.06),
+            n(5, 45.072, 15.0),
+            n(6, 45.072, 15.06),
+            Elem::Node {
+                id: 60,
+                lat: 45.0,
+                lon: 15.03,
+                tags: vec![
+                    ("place".into(), "city".into()),
+                    ("name".into(), "City".into()),
+                    ("population".into(), "800000".into()),
+                ],
+            },
+        ];
+        let ways = [
+            way(1, &[1, 3, 4, 2], &[("highway", "residential")]),
+            way(2, &[1, 5, 6, 2], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        let rt = Router::new(g, None).0;
+        let (s, e) = ([15.0, 45.09], [15.06, 45.09]);
+        let allow = rt.route(&[s, e], &Settings::default()).unwrap();
+        assert!(
+            passes(&allow.geometry, [15.03, 45.072]) || passes(&allow.geometry, [15.0, 45.072]),
+            "allow: the shorter south way"
+        );
+        let strong = Settings {
+            people: Level::Strong,
+            ..Settings::default()
+        };
+        let r = rt.route(&[s, e], &strong).unwrap();
+        assert!(
+            passes(&r.geometry, [15.0, 45.11]),
+            "strong: the north way, farther from the centre"
+        );
     }
 
     #[test]
