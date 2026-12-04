@@ -203,6 +203,6 @@ Not code. Do it after Tasks 1–4 are committed.
 
 - [ ] Build `rustmad-core` on `aaaeo` from `git archive index-choice`; install as `/usr/local/bin/rustmad-core-check` in `aaael` (the service binary is not replaced).
 - [ ] Run catch-up detached as user `rustmad`: `rustmad-core-check migrate-index --from-qdrant --collection library <config>` (no `--switch`); log `/var/db/rustmad/migrate.log`. While it runs, ingest answers 503 "идёт переезд индекса" — **ask the user before starting**.
-- [ ] Read the report: `added`, `removed`, recall at the auto `nprobe` (128). Record in `HANDOFF.md` (rustmad-l).
+- [ ] Read the report: `added`, `removed`, recall at the auto `nprobe` (128). Record in the internal notes.
 - [ ] **Ask the user** to switch. On yes: back up `rustmad.toml` (`rustmad.toml.bak-pre-disk`) and `rustmad-core` (`rustmad-core.bak-pre-disk`), install the new binary, write `[index] backend = "disk"`, `service rustmad restart`, check status line `index` = disk and one chat search.
 - [ ] Qdrant jail `aaaei` stays until the user decides (stop only through Sylve).
