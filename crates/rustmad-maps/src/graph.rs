@@ -112,8 +112,10 @@ impl RoadGraph {
     }
 }
 
+/// A car road from pass 1; its nodes are `refs[start..end]` of the build's flat list.
 struct Road {
-    refs: Vec<i64>,
+    start: usize,
+    end: usize,
     name: u32,
     title: u32,
     class: u8,
@@ -131,8 +133,8 @@ fn yes(v: Option<&str>) -> bool {
     matches!(v, Some(v) if v != "no" && v != "0" && v != "false")
 }
 
-/// Car-routable road from way tags; none if cars may not use it.
-fn road(refs: Vec<i64>, tags: &[(String, String)], name: u32) -> Option<Road> {
+/// Car-routable road from way tags; none if cars may not use it. Range and names: the caller.
+fn road(tags: &[(String, String)]) -> Option<Road> {
     let hw = tag(tags, "highway");
     let ferry = tag(tags, "route") == Some("ferry");
     let (class, base, link) = match hw.unwrap_or("") {
@@ -191,8 +193,9 @@ fn road(refs: Vec<i64>, tags: &[(String, String)], name: u32) -> Option<Road> {
         _ => 0,
     };
     Some(Road {
-        refs,
-        name,
+        start: 0,
+        end: 0,
+        name: 0,
         title: 0,
         class,
         flags,
@@ -210,34 +213,46 @@ pub fn haversine(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     6_371_000.0 * 2.0 * h.sqrt().asin()
 }
 
+/// An arc before the CSR: its geometry is `rix[gs..=ge]` (reversed when `rev`).
 struct Arc {
     name: u32,
     title: u32,
     tail: u32,
     head: u32,
     len: u32,
+    gs: u32,
+    ge: u32,
     class: u8,
     flags: u8,
     speed: u8,
-    geom: Vec<(f32, f32)>,
+    rev: bool,
 }
 
 /// Two passes: `ways` yields the ways, `nodes` yields the nodes (may repeat across
 /// extracts). `progress` gets 0…1.
+///
+/// Memory: dense arrays, no hash map per node. Road nodes are a sorted id table; roads
+/// and arcs refer to it by `u32` index; arc geometry is a range of those indices.
 pub fn build(
     mut ways: impl FnMut(&mut dyn FnMut(Elem)),
     mut nodes: impl FnMut(&mut dyn FnMut(Elem)),
     progress: &dyn Fn(f32),
 ) -> RoadGraph {
-    // Pass 1: roads and node use counts (way ends count twice: they are always nodes).
+    // Pass 1: car roads only; their node ids go into one flat list.
     let mut seen = HashSet::new();
-    let mut roads = Vec::new();
-    let mut uses: HashMap<i64, u8> = HashMap::new();
+    let mut roads: Vec<Road> = Vec::new();
+    let mut refs: Vec<i64> = Vec::new();
     let mut names: Vec<String> = vec![String::new()];
     let mut name_ix: HashMap<String, u32> = HashMap::new();
     ways(&mut |e| {
-        if let Elem::Way { id, refs, tags } = e {
-            if refs.len() < 2 || !seen.insert(id) {
+        if let Elem::Way { id, refs: wr, tags } = e {
+            if wr.len() < 2 {
+                return;
+            }
+            let Some(mut r) = road(&tags) else {
+                return;
+            };
+            if !seen.insert(id) {
                 return;
             }
             // Major roads go by their number (A1), not by the name of a bridge or tunnel.
@@ -269,36 +284,62 @@ pub fn build(
                         (names.len() - 1) as u32
                     })
             };
-            let name = intern(label);
-            let title = intern(tag(&tags, "name").unwrap_or(""));
-            if let Some(mut r) = road(refs, &tags, name) {
-                r.title = title;
-                let last = r.refs.len() - 1;
-                for (i, n) in r.refs.iter().enumerate() {
-                    let add = if i == 0 || i == last { 2 } else { 1 };
-                    let u = uses.entry(*n).or_insert(0);
-                    *u = u.saturating_add(add);
-                }
-                roads.push(r);
-            }
+            r.name = intern(label);
+            r.title = intern(tag(&tags, "name").unwrap_or(""));
+            r.start = refs.len();
+            refs.extend_from_slice(&wr);
+            r.end = refs.len();
+            roads.push(r);
         }
     });
+    drop(seen);
+    drop(name_ix);
     progress(0.4);
-    // Pass 2: coordinates of the nodes the roads use.
-    let mut coord: HashMap<i64, (f32, f32)> = HashMap::with_capacity(uses.len());
-    let mut barrier: HashMap<i64, u8> = HashMap::new();
+    // Node table: sorted unique ids; use counts (way ends count twice: always nodes).
+    let mut ids = refs.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.shrink_to_fit();
+    assert!(
+        ids.len() < u32::MAX as usize && refs.len() < u32::MAX as usize,
+        "road graph: too many nodes for u32 indices"
+    );
+    let mut uses = vec![0u8; ids.len()];
+    let mut rix: Vec<u32> = Vec::with_capacity(refs.len());
+    for r in &roads {
+        let last = r.end - r.start - 1;
+        for (k, n) in refs[r.start..r.end].iter().enumerate() {
+            let i = ids.binary_search(n).expect("road node in the table");
+            uses[i] = uses[i].saturating_add(if k == 0 || k == last { 2 } else { 1 });
+            rix.push(i as u32);
+        }
+    }
+    drop(refs);
+    // Pass 2: coordinates of the nodes the roads use (the first copy wins).
+    let mut lat = vec![f32::NAN; ids.len()];
+    let mut lon = vec![f32::NAN; ids.len()];
+    let mut barrier: HashMap<u32, u8> = HashMap::new();
     let mut places: Vec<Place> = Vec::new();
     let mut place_ids = HashSet::new();
     nodes(&mut |e| {
-        if let Elem::Node { id, lat, lon, tags } = e {
-            if uses.contains_key(&id) {
-                coord.entry(id).or_insert((lat as f32, lon as f32));
+        if let Elem::Node {
+            id,
+            lat: la,
+            lon: lo,
+            tags,
+        } = e
+        {
+            if let Ok(i) = ids.binary_search(&id) {
+                if lat[i].is_nan() {
+                    lat[i] = la as f32;
+                    lon[i] = lo as f32;
+                }
                 match tag(&tags, "barrier") {
                     Some("border_control") => {
-                        barrier.insert(id, FLAG_BORDER);
+                        barrier.insert(i as u32, FLAG_BORDER);
                     }
                     Some("toll_booth") => {
-                        barrier.insert(id, FLAG_TOLL);
+                        barrier.insert(i as u32, FLAG_TOLL);
                     }
                     _ => {}
                 }
@@ -312,8 +353,8 @@ pub fn build(
                         .map(str::to_string)
                         .collect();
                     places.push(Place {
-                        lat,
-                        lon,
+                        lat: la,
+                        lon: lo,
                         name: name.to_string(),
                         population: tag(&tags, "population").and_then(population).unwrap_or(0),
                         kind: kind.to_string(),
@@ -323,92 +364,105 @@ pub fn build(
             }
         }
     });
+    drop(ids);
+    drop(place_ids);
     progress(0.7);
     // Split roads at graph nodes; a node without coordinates cuts the road.
-    let mut index: HashMap<i64, u32> = HashMap::new();
+    let has = |i: u32| !lat[i as usize].is_nan();
+    let mut node_of = vec![u32::MAX; lat.len()];
     let mut node_lat = Vec::new();
     let mut node_lon = Vec::new();
-    let mut id_of = |osm: i64, c: (f32, f32)| -> u32 {
-        *index.entry(osm).or_insert_with(|| {
-            node_lat.push(c.0);
-            node_lon.push(c.1);
-            (node_lat.len() - 1) as u32
-        })
+    let mut id_of = |i: u32| -> u32 {
+        let slot = &mut node_of[i as usize];
+        if *slot == u32::MAX {
+            node_lat.push(lat[i as usize]);
+            node_lon.push(lon[i as usize]);
+            *slot = (node_lat.len() - 1) as u32;
+        }
+        *slot
     };
     let mut arcs: Vec<Arc> = Vec::new();
     for r in &roads {
+        let seg = &rix[r.start..r.end];
         let mut start: Option<usize> = None;
-        for i in 0..r.refs.len() {
-            let Some(&c) = coord.get(&r.refs[i]) else {
+        for i in 0..seg.len() {
+            if !has(seg[i]) {
                 start = None;
                 continue;
-            };
+            }
             let Some(s) = start else {
                 start = Some(i);
                 continue;
             };
-            let next_missing = r.refs.get(i + 1).is_none_or(|n| !coord.contains_key(n));
-            let junction = uses.get(&r.refs[i]).copied().unwrap_or(0) >= 2;
+            let next_missing = seg.get(i + 1).is_none_or(|n| !has(*n));
+            let junction = uses[seg[i] as usize] >= 2;
             if !(junction || next_missing) {
                 continue;
             }
-            let geom: Vec<(f32, f32)> = r.refs[s..=i].iter().map(|n| coord[n]).collect();
-            let len = geom
+            let len = seg[s..=i]
                 .windows(2)
-                .map(|w| haversine(w[0].0 as f64, w[0].1 as f64, w[1].0 as f64, w[1].1 as f64))
+                .map(|w| {
+                    let (a, b) = (w[0] as usize, w[1] as usize);
+                    haversine(lat[a] as f64, lon[a] as f64, lat[b] as f64, lon[b] as f64)
+                })
                 .sum::<f64>()
                 .round()
                 .max(1.0) as u32;
-            let flags = r.refs[s..i]
+            let flags = seg[s..i]
                 .iter()
                 .fold(r.flags, |f, n| f | barrier.get(n).copied().unwrap_or(0));
-            let a = id_of(r.refs[s], coord[&r.refs[s]]);
-            let b = id_of(r.refs[i], c);
+            let a = id_of(seg[s]);
+            let b = id_of(seg[i]);
             start = Some(i);
             if a == b {
                 continue;
             }
+            let (gs, ge) = ((r.start + s) as u32, (r.start + i) as u32);
+            let arc = |tail, head, rev| Arc {
+                name: r.name,
+                title: r.title,
+                tail,
+                head,
+                len,
+                gs,
+                ge,
+                class: r.class,
+                flags,
+                speed: r.speed,
+                rev,
+            };
             if r.dir >= 0 {
-                arcs.push(Arc {
-                    name: r.name,
-                    title: r.title,
-                    tail: a,
-                    head: b,
-                    len,
-                    class: r.class,
-                    flags,
-                    speed: r.speed,
-                    geom: geom.clone(),
-                });
+                arcs.push(arc(a, b, false));
             }
             if r.dir <= 0 {
-                let mut g = geom;
-                g.reverse();
-                arcs.push(Arc {
-                    name: r.name,
-                    title: r.title,
-                    tail: b,
-                    head: a,
-                    len,
-                    class: r.class,
-                    flags,
-                    speed: r.speed,
-                    geom: g,
-                });
+                arcs.push(arc(b, a, true));
             }
         }
     }
     drop(roads);
-    drop(coord);
+    drop(uses);
+    drop(barrier);
+    drop(node_of);
     arcs.sort_by_key(|a| a.tail);
     let n = node_lat.len();
+    let m = arcs.len();
+    let geom: usize = arcs.iter().map(|a| (a.ge - a.gs + 1) as usize).sum();
     let mut g = RoadGraph {
         node_lat,
         node_lon,
         first_out: vec![0; n + 1],
+        head: Vec::with_capacity(m),
+        arc_len_m: Vec::with_capacity(m),
+        arc_class: Vec::with_capacity(m),
+        arc_flags: Vec::with_capacity(m),
+        arc_speed: Vec::with_capacity(m),
+        arc_geom_first: Vec::with_capacity(m + 1),
+        geom_lat: Vec::with_capacity(geom),
+        geom_lon: Vec::with_capacity(geom),
+        arc_name: Vec::with_capacity(m),
+        arc_title: Vec::with_capacity(m),
         names,
         places,
-        ..RoadGraph::default()
     };
     g.arc_geom_first.push(0);
     for a in arcs {
@@ -420,9 +474,15 @@ pub fn build(
         g.arc_speed.push(a.speed);
         g.arc_name.push(a.name);
         g.arc_title.push(a.title);
-        for (la, lo) in a.geom {
-            g.geom_lat.push(la);
-            g.geom_lon.push(lo);
+        let span = &rix[a.gs as usize..=a.ge as usize];
+        let mut push = |i: &u32| {
+            g.geom_lat.push(lat[*i as usize]);
+            g.geom_lon.push(lon[*i as usize]);
+        };
+        if a.rev {
+            span.iter().rev().for_each(&mut push);
+        } else {
+            span.iter().for_each(&mut push);
         }
         g.arc_geom_first.push(g.geom_lat.len() as u32);
     }

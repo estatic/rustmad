@@ -502,6 +502,14 @@ install_maps() {
         echo 'token_file = "/usr/local/etc/rustmad/maps.token"'
         echo 'dir = "/var/db/rustmad-maps"'
         echo 'versatiles = "/usr/local/bin/versatiles"'
+        # The routing graph build stops at 90 % of the jail memory limit (Sylve), not at the
+        # host's memory: over it only the build child dies, with a reason.
+        # Sylve without SYLVE_MEMORY gives the jail its default 2 GiB (lib/backend/sylve.sh).
+        _jm=${SYLVE_MEMORY:-}
+        [ -z "$_jm" ] && [ "${BACKEND:-}" = sylve ] && _jm=2147483648
+        if [ -n "$_jm" ]; then
+            echo "graph_memory_gb = $(awk -v b="$_jm" 'BEGIN { printf "%.1f", b * 0.9 / 1073741824 }')"
+        fi
         echo
         echo '[mqtt]'
         echo "host = $(_toml_q "$MQTT_HOST")"

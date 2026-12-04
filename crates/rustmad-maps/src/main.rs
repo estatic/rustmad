@@ -1,5 +1,7 @@
 //! `rustmad-maps [config]` — the maps component service.
 //! `rustmad-maps fetch-assets [config]` — download the map client assets (needs internet).
+//! `rustmad-maps build-graph --mem-limit <bytes> --out <dir> <pbf>...` — the routing graph
+//! build (a child of the service; see `buildproc`).
 
 use rustmad_maps::job::{EventSink, NoEvents, PresenceSink};
 use rustmad_maps::{config, http, manifest, AppState};
@@ -9,6 +11,10 @@ use std::sync::Arc;
 #[tokio::main]
 async fn main() {
     let mut args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // The graph build in a child process (spawned by the job): no config, no runtime use.
+    if args.first().is_some_and(|a| a == "build-graph") {
+        std::process::exit(rustmad_maps::buildproc::run_child(&args[1..]));
+    }
     let fetch = args.first().is_some_and(|a| a == "fetch-assets");
     if fetch {
         args.remove(0);

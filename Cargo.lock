@@ -3396,6 +3396,7 @@ dependencies = [
  "cch",
  "flate2",
  "fs4",
+ "libc",
  "md-5 0.10.6",
  "osmpbf",
  "pmtiles",

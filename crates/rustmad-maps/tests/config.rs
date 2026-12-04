@@ -82,3 +82,11 @@ fn assets_config_needs_no_token() {
         std::path::PathBuf::from("/x")
     );
 }
+
+#[test]
+fn graph_memory_optional() {
+    let t = format!("token = \"{}\"\n", "t".repeat(32));
+    assert_eq!(load(&t).unwrap().graph_memory_gb, None);
+    let c = load(&format!("{t}graph_memory_gb = 3.5\n")).unwrap();
+    assert_eq!(c.graph_memory_gb, Some(3.5));
+}

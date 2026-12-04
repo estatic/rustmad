@@ -41,6 +41,9 @@ pub struct Config {
     pub ratio: BTreeMap<u8, f64>,
     #[serde(default)]
     pub mqtt: Option<MqttConf>,
+    /// Memory limit of the routing graph build, GB (default: 75 % of physical memory).
+    #[serde(default)]
+    pub graph_memory_gb: Option<f64>,
 }
 
 /// The user's existing MQTT broker.
@@ -90,6 +93,7 @@ impl std::fmt::Debug for Config {
                 "mqtt",
                 &self.mqtt.as_ref().map(|m| (&m.host, m.port, &m.user)),
             )
+            .field("graph_memory_gb", &self.graph_memory_gb)
             .finish()
     }
 }
