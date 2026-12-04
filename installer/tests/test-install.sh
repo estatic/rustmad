@@ -12,7 +12,7 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
 for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
-    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n' "$s" "$TMP/prov.log" \
+    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
 done
 fake pkg 'exit 1'
@@ -196,4 +196,10 @@ check "maps_started_after_share" "$(grep -c 'service rustmad_maps start' "$TMP/j
 check "pbf_made_by_rustmad" "$(grep -c 'jexec -U rustmad .* mkdir -p -m 750 /var/db/rustmad-maps/pbf' "$TMP/jexec.log")" "1"
 check "fetch_state_dir" "$(grep -c 'state_dir' "$TMP/out")" "0"
 check "fetch_secret_not_printed" "$(grep -c mq-secret "$TMP/out")" "0"
+# The graph build limit: 90 % of the jail memory limit (Sylve), none without it.
+check "maps_no_graph_limit_without_sylve_memory" "$(grep -c '^graph_memory_gb' "$TMP/maps-seen.toml")" "0"
+reset
+rm -f "$TMP/maps-seen.toml"
+MQTT_PASSWORD=mq-secret SYLVE_MEMORY=2147483648 $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
+check "maps_graph_limit_from_sylve_memory" "$(grep -c '^graph_memory_gb = 1.8$' "$TMP/maps-seen.toml")" "1"
 finish
