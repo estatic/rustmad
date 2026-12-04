@@ -6,7 +6,7 @@ use crate::answers::{Answers, IndexChoice};
 /// Kiwix image (official, with kiwix-serve and kiwix-manage).
 pub const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-tools:3.7.0";
 
-/// Qdrant image: the version that runs on the FreeBSD host (aaaei, 2026-12-03).
+/// Qdrant image: the version checked on the FreeBSD reference install (2026-12-03).
 pub const QDRANT_IMAGE: &str = "qdrant/qdrant:v1.19.1";
 
 fn token(cfg: &toml::Value, key: &str) -> String {
