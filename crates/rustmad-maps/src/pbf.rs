@@ -89,7 +89,17 @@ pub fn read_pbf(paths: &[PathBuf], progress: &dyn Fn(f32)) -> Result<RoadGraph, 
             }
         },
         |f| {
-            if let Err(e) = each(paths, &read, f) {
+            // The node pass takes most of the time: report it too (0.45 → 0.9).
+            let mut last = 0.0;
+            let mut tick = |e: Elem| {
+                let p = report(&read);
+                if p - last > 0.01 {
+                    last = p;
+                    progress(p * 0.9);
+                }
+                f(e)
+            };
+            if let Err(e) = each(paths, &read, &mut tick) {
                 err.borrow_mut().get_or_insert(e);
             }
             progress(0.9);
