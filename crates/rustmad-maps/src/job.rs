@@ -666,8 +666,11 @@ impl Jobs {
         cmd.arg("--out")
             .arg(&self.dir)
             .args(&paths)
-            // glibc: one 64 MB arena per thread counts against RLIMIT_AS.
+            // RLIMIT_AS counts address space, not resident memory. glibc: one 64 MB arena
+            // per thread; FreeBSD jemalloc: freed space is retained. Both off for the child
+            // (Slovakia: 1000 → 700 MB address space for a 520 MB resident peak).
             .env("MALLOC_ARENA_MAX", "2")
+            .env("MALLOC_CONF", "retain:false")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
