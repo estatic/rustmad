@@ -270,3 +270,19 @@ Live run (Modlniczka): a via point splits stretches, so the count of violating s
 rose (90 → 91–98) even for a candidate with fewer people-km. The first criterion is now
 `totals.violation_km` (kilometres of violating stretches), then people-km, each lower by
 at least 1 %; then chokepoints, then time. The count stays in the analysis for display.
+
+## 11. Acceptance results (live, 2026-12-05)
+
+- Modlniczka → 45.0149, 14.8999 (motorway/trunk/primary/ferry forbid, people strong),
+  candidates by maps + one LLM choice (Qwen4-35B-A3B on llama.cpp): `better` in 18–20 s.
+  Old: 1092.5 km, 1227 min, people-km 155.7, 833.2 km breaking settings (90 stretches).
+  Chosen "5 km west of km 877–918": 1092.4 km, 1249 min, people-km 155.0, 814.5 km
+  breaking settings (96 stretches). Small gain: the router with "people strong" is near
+  its own optimum; one via point moves little on a 1 000 km route.
+- Calibration note: "people strong" flags 833 of 1092 km (any 0.2 km at closeness ≥ 0.3).
+  The flag is too sensitive to tell the user which stretches matter; tune before relying
+  on the count or the km in the UI.
+- `llm.active` ollama ↔ llamacpp in Operations: core and every ZeroClaw agent switched both
+  ways without restarts; chats answer with the active model.
+- The first agent-loop design (§4.2) failed live (approval stop, 10+ point chains, 504);
+  replaced by §10.
