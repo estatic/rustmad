@@ -55,6 +55,9 @@ pub struct Config {
     /// ZeroClaw agent for routes and places (`POST /chat` with `agent: "navigator"`).
     #[serde(default = "default_zeroclaw_nav_agent")]
     pub zeroclaw_nav_agent: String,
+    /// ZeroClaw agents whose `model_provider` follows `llm.active`.
+    #[serde(default = "default_zeroclaw_agents")]
+    pub zeroclaw_agents: Vec<String>,
     /// ZeroClaw agent for the map's route review (`POST /maps/review`).
     #[serde(default = "default_zeroclaw_review_agent")]
     pub zeroclaw_review_agent: String,
@@ -332,6 +335,12 @@ fn default_zeroclaw_ops_agent() -> String {
 
 fn default_zeroclaw_nav_agent() -> String {
     "navigator".to_string()
+}
+
+fn default_zeroclaw_agents() -> Vec<String> {
+    ["assistant", "operator", "navigator", "reviewer"]
+        .map(String::from)
+        .to_vec()
 }
 
 fn default_zeroclaw_review_agent() -> String {

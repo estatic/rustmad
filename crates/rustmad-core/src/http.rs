@@ -64,7 +64,7 @@ pub struct AppState {
     index_dir: Option<Arc<std::path::PathBuf>>,
     /// Coordinates of library articles.
     geo: Option<Arc<crate::geoindex::SharedGeo>>,
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
 }
 
 impl AppState {
@@ -765,7 +765,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 async fn services(State(state): State<AppState>) -> Response {
-    let statuses = check_all(&state.http, &state.services).await;
+    let mut statuses = check_all(&state.http, &state.services).await;
+    if let Some(z) = crate::llm::zeroclaw_status(&state).await {
+        statuses.push(z);
+    }
     Json(json!({ "services": statuses })).into_response()
 }
 
@@ -1055,7 +1058,7 @@ async fn ops_settings(
         return error(StatusCode::BAD_REQUEST, "body must be JSON {key, value}");
     };
     ops_response(
-        crate::ops::set_setting(&state, &req.key, &req.value),
+        crate::ops::apply_setting(&state, &req.key, &req.value).await,
         StatusCode::OK,
     )
 }
