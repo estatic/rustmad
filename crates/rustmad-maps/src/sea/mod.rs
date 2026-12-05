@@ -1,7 +1,9 @@
 //! Sea charts for coastal sailing (maps part 5a).
 //! Spec: `docs/superpowers/specs/2026-12-04-maps-sea-coastal-design.md`.
 
+pub mod depth;
 pub mod index;
+pub mod magnetic;
 pub mod objects;
 pub mod store;
 
