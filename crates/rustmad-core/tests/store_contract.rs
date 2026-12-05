@@ -144,6 +144,7 @@ async fn qdrant_writes_blocked_while_migrating() -> R {
         base_url: "http://127.0.0.1:1".into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let ingest = IngestService::new(
         store.clone(),

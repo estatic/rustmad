@@ -108,7 +108,7 @@ async fn main() -> ExitCode {
     )
     .with_transcribe(cfg.transcribe.clone());
     let translator = Arc::new(rustmad_core::translate::Translator::new(
-        &cfg.provider,
+        &cfg.provider.chat(),
         cfg.translations_dir.clone(),
     ));
     let ingest = ingest.with_translator(translator.clone());
@@ -127,7 +127,7 @@ async fn main() -> ExitCode {
             .with_wiki(Arc::new(WikiProxy::new(&cfg.wiki_url)))
             .with_wiki_reader(Arc::new(WikiReader::new(&cfg.wiki_url)))
             .with_curator(Arc::new(rustmad_core::curate::Curator::new(
-                &cfg.provider,
+                &cfg.provider.chat(),
                 &cfg.wiki_url,
                 cfg.curate_manifest.clone(),
             )));
@@ -157,7 +157,7 @@ async fn main() -> ExitCode {
     if rustmad_core::web::enabled(&cfg.web) {
         state = state.with_web(Arc::new(rustmad_core::web::Web::new(
             cfg.web.clone(),
-            &cfg.provider,
+            &cfg.provider.chat(),
             rustmad_core::web::fetch::Net::Public,
         )));
     }

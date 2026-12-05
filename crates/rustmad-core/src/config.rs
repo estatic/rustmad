@@ -325,12 +325,35 @@ fn default_listen() -> String {
 }
 
 /// OpenAI-совместимый провайдер LLM и эмбеддингов.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ProviderCfg {
     pub base_url: String,
     pub model: String,
     #[serde(default)]
     pub api_key: Option<String>,
+    /// Separate OpenAI-compatible server for chat calls (curation, translation, web
+    /// summaries), e.g. llama.cpp. Embeddings stay on `base_url`. Empty — same server.
+    #[serde(default)]
+    pub chat_base_url: Option<String>,
+    /// API key of `chat_base_url`. `api_key` never goes to the chat server.
+    #[serde(default)]
+    pub chat_api_key: Option<String>,
+}
+
+impl ProviderCfg {
+    /// Provider for chat calls: `chat_base_url` with its own key, or this provider.
+    pub fn chat(&self) -> ProviderCfg {
+        match self.chat_base_url.as_deref().map(str::trim) {
+            Some(url) if !url.is_empty() => ProviderCfg {
+                base_url: url.to_string(),
+                model: self.model.clone(),
+                api_key: self.chat_api_key.clone(),
+                chat_base_url: None,
+                chat_api_key: None,
+            },
+            _ => self.clone(),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -407,6 +430,12 @@ impl Config {
         }
         if let Some(key) = env("RUSTMAD_PROVIDER_API_KEY") {
             cfg.provider.api_key = Some(key);
+        }
+        if let Some(url) = env("RUSTMAD_PROVIDER_CHAT_BASE_URL") {
+            cfg.provider.chat_base_url = Some(url);
+        }
+        if let Some(key) = env("RUSTMAD_PROVIDER_CHAT_API_KEY") {
+            cfg.provider.chat_api_key = Some(key);
         }
         set("RUSTMAD_UI_THEME", &mut cfg.ui.theme);
         set("RUSTMAD_ZEROCLAW_URL", &mut cfg.zeroclaw_url);
