@@ -286,3 +286,13 @@ at least 1 %; then chokepoints, then time. The count stays in the analysis for d
   ways without restarts; chats answer with the active model.
 - The first agent-loop design (§4.2) failed live (approval stop, 10+ point chains, 504);
   replaced by §10.
+
+### 11.1 After the second review and calibration (2026-12-05)
+
+- People violations count only the km near people (`Stretch::hot_km`); road-class
+  violations keep the whole stretch. Modlniczka: 833.2 → 216.8 km breaking settings of
+  1092 km.
+- Detours: no new border crossing, at most +25 % time; the longest violating stretches
+  get the candidates; a slow model falls back to the measured best before the deadline.
+- Review: `better` in 22.8 s — "10 km south of km 138–160": km breaking settings
+  216.8 → 210.8, people-km 155.7 → 151.3, time 1227 → 1275 min.
