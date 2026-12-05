@@ -71,6 +71,7 @@ fn selection_validates_zoom_and_ids() {
         regions: vec!["monaco".into()],
         max_zoom: 14,
         routing: false,
+        sea: false,
     };
     assert!(ok.validate(&r).is_ok());
     for z in [9, 15] {
@@ -78,6 +79,7 @@ fn selection_validates_zoom_and_ids() {
             regions: vec!["monaco".into()],
             max_zoom: z,
             routing: false,
+            sea: false,
         };
         assert!(
             matches!(s.validate(&r), Err(MapsError::Invalid(_))),
@@ -88,6 +90,7 @@ fn selection_validates_zoom_and_ids() {
         regions: vec!["atlantis".into()],
         max_zoom: 12,
         routing: false,
+        sea: false,
     };
     assert!(matches!(unknown.validate(&r), Err(MapsError::Invalid(_))));
 }
@@ -100,6 +103,7 @@ fn selection_saved_and_loaded() {
         regions: vec!["monaco".into()],
         max_zoom: 12,
         routing: false,
+        sea: false,
     };
     s.save(dir.path()).unwrap();
     assert_eq!(Selection::load(dir.path()).unwrap(), s);

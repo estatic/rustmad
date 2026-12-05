@@ -144,6 +144,7 @@ async fn maps_job_through_fetch() {
             regions: vec!["monaco".into()],
             max_zoom: 12,
             routing: true,
+            sea: false,
         },
         &catalog,
         true,

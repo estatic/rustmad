@@ -110,6 +110,10 @@ impl AppState {
         let tiles = Arc::new(TileStore::default());
         let jobs = Jobs::new(&cfg, tiles.clone(), sink, fetch);
         jobs.recover();
+        // Stored sea data: small, loaded at once.
+        if let Ok(d) = sea::store::load(&cfg.dir) {
+            *jobs.sea().write().unwrap() = Some(Arc::new(d));
+        }
         // A stored graph: build the CCH in the background (about a second per country).
         let slot = jobs.router();
         let dir = cfg.dir.clone();
@@ -259,6 +263,11 @@ impl AppState {
     ) -> Result<Vec<route::PlaceHit>, route::RouteError> {
         let r = self.router().ok_or(route::RouteError::NotReady)?;
         Ok(r.find_place(q, limit.clamp(1, 50)))
+    }
+
+    /// The sea data, once extracted or loaded.
+    pub fn sea(&self) -> Option<Arc<sea::SeaData>> {
+        self.jobs.sea().read().unwrap().clone()
     }
 
     /// The router, once a graph is built or loaded.
