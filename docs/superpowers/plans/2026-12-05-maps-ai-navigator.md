@@ -14,7 +14,7 @@
 
 - English code, docs and default UI; Russian in `docs/ru/` and locale files (`crates/rustmad-maps/locales/ru.toml`, core locales).
 - Secrets never in argv or logs; the ZeroClaw token is read from the config as today.
-- No `192.168.*`, `sylvia1`, `gitea.home`, `HANDOFF.md` in the tree (pre-push hook): examples use `<pc>` / `localhost`.
+- No home-network addresses, host names or internal notes in the tree (the pre-push hook blocks them): examples use `<pc>` / `localhost`.
 - Numbers shown to the user never come from the model's text: core re-measures.
 - A proposal changes nothing before "Accept"; the agent has no write tools.
 - Limits: ≤ 25 points, `wish` ≤ 300 chars, stretches merged below 500 m, towns from 2 000 inhabitants, ≤ 200 stretches, MCP text ≤ 4 KB, agent ≤ 12 tool calls, review wall time 120 s, ≤ 4 candidates (skill).
