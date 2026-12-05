@@ -347,6 +347,22 @@ const ALT_STRETCHES: usize = 2;
 /// At most this many candidates.
 pub const ALT_MAX: usize = 8;
 
+/// The violating stretches that get detour candidates: longest first ("better" is decided
+/// by km breaking the settings), then more people-km.
+pub fn worst_stretches(stretches: &[Stretch], n: usize) -> Vec<&Stretch> {
+    let mut bad: Vec<&Stretch> = stretches
+        .iter()
+        .filter(|x| !x.violates.is_empty())
+        .collect();
+    bad.sort_by(|a, b| {
+        (b.to_km - b.from_km)
+            .total_cmp(&(a.to_km - a.from_km))
+            .then(b.people_km.total_cmp(&a.people_km))
+    });
+    bad.truncate(n);
+    bad
+}
+
 fn flat_km(a: [f64; 2], b: [f64; 2]) -> f64 {
     let k = ((a[1] + b[1]) / 2.0).to_radians().cos();
     ((b[0] - a[0]) * k).hypot(b[1] - a[1]) * 111.32
@@ -374,6 +390,8 @@ pub enum RouteError {
     TooFewPoints,
     #[error("at most 25 points")]
     TooManyPoints,
+    #[error("at most 24 points for detours")]
+    TooManyForDetours,
     #[error("a route point is inside the blockage \"{0}\"")]
     Blocked(String),
     #[error("unknown place: {0}")]
@@ -1119,7 +1137,7 @@ impl Router {
         hits
     }
 
-    /// Detour candidates: for the violating stretches with the most people-km, one via
+    /// Detour candidates: for the longest violating stretches, one via
     /// point 5 and 10 km to each side of the stretch middle, inserted where it adds the
     /// least straight-line detour. Each is routed with `s` and judged by `judge`;
     /// candidates that do not route are dropped. Empty when nothing is violated.
@@ -1130,19 +1148,12 @@ impl Router {
         judge: &Settings,
         max: usize,
     ) -> Result<Vec<Candidate>, RouteError> {
+        if points.len() >= MAX_POINTS {
+            return Err(RouteError::TooManyForDetours);
+        }
         let (_, base) = self.analysis_inner(points, s, judge, false)?;
-        let mut bad: Vec<&Stretch> = base
-            .stretches
-            .iter()
-            .filter(|x| !x.violates.is_empty())
-            .collect();
-        bad.sort_by(|a, b| {
-            b.people_km
-                .total_cmp(&a.people_km)
-                .then((b.to_km - b.from_km).total_cmp(&(a.to_km - a.from_km)))
-        });
         let mut out = Vec::new();
-        for st in bad.into_iter().take(ALT_STRETCHES) {
+        for st in worst_stretches(&base.stretches, ALT_STRETCHES) {
             let mid = [
                 (st.start[0] + st.end[0]) / 2.0,
                 (st.start[1] + st.end[1]) / 2.0,

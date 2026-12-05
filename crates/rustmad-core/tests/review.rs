@@ -135,6 +135,15 @@ async fn with_candidates(s: &MockServer, c: Vec<(Value, u32, f64)>) {
 }
 
 async fn app(name: &str, zc: Option<&FakeZeroclaw>, maps_base: &str) -> String {
+    app_t(name, zc, maps_base, None).await
+}
+
+async fn app_t(
+    name: &str,
+    zc: Option<&FakeZeroclaw>,
+    maps_base: &str,
+    timeout: Option<std::time::Duration>,
+) -> String {
     let d = std::env::temp_dir().join(format!("rustmad-review-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -150,6 +159,9 @@ async fn app(name: &str, zc: Option<&FakeZeroclaw>, maps_base: &str) -> String {
     let mut state = AppState::new(Arc::new(search))
         .with_api_token(Some("api-secret".into()))
         .with_ops_token(Some(OPS.into()));
+    if let Some(t) = timeout {
+        state = state.with_review_timeout(t);
+    }
     if let Some(zc) = zc {
         state = state.with_review_chat(Arc::new(ChatClient::new(
             &zc.uri,
@@ -384,4 +396,96 @@ fn compare_by_violation_km_not_count() {
         Verdict::Better,
         "within 1 %: people-km decides"
     );
+}
+
+// --- Second review fixes ---
+
+#[test]
+fn choice_key_required_and_outer_object_wins() {
+    assert!(
+        parse_choice("{\"why\": [\"x\"]}", 3).is_err(),
+        "a missing choice is not a veto"
+    );
+    assert!(parse_choice("{\"answer\": 2}", 3).is_err());
+    let (c, _) =
+        parse_choice("{\"choice\": 1, \"why\": [\"a\"], \"note\": {\"k\": 1}}", 3).unwrap();
+    assert_eq!(c, Some(1));
+}
+
+/// A candidate with its own totals (and chokepoints).
+async fn with_raw_candidates(s: &MockServer, c: Vec<Value>) {
+    let text = json!({"candidates": c}).to_string();
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(body_partial_json(
+            json!({"method": "tools/call", "params": {"name": "route_alternatives"}}),
+        ))
+        .respond_with(rpc(
+            json!({"content": [{"type": "text", "text": text}], "isError": false}),
+        ))
+        .mount(s)
+        .await;
+}
+
+fn cand(points: Value, vkm: f64, time_min: f64, border: u32) -> Value {
+    json!({"label": "c", "points": points, "analysis": {"totals": {
+        "time_min": time_min, "length_km": 5.0, "people_km": 1.0, "km_by_class": {},
+        "chokepoints": {"border": border}, "violations": 1, "violation_km": vkm},
+        "towns": [], "stretches": [], "chokepoints": []}})
+}
+
+#[tokio::test]
+async fn slow_llm_falls_back_within_deadline() {
+    let m = maps(vec![(json!(OLD), analysis(2, 9.0))]).await;
+    with_candidates(&m, vec![(json!(C1), 0, 1.0)]).await;
+    let zc = FakeZeroclaw::start(Reply::Hang).await;
+    let a = app_t(
+        "hang",
+        Some(&zc),
+        &m.uri(),
+        Some(std::time::Duration::from_secs(3)),
+    )
+    .await;
+    let t = std::time::Instant::now();
+    let (s, v) = review(&a, Some(OPS), body()).await;
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["verdict"], "better");
+    assert_eq!(v["why"][0], WHY_MEASURED);
+}
+
+#[tokio::test]
+async fn border_or_costly_detours_are_dropped() {
+    let m = maps(vec![(json!(OLD), analysis(2, 9.0))]).await;
+    // Old: 10 min, no border. One candidate crosses a border, one takes 50 % longer.
+    with_raw_candidates(
+        &m,
+        vec![cand(json!(C1), 0.5, 10.0, 1), cand(json!(C2), 0.5, 15.0, 0)],
+    )
+    .await;
+    let zc = FakeZeroclaw::start(agent("{\"choice\": 1, \"why\": []}")).await;
+    let a = app("costly", Some(&zc), &m.uri()).await;
+    let (s, v) = review(&a, Some(OPS), body()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["verdict"], "no_better_found", "{v}");
+    assert!(zc.seen().is_empty());
+}
+
+#[tokio::test]
+async fn too_many_points_for_detours_is_said() {
+    let m = maps(vec![(json!(OLD), analysis(2, 9.0))]).await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(body_partial_json(json!({"method": "tools/call", "params": {"name": "route_alternatives"}})))
+        .respond_with(rpc(json!({"content": [{"type": "text", "text": "at most 24 points for detours"}], "isError": true})))
+        .mount(&m)
+        .await;
+    let a = app("toomany", None, &m.uri()).await;
+    let (s, v) = review(&a, Some(OPS), body()).await;
+    assert_eq!(s, 422, "{v}");
+    assert_eq!(v["error"], "at most 24 points for detours");
 }

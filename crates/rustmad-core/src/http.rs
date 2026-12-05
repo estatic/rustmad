@@ -31,6 +31,8 @@ pub struct AppState {
     nav_chat: Option<Arc<ChatClient>>,
     /// Route reviewer agent (maps AI review): `POST /maps/review`.
     review_chat: Option<Arc<ChatClient>>,
+    /// Whole route review (maps candidates + the model's choice).
+    review_timeout: std::time::Duration,
     /// The live chat LLM provider (`[llm]`, switch `llm.active`).
     llm: Option<Arc<crate::llm::Llm>>,
     /// Действия агента операций, ждущие подтверждения человека (C.3).
@@ -80,6 +82,7 @@ impl AppState {
             ops_chat: None,
             nav_chat: None,
             review_chat: None,
+            review_timeout: std::time::Duration::from_secs(120),
             llm: None,
             pending: Arc::default(),
             curator: None,
@@ -182,6 +185,16 @@ impl AppState {
 
     pub fn llm(&self) -> Option<&Arc<crate::llm::Llm>> {
         self.llm.as_ref()
+    }
+
+    /// Time limit of `POST /maps/review` (default 120 s).
+    pub fn with_review_timeout(mut self, t: std::time::Duration) -> Self {
+        self.review_timeout = t;
+        self
+    }
+
+    pub(crate) fn review_timeout(&self) -> std::time::Duration {
+        self.review_timeout
     }
 
     pub(crate) fn review_chat(&self) -> Option<&Arc<ChatClient>> {

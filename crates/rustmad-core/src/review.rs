@@ -1,7 +1,8 @@
 //! Route review (maps + LLM): the maps component builds and measures detour candidates;
 //! core keeps those better by the user's settings; the ZeroClaw agent `reviewer` makes one
-//! choice among the best (and says why in words). Numbers shown to the user never come
-//! from the model's text. Without an answer from the model core takes the best candidate.
+//! choice among the best (and says why in words). The measured numbers (old, new) come
+//! from maps; the model's `why` is shown as its notes, not as measurements. Without an
+//! answer from the model in time core takes the best candidate.
 
 use crate::chat::{ChatError, MAX_MESSAGE_CHARS};
 use crate::http::AppState;
@@ -28,9 +29,9 @@ pub const LEVELS: [&str; 4] = ["allow", "little", "strong", "forbid"];
 const PEOPLE_KM_MARGIN: f64 = 0.01;
 /// The model chooses among at most this many candidates.
 pub const TOP_CANDIDATES: usize = 3;
-/// Whole review: maps candidates and one model turn (with one retry).
-const REVIEW_TIMEOUT: Duration = Duration::from_secs(120);
 const RETRY: &str = "Answer only the JSON block.";
+/// A candidate may take at most this share more time than the current route.
+const MAX_EXTRA_TIME_SHARE: f64 = 0.25;
 /// `why` when core chose without the model.
 pub const WHY_MEASURED: &str = "chosen by measurement; the AI did not answer";
 
@@ -82,9 +83,28 @@ fn last_json(answer: &str) -> Option<Value> {
     None
 }
 
-/// The model's choice: `{"choice": 1..=n | null, "why": [...]}`.
+/// The answer's object with a `choice` key: the last fenced block that has one, else the
+/// last top-level object (outer objects first) that has one.
+fn choice_json(answer: &str) -> Option<Value> {
+    if let Some(v) = last_json(answer).filter(|v| v.get("choice").is_some()) {
+        return Some(v);
+    }
+    let mut found = None;
+    for (i, _) in answer.match_indices('{') {
+        let mut de = serde_json::Deserializer::from_str(&answer[i..]).into_iter::<Value>();
+        if let Some(Ok(v)) = de.next() {
+            if v.get("choice").is_some() {
+                found = Some(v);
+            }
+        }
+    }
+    found
+}
+
+/// The model's choice: `{"choice": 1..=n | null, "why": [...]}`. A missing `choice` is an
+/// error (not a veto); only an explicit `null` says "none fits".
 pub fn parse_choice(answer: &str, n: usize) -> Result<(Option<usize>, Vec<String>), String> {
-    let v = last_json(answer).ok_or("no JSON block")?;
+    let v = choice_json(answer).ok_or("no JSON object with \"choice\"")?;
     let choice = match &v["choice"] {
         Value::Null => None,
         c => match c.as_u64() {
@@ -323,7 +343,9 @@ pub async fn http_review(
             &format!("wish: at most {MAX_WISH_CHARS} characters"),
         );
     }
-    match tokio::time::timeout(REVIEW_TIMEOUT, run(&state, b)).await {
+    let limit = state.review_timeout();
+    let deadline = tokio::time::Instant::now() + limit;
+    match tokio::time::timeout(limit, run(&state, b, deadline)).await {
         Ok(r) => r,
         Err(_) => err(StatusCode::GATEWAY_TIMEOUT, "route review timed out"),
     }
@@ -359,7 +381,11 @@ async fn ask_choice(
     None
 }
 
-async fn run(state: &AppState, b: ReviewBody) -> Response {
+fn border(a: &Value) -> f64 {
+    a["totals"]["chokepoints"]["border"].as_f64().unwrap_or(0.0)
+}
+
+async fn run(state: &AppState, b: ReviewBody, deadline: tokio::time::Instant) -> Response {
     let old = match maps_json(state, "maps_route_report", &b.points, &b.settings).await {
         Ok(v) => v,
         Err((s, m)) => return err(s, &m),
@@ -383,12 +409,15 @@ async fn run(state: &AppState, b: ReviewBody) -> Response {
     }
     let cands = match maps_json(state, "maps_route_alternatives", &b.points, &b.settings).await {
         Ok(v) => v["candidates"].as_array().cloned().unwrap_or_default(),
-        Err((StatusCode::BAD_GATEWAY, m)) => return err(StatusCode::BAD_GATEWAY, &m),
-        Err(_) => Vec::new(),
+        Err((s, m)) => return err(s, &m),
     };
+    // Better by the settings, no new border crossing, at most 25 % more time.
+    let max_time = num(&old, "time_min") * (1.0 + MAX_EXTRA_TIME_SHARE);
     let mut better: Vec<Value> = cands
         .into_iter()
         .filter(|c| compare(&old, &c["analysis"]) == Verdict::Better)
+        .filter(|c| border(&c["analysis"]) <= border(&old))
+        .filter(|c| num(&c["analysis"], "time_min") <= max_time)
         .collect();
     better.sort_by(|a, c| {
         rank_key(&a["analysis"])
@@ -400,7 +429,20 @@ async fn run(state: &AppState, b: ReviewBody) -> Response {
         return reply(none_found, Value::Null, Value::Null, Vec::new(), "");
     }
     let prompt = build_prompt(&b.settings, wish, &old, &better);
-    let (pick, why, model) = match ask_choice(state, &prompt, better.len()).await {
+    // The model gets the time left, minus a margin to answer with the measured best.
+    let now = tokio::time::Instant::now();
+    let margin = deadline
+        .saturating_duration_since(now)
+        .min(Duration::from_secs(50))
+        / 10;
+    let budget = deadline.saturating_duration_since(now + margin);
+    let asked = tokio::time::timeout(budget, ask_choice(state, &prompt, better.len()))
+        .await
+        .unwrap_or_else(|_| {
+            eprintln!("rustmad-core: review: the reviewer did not answer in time");
+            None
+        });
+    let (pick, why, model) = match asked {
         Some((Some(k), why, model)) => (k - 1, why, model),
         Some((None, why, model)) => {
             return reply(none_found, Value::Null, Value::Null, why, &model);

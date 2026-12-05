@@ -1111,6 +1111,37 @@ mod analyze {
         assert!((a.totals.violation_km - km).abs() < 1e-9);
     }
 
+    fn st(from: f64, to: f64, people_km: f64) -> rustmad_maps::route::Stretch {
+        rustmad_maps::route::Stretch {
+            from_km: from,
+            to_km: to,
+            class: "minor".into(),
+            people_km,
+            start: [15.0, 45.0],
+            end: [15.1, 45.0],
+            violates: vec!["motorway strong".into()],
+        }
+    }
+
+    /// "Better" is decided by km first: the longest violating stretches get the detours.
+    #[test]
+    fn worst_stretches_longest_first() {
+        let s = [st(0.0, 2.0, 1.5), st(2.0, 62.0, 0.1), st(62.0, 70.0, 0.9)];
+        let w = rustmad_maps::route::worst_stretches(&s, 2);
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].from_km, 2.0);
+        assert_eq!(w[1].from_km, 62.0);
+    }
+
+    #[test]
+    fn alternatives_refuse_full_point_list() {
+        let pts: Vec<[f64; 2]> = (0..25).map(|i| [15.0 + i as f64 * 0.001, 45.0]).collect();
+        let e = town_with_loop_junction()
+            .alternatives(&pts, &strong_people(), &strong_people(), 8)
+            .unwrap_err();
+        assert_eq!(e.to_string(), "at most 24 points for detours");
+    }
+
     #[test]
     fn analyze_without_people_setting_has_no_violations() {
         let a = people::town("2000")
