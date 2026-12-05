@@ -130,12 +130,24 @@ skill_bundles = ["review"]
 [runtime_profiles.reviewer]
 max_tool_iterations = 12
 
+# `allowed_tools` alone does not hide MCP tools, and a visible tool without auto-approve
+# stops the turn with an approval request: every other tool of /mcp is excluded.
 [risk_profiles.reviewer]
 excluded_tools = [
   "rustmad__maps_route",
   "rustmad__maps_block_add",
   "rustmad__maps_block_remove",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
+  "rustmad__maps_sea_check",
+  "rustmad__maps_sea_places",
+  "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_near",
+  "rustmad__library_along",
+  "rustmad__library_list",
   "rustmad__library_ingest",
+  "rustmad__fetch_queue",
 ]
 auto_approve = [
   "rustmad__maps_route_report",

@@ -84,3 +84,27 @@ fn reviewer_skill_states_safety_rules() {
         "the example must not teach numbers in why"
     );
 }
+
+/// Live finding (2026-12-05): `allowed_tools` does not hide MCP tools; a visible tool that
+/// is not auto-approved stops the turn with an approval request. The reviewer must see
+/// only its own tools: every other tool of the public `/mcp` is excluded.
+#[test]
+fn reviewer_hides_every_other_public_tool() {
+    let t = template();
+    let excluded = names(&t["risk_profiles"]["reviewer"]["excluded_tools"]);
+    for tool in [
+        "library_search", "library_get", "library_near", "library_along", "library_list",
+        "library_ingest", "fetch_queue", "maps_regions", "maps_job", "maps_route",
+        "maps_sea_check", "maps_sea_places",
+    ] {
+        let full = format!("rustmad__{tool}");
+        assert!(excluded.contains(&full), "{full} not excluded");
+    }
+}
+
+#[test]
+fn reviewer_skill_limits_new_points() {
+    let s = std::fs::read_to_string(root().join("agent/skills/reviewer.md")).unwrap();
+    assert!(s.contains("At most 3 new points"), "skill lacks the point limit");
+    assert!(s.contains("only when the wish names a place"), "skill lacks the find_place rule");
+}

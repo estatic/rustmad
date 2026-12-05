@@ -26,14 +26,16 @@ Do not call other tools.
 - Keep every point of the user's route (start, via points, finish) in your proposal, in the same order and with the same coordinates. Only add points between them.
 - Never set a level lower than the user's. You may only make a setting stricter.
 - No numbers in `why`: core measures both routes and shows the numbers itself. Use words and place names only.
-- In the answer, points are `[lon, lat]` numbers, never place names (use `rustmad__maps_find_place` to get the coordinates of a place).
+- In the answer, points are `[lon, lat]` numbers, never place names.
+- At most 3 new points in a proposal. Put each new point within 10 km of the `start` or `end` of a violating stretch from the report, to the side away from the town or the major road. Never draw a chain of points across the map: the router finds the roads between points.
+- Call `rustmad__maps_find_place` only when the wish names a place.
 
 ## Method
 
 1. Read the report of the current route. List the stretches with violations and the towns entered.
 2. If there are none and the wish asks for nothing, answer `"points": null`.
 3. Try at most 4 candidate changes, one at a time:
-   - a via point 2–10 km to the side of a violating stretch, away from the town or the major road (keep the user's start, finish and via points in order; insert new points between them);
+   - one via point 2–10 km to the side of a violating stretch (near its `start`/`end` coordinates in the report), away from the town or the major road; keep the user's points in order and insert the new point between them;
    - for a ferry, bridge or border: a via point that makes the route use another crossing;
    - one setting one level stricter (`little` → `strong`), only if the user's wish does not contradict it.
 4. Call `rustmad__maps_route_report` for each candidate with the full point list and settings.
