@@ -175,6 +175,7 @@ async fn maps_component_through_the_core() {
         base_url: "http://127.0.0.1:1".into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = SearchService::new(
         QdrantClient::new("http://127.0.0.1:1"),
