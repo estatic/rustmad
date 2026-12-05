@@ -219,3 +219,23 @@ async fn catalogs_have_the_same_keys() {
     }
     assert!(en["point_far"].contains("{n}") && ru["point_far"].contains("{n}"));
 }
+
+#[tokio::test]
+async fn route_panel_has_review_controls() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    for id in [
+        "maps-review",
+        "maps-review-wish",
+        "maps-review-status",
+        "maps-review-result",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "no {id}");
+    }
+    assert!(html.contains("maxlength=\"300\""));
+    assert!(html.contains("Review with AI"), "en button");
+    assert!(html.contains("review_accept"), "texts for the script");
+    s.state.set_lang("ru");
+    let ru = s.get("/ui/").await.text().await.unwrap();
+    assert!(ru.contains("Разобрать с ИИ"), "ru button");
+}

@@ -82,6 +82,9 @@ const PAGE: &str = r#"<link rel="stylesheet" href="/c/maps/public/assets/maplibr
       </details>
       <p><button id="maps-route-build" type="button">@route_build@</button> <button id="maps-route-clear" type="button">@route_clear@</button></p>
       <p id="maps-route-info" aria-live="polite"></p>
+      <p class="maps-review-ask"><input id="maps-review-wish" type="text" maxlength="300" placeholder="@review_wish_placeholder@" aria-label="@review_wish_placeholder@"> <button id="maps-review" type="button" disabled>@review_button@</button></p>
+      <p id="maps-review-status" aria-live="polite"></p>
+      <div id="maps-review-result" hidden></div>
       <details><summary>@sec_report@</summary>
         <button id="maps-report" type="button">@report_btn@</button>
         <ul id="maps-report-list" class="maps-report"></ul>

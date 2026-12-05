@@ -278,6 +278,8 @@ function routeOpacity(o) {
 function stale() {
   if (!built) return;
   built = false;
+  $("maps-review").disabled = true;
+  reviewClear();
   routeOpacity(0.3);
   const info = $("maps-route-info");
   info.classList.add("maps-stale");
@@ -364,6 +366,8 @@ async function route() {
   const info = $("maps-route-info");
   info.classList.remove("maps-stale");
   built = false;
+  $("maps-review").disabled = true;
+  reviewClear();
   if (points.length < 2) {
     drawRoute([]);
     lastRoute = [];
@@ -387,6 +391,7 @@ async function route() {
   drawRoute(v.geometry.coordinates);
   routeOpacity(0.85);
   built = true;
+  $("maps-review").disabled = false;
   lastRoute = v.geometry.coordinates;
   const km = (v.length_m / 1000).toFixed(v.length_m < 10000 ? 1 : 0);
   lastInfo = `${km} km, ${duration(v.time_s)}; ${T.bridges} ${v.bridges}, ${T.tunnels} ${v.tunnels}, ${T.ferries} ${v.ferries}`;
@@ -395,6 +400,144 @@ async function route() {
 }
 
 $("maps-route-build").addEventListener("click", route);
+
+// --- Review with AI (core POST /maps/review): the proposal is drawn beside the route;
+// nothing changes before Accept.
+
+let reviewAbort = null;
+let reviewProposal = null;
+
+function drawReview(coords) {
+  if (!map) return;
+  const data = { type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} };
+  if (map.getSource("review-route")) {
+    map.getSource("review-route").setData(data);
+    return;
+  }
+  map.addSource("review-route", { type: "geojson", data });
+  map.addLayer({
+    id: "review-route",
+    type: "line",
+    source: "review-route",
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": "#ffb000", "line-width": 4, "line-opacity": 0.9, "line-dasharray": [2, 1.5] },
+  });
+}
+
+function reviewClear() {
+  if (reviewAbort) reviewAbort.abort();
+  reviewAbort = null;
+  reviewProposal = null;
+  drawReview([]);
+  const box = $("maps-review-result");
+  box.hidden = true;
+  box.textContent = "";
+  $("maps-review-status").textContent = "";
+}
+
+function reviewTable(old, neu) {
+  const t = document.createElement("table");
+  t.className = "maps-review-table";
+  const head = t.insertRow();
+  ["", T.review_col_old, T.review_col_new].forEach((h) => {
+    const th = document.createElement("th");
+    th.textContent = h;
+    head.appendChild(th);
+  });
+  const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+  const rows = [
+    [T.review_time, (a) => duration(Math.round(a.totals.time_min * 60))],
+    [T.review_length, (a) => `${a.totals.length_km.toFixed(1)} km`],
+    [T.review_people_km, (a) => a.totals.people_km.toFixed(1)],
+    [T.review_violations, (a) => String(a.totals.violations)],
+    [T.review_chokepoints, (a) => String(sum(a.totals.chokepoints))],
+    [T.review_towns, (a) => (a.towns || []).map((h) => h.name).join(", ") || "—"],
+  ];
+  rows.forEach(([label, f]) => {
+    const r = t.insertRow();
+    r.insertCell().textContent = label;
+    r.insertCell().textContent = f(old);
+    r.insertCell().textContent = neu ? f(neu) : "—";
+  });
+  return t;
+}
+
+function reviewAccept() {
+  const p = reviewProposal;
+  if (!p) return;
+  const named = (lon, lat) => points.find((q) => Math.abs(q.lon - lon) < 1e-6 && Math.abs(q.lat - lat) < 1e-6);
+  points = p.points.map(([lon, lat]) => ({ lon, lat, name: (named(lon, lat) || {}).name || "" }));
+  document.querySelectorAll("#maps-route-settings select[data-key]").forEach((x) => {
+    if (p.settings && p.settings[x.dataset.key]) x.value = p.settings[x.dataset.key];
+  });
+  reviewClear();
+  renderPoints();
+  route();
+}
+
+async function review() {
+  if (!built || points.length < 2) return;
+  reviewClear();
+  const status = $("maps-review-status");
+  status.textContent = T.review_wait + " ";
+  status.appendChild(button(T.review_cancel, T.review_cancel, () => reviewClear()));
+  const ctl = new AbortController();
+  reviewAbort = ctl;
+  $("maps-review").disabled = true;
+  let r, v;
+  try {
+    r = await fetch("/maps/review", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points: coords(), settings: settings(), wish: $("maps-review-wish").value }),
+      signal: ctl.signal,
+    });
+    v = await r.json().catch(() => ({}));
+  } catch (e) {
+    if (reviewAbort === ctl) status.textContent = String(e);
+    $("maps-review").disabled = !built;
+    return;
+  }
+  if (reviewAbort !== ctl) return;
+  reviewAbort = null;
+  $("maps-review").disabled = !built;
+  if (!r.ok) {
+    status.textContent = v.error || String(r.status);
+    return;
+  }
+  status.textContent = T["review_" + v.verdict] || v.verdict;
+  const box = $("maps-review-result");
+  box.appendChild(reviewTable(v.old, v.new));
+  if (v.why && v.why.length) {
+    const ul = document.createElement("ul");
+    v.why.forEach((w) => {
+      const li = document.createElement("li");
+      li.textContent = w;
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  }
+  if (v.proposal && v.new) {
+    reviewProposal = v.proposal;
+    const g = await fetch(API + "/route", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(v.proposal),
+    })
+      .then((x) => (x.ok ? x.json() : null))
+      .catch(() => null);
+    if (g && g.geometry) drawReview(g.geometry.coordinates);
+    const p = document.createElement("p");
+    const acc = button(T.review_accept, T.review_accept, reviewAccept);
+    const dis = button(T.review_discard, T.review_discard, reviewClear);
+    p.append(acc, " ", dis);
+    box.appendChild(p);
+    (v.verdict === "better" ? acc : dis).focus();
+  }
+  box.hidden = false;
+}
+
+$("maps-review").addEventListener("click", review);
 
 // --- Library articles along the route (core geo index; reader links).
 
