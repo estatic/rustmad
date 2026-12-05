@@ -19,6 +19,7 @@ pub mod pbf;
 pub mod print;
 pub mod progress;
 pub mod route;
+pub mod sea;
 pub mod selection;
 pub mod tiles;
 pub mod ui;

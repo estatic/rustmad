@@ -16,7 +16,13 @@ fn main() {
             *extra.entry("coastline ways").or_default() += 1;
         }
         if get("leisure") == Some("marina") {
-            *extra.entry(if what == "way" { "marina ways" } else { "marina nodes" }).or_default() += 1;
+            *extra
+                .entry(if what == "way" {
+                    "marina ways"
+                } else {
+                    "marina nodes"
+                })
+                .or_default() += 1;
         }
         if matches!(get("natural"), Some("reef" | "shoal")) {
             *extra.entry("reef/shoal").or_default() += 1;
