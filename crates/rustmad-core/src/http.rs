@@ -29,6 +29,8 @@ pub struct AppState {
     ops_chat: Option<Arc<ChatClient>>,
     /// Navigator agent (maps 3c): `POST /chat` with `agent: "navigator"`.
     nav_chat: Option<Arc<ChatClient>>,
+    /// Route reviewer agent (maps AI review): `POST /maps/review`.
+    review_chat: Option<Arc<ChatClient>>,
     /// Действия агента операций, ждущие подтверждения человека (C.3).
     pending: Arc<crate::ops::PendingStore>,
     /// Курирование тем (D.1). `None` — не настроено.
@@ -75,6 +77,7 @@ impl AppState {
             chat: None,
             ops_chat: None,
             nav_chat: None,
+            review_chat: None,
             pending: Arc::default(),
             curator: None,
             translator: None,
@@ -161,6 +164,16 @@ impl AppState {
     pub fn with_nav_chat(mut self, chat: Arc<ChatClient>) -> Self {
         self.nav_chat = Some(chat);
         self
+    }
+
+    /// Route reviewer agent of ZeroClaw (`POST /maps/review`).
+    pub fn with_review_chat(mut self, chat: Arc<ChatClient>) -> Self {
+        self.review_chat = Some(chat);
+        self
+    }
+
+    pub(crate) fn review_chat(&self) -> Option<&Arc<ChatClient>> {
+        self.review_chat.as_ref()
     }
 
     pub fn with_open_ops(mut self, open: bool) -> Self {
@@ -392,6 +405,7 @@ pub fn router(state: AppState) -> Router {
         .route("/geo/along", post(geo_along))
         .route("/ops/jobs/{id}", get(ingest_status))
         .route("/chat", post(chat))
+        .route("/maps/review", post(crate::review::http_review))
         .route("/web/summary", get(web_summary))
         .route("/ops/web/import", post(ops_web_import))
         .route("/ops/web/import/{id}", get(ops_web_import_status))
@@ -609,7 +623,10 @@ async fn require_token(State(state): State<AppState>, req: Request, next: Next) 
 
 /// Маршруты операций C.1 и `api`/`events` компонентов (спека компонентов §8.1).
 fn is_ops_path(path: &str) -> bool {
-    path == "/mcp/ops" || path.starts_with("/ops/") || is_component_ops(path)
+    path == "/mcp/ops"
+        || path.starts_with("/ops/")
+        || path == "/maps/review"
+        || is_component_ops(path)
 }
 
 /// Страница компонента (не static/public): выдаёт cookie сеанса, как страницы UI.

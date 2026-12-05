@@ -22,6 +22,7 @@ pub mod mcp;
 pub mod ops;
 pub mod qdrant;
 pub mod reader;
+pub mod review;
 pub mod search;
 pub mod services;
 pub mod store;
