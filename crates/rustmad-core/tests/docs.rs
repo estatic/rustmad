@@ -108,6 +108,7 @@ async fn env(name: &str) -> Env {
         base_url: embed.uri(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&cfg, "e").with_retry(RetryPolicy {
         max_attempts: 1,
@@ -203,6 +204,7 @@ async fn reader_file_shows_text_and_rejects_traversal() {
         base_url: "http://127.0.0.1:1".into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = SearchService::new(
         QdrantClient::new("http://127.0.0.1:1"),
@@ -257,6 +259,7 @@ async fn reader_opens_large_media_transcript() {
         base_url: "http://127.0.0.1:1".into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = SearchService::new(
         QdrantClient::new("http://127.0.0.1:1"),

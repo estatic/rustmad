@@ -16,6 +16,7 @@ async fn spawn(wiki: Option<WikiProxy>, token: Option<&str>) -> String {
         base_url: "http://127.0.0.1:1".into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = SearchService::new(
         QdrantClient::new("http://127.0.0.1:1"),

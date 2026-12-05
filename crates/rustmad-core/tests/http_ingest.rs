@@ -27,6 +27,7 @@ fn embedder(url: &str) -> Arc<Embedder> {
         base_url: url.to_string(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     Arc::new(Embedder::new(&cfg, "e").with_retry(RetryPolicy {
         max_attempts: 1,
@@ -51,6 +52,7 @@ async fn spawn(embed_url: &str, qdrant_url: &str, library: &Path, token: Option<
         base_url: embed_url.to_string(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = SearchService::new(QdrantClient::new(qdrant_url), Embedder::new(&cfg, "e"));
     let state = AppState::new(Arc::new(search))

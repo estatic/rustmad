@@ -199,6 +199,7 @@ async fn media_job_indexes_transcript() {
         base_url: embed.uri(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Arc::new(Embedder::new(&pcfg, "e").with_retry(RetryPolicy {
         max_attempts: 1,
@@ -254,6 +255,7 @@ async fn media_job_indexes_transcript() {
         base_url: "http://127.0.0.1:1".into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = rustmad_core::search::SearchService::new(
         QdrantClient::new("http://127.0.0.1:1"),

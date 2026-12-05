@@ -10,6 +10,7 @@ fn provider(base_url: &str, api_key: Option<&str>) -> ProviderCfg {
         base_url: base_url.to_string(),
         model: "llama3.1".to_string(),
         api_key: api_key.map(str::to_string),
+        ..Default::default()
     }
 }
 

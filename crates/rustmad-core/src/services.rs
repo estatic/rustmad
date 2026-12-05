@@ -46,12 +46,15 @@ pub struct ServiceStatus {
 
 /// Компоненты rustmad из конфига.
 pub fn targets_from_config(cfg: &Config) -> Vec<ServiceTarget> {
-    let provider = cfg.provider.base_url.trim_end_matches('/');
-    let provider_probe = if provider.ends_with("/v1") {
-        "/models"
-    } else {
-        "/v1/models"
+    let models_probe = |url: &str| {
+        if url.ends_with("/v1") {
+            "/models"
+        } else {
+            "/v1/models"
+        }
     };
+    let provider = cfg.provider.base_url.trim_end_matches('/');
+    let provider_probe = models_probe(provider);
     let index = match cfg.index.backend {
         crate::config::Backend::Qdrant => ServiceTarget::new("qdrant", &cfg.qdrant_url, "/healthz"),
         crate::config::Backend::Disk => ServiceTarget::new(
@@ -60,12 +63,24 @@ pub fn targets_from_config(cfg: &Config) -> Vec<ServiceTarget> {
             "",
         ),
     };
-    vec![
+    let mut out = vec![
         index,
         ServiceTarget::new("kiwix", &cfg.kiwix_url, "/"),
         ServiceTarget::new("wiki", &cfg.wiki_url, "/"),
         ServiceTarget::new("provider", provider, provider_probe),
-    ]
+    ];
+    // A separate chat server (curation, translation, summaries).
+    if cfg
+        .provider
+        .chat_base_url
+        .as_deref()
+        .is_some_and(|u| !u.trim().is_empty())
+    {
+        let chat = cfg.provider.chat();
+        let url = chat.base_url.trim_end_matches('/');
+        out.push(ServiceTarget::new("llm", url, models_probe(url)));
+    }
+    out
 }
 
 /// Проверяет все компоненты параллельно; порядок ответа = порядок `targets`.

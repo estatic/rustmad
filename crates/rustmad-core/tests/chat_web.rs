@@ -24,6 +24,7 @@ fn state(zc: &FakeZeroclaw) -> AppState {
         base_url: "http://127.0.0.1:1".into(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = SearchService::new(
         QdrantClient::new("http://127.0.0.1:1"),
@@ -50,6 +51,7 @@ fn web(url: &str, timeout_ms: u64) -> Arc<Web> {
             base_url: "http://127.0.0.1:1".into(),
             model: "llm".into(),
             api_key: None,
+            ..Default::default()
         },
         Net::AnyForTests,
     ))
