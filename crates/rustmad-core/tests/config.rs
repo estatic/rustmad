@@ -72,6 +72,66 @@ fn listen_defaults_and_can_be_overridden() {
     assert_eq!(cfg.listen, "127.0.0.1:9999");
 }
 
+const CHAT_TOML: &str = r#"
+qdrant_url = "http://q:6333"
+embed_model = "nomic-embed-text"
+[provider]
+base_url = "http://ollama:11434"
+model = "qwen4"
+api_key = "embed-secret"
+chat_base_url = "http://llamacpp:8080"
+"#;
+
+#[test]
+fn chat_provider_defaults_to_the_main_provider() {
+    let cfg = Config::load_with_env(&example_path(), no_env).unwrap();
+    assert_eq!(cfg.provider.chat_base_url, None);
+    assert_eq!(cfg.provider.chat(), cfg.provider);
+}
+
+#[test]
+fn chat_provider_has_its_own_url_and_never_the_main_api_key() {
+    let cfg = Config::from_toml_str(CHAT_TOML, no_env).unwrap();
+    let chat = cfg.provider.chat();
+    assert_eq!(chat.base_url, "http://llamacpp:8080");
+    assert_eq!(chat.model, "qwen4");
+    assert_eq!(
+        chat.api_key, None,
+        "the main key must not go to another host"
+    );
+    assert_eq!(
+        cfg.provider.base_url, "http://ollama:11434",
+        "embeddings stay"
+    );
+
+    let env = |k: &str| match k {
+        "RUSTMAD_PROVIDER_CHAT_API_KEY" => Some("chat-secret".to_string()),
+        "RUSTMAD_PROVIDER_CHAT_BASE_URL" => Some("http://other:8080".to_string()),
+        _ => None,
+    };
+    let chat = Config::from_toml_str(CHAT_TOML, env)
+        .unwrap()
+        .provider
+        .chat();
+    assert_eq!(chat.base_url, "http://other:8080");
+    assert_eq!(chat.api_key.as_deref(), Some("chat-secret"));
+}
+
+#[test]
+fn services_show_the_chat_provider_separately() {
+    let cfg = Config::from_toml_str(CHAT_TOML, no_env).unwrap();
+    let t = rustmad_core::services::targets_from_config(&cfg);
+    let names: Vec<&str> = t.iter().map(|t| t.name.as_str()).collect();
+    assert!(
+        names.contains(&"provider") && names.contains(&"llm"),
+        "{names:?}"
+    );
+
+    let plain = Config::load_with_env(&example_path(), no_env).unwrap();
+    let t = rustmad_core::services::targets_from_config(&plain);
+    assert!(!t.iter().any(|t| t.name == "llm"));
+}
+
 #[test]
 fn optional_fields_have_safe_defaults() {
     let cfg = Config::from_toml_str(

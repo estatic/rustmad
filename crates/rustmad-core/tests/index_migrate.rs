@@ -90,6 +90,7 @@ async fn env() -> Env {
         base_url: embed.uri(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&cfg, "e").with_retry(RetryPolicy {
         max_attempts: 1,

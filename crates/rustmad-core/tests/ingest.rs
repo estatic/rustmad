@@ -50,6 +50,7 @@ fn embedder(url: &str) -> Embedder {
         base_url: url.to_string(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     Embedder::new(&cfg, "nomic-embed-text").with_retry(RetryPolicy {
         max_attempts: 1,
@@ -236,6 +237,7 @@ async fn live_ingest_then_search_finds_article() {
         base_url: std::env::var("RUSTMAD_TEST_EMBED_URL").unwrap(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let e = Embedder::new(&cfg, "nomic-embed-text");
     let name = format!("rustmad_test_ingest_{}", std::process::id());

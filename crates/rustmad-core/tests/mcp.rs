@@ -18,6 +18,7 @@ async fn spawn_app(embed_url: &str, qdrant_url: &str) -> String {
         base_url: embed_url.to_string(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&cfg, "nomic-embed-text").with_retry(RetryPolicy {
         max_attempts: 1,
@@ -260,6 +261,7 @@ async fn spawn_with_library(embed_url: &str, qdrant_url: &str, kiwix: &str) -> S
         base_url: embed_url.to_string(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&cfg, "nomic-embed-text").with_retry(RetryPolicy {
         max_attempts: 1,
