@@ -33,6 +33,9 @@ servers = ["rustmad"]
 
 [skill_bundles.ops]
 
+# Route review skill (agent/skills/reviewer.md): copy → <bundle>/rustmad-reviewer/SKILL.md.
+[skill_bundles.review]
+
 # --- Assistant agent ---
 [agents.assistant]
 model_provider = "ollama.home"
@@ -111,6 +114,38 @@ allowed_tools = [
   "rustmad__maps_regions",
   "rustmad__maps_job",
   "rustmad__fetch_queue",
+]
+
+# --- Route reviewer agent (maps) ---
+# Called only by rustmad `POST /maps/review` (config `zeroclaw_review_agent`). It reviews a
+# built route against the user's settings and answers with one JSON proposal; core
+# re-measures every proposal itself. Read only: no route drawing tool, no write tools.
+[agents.reviewer]
+model_provider = "ollama.home"
+risk_profile = "reviewer"
+runtime_profile = "reviewer"
+mcp_bundles = ["library"]
+skill_bundles = ["review"]
+
+[runtime_profiles.reviewer]
+max_tool_iterations = 12
+
+[risk_profiles.reviewer]
+excluded_tools = [
+  "rustmad__maps_route",
+  "rustmad__maps_block_add",
+  "rustmad__maps_block_remove",
+  "rustmad__library_ingest",
+]
+auto_approve = [
+  "rustmad__maps_route_report",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+]
+allowed_tools = [
+  "rustmad__maps_route_report",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
 ]
 
 # --- Operations agent ---
