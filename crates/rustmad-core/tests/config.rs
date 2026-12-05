@@ -219,6 +219,25 @@ fn zeroclaw_ops_agent_defaults_to_operator() {
 }
 
 #[test]
+fn zeroclaw_nav_agent_defaults_to_navigator() {
+    let base = r#"
+        qdrant_url = "http://q:6333"
+        embed_model = "m"
+        [provider]
+        base_url = "http://p:11434"
+        model = "m"
+        "#;
+    let cfg = Config::from_toml_str(base, no_env).unwrap();
+    assert_eq!(cfg.zeroclaw_nav_agent, "navigator");
+    let toml = format!("zeroclaw_nav_agent = \"nav2\"\n{base}");
+    let cfg = Config::from_toml_str(&toml, no_env).unwrap();
+    assert_eq!(cfg.zeroclaw_nav_agent, "nav2");
+    let env = |k: &str| (k == "RUSTMAD_ZEROCLAW_NAV_AGENT").then(|| "nav3".to_string());
+    let cfg = Config::from_toml_str(base, env).unwrap();
+    assert_eq!(cfg.zeroclaw_nav_agent, "nav3");
+}
+
+#[test]
 fn curate_manifest_defaults_to_var_db() {
     let base = r#"
         qdrant_url = "http://q:6333"
@@ -343,7 +362,7 @@ fn index_defaults_to_qdrant() {
     let cfg = Config::from_toml_str(MIN, no_env).unwrap();
     assert_eq!(cfg.index.backend, Backend::Qdrant);
     assert_eq!(cfg.index.dir, PathBuf::from("/var/db/rustmad/index"));
-    assert_eq!(cfg.index.nprobe, 16);
+    assert_eq!(cfg.index.nprobe, None);
 }
 
 #[test]
@@ -353,7 +372,7 @@ fn index_disk_from_toml() {
     let cfg = Config::from_toml_str(&toml, no_env).unwrap();
     assert_eq!(cfg.index.backend, Backend::Disk);
     assert_eq!(cfg.index.dir, PathBuf::from("/tmp/x"));
-    assert_eq!(cfg.index.nprobe, 16);
+    assert_eq!(cfg.index.nprobe, None);
 }
 
 #[test]
@@ -375,4 +394,87 @@ fn index_env_overrides() {
     assert_eq!(cfg.index.dir, PathBuf::from("/tmp/y"));
     let bad = |k: &str| (k == "RUSTMAD_INDEX_BACKEND").then(|| "lance".to_string());
     assert!(Config::from_toml_str(MIN, bad).is_err());
+}
+
+#[test]
+fn index_nprobe_defaults_to_auto() {
+    let base = r#"
+        qdrant_url = "http://q:6333"
+        embed_model = "m"
+        [provider]
+        base_url = "http://p:11434"
+        model = "m"
+        "#;
+    assert_eq!(
+        Config::from_toml_str(base, no_env).unwrap().index.nprobe,
+        None
+    );
+    let set = format!("{base}\n[index]\nnprobe = 64\n");
+    assert_eq!(
+        Config::from_toml_str(&set, no_env).unwrap().index.nprobe,
+        Some(64)
+    );
+}
+
+#[test]
+fn set_backend_appends_index_section() {
+    use rustmad_core::config::{set_index_backend, Backend};
+    let d = std::env::temp_dir().join(format!("rustmad-setb-a-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("rustmad.toml");
+    let orig = format!("# my comment\n{MIN}");
+    std::fs::write(&p, &orig).unwrap();
+    set_index_backend(&p, Backend::Disk).unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(got, format!("{orig}\n[index]\nbackend = \"disk\"\n"));
+    assert_eq!(Config::load(&p).unwrap().index.backend, Backend::Disk);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn set_backend_replaces_only_backend_line() {
+    use rustmad_core::config::{set_index_backend, Backend};
+    let d = std::env::temp_dir().join(format!("rustmad-setb-r-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("rustmad.toml");
+    let head = MIN.replace(
+        "[provider]",
+        "# keep\n[index]\nbackend = \"qdrant\"   # old\ndir = \"/x\"\nnprobe = 64\n\n[provider]",
+    );
+    std::fs::write(&p, &head).unwrap();
+    set_index_backend(&p, Backend::Disk).unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(
+        got,
+        head.replace("backend = \"qdrant\"   # old", "backend = \"disk\"")
+    );
+    // [index] without backend: the key is added inside the section.
+    let no_key = MIN.replace("[provider]", "[index]\ndir = \"/x\"\n[provider]");
+    std::fs::write(&p, &no_key).unwrap();
+    set_index_backend(&p, Backend::Qdrant).unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(
+        got,
+        MIN.replace(
+            "[provider]",
+            "[index]\ndir = \"/x\"\nbackend = \"qdrant\"\n[provider]"
+        )
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[cfg(unix)]
+#[test]
+fn set_backend_keeps_mode() {
+    use rustmad_core::config::{set_index_backend, Backend};
+    use std::os::unix::fs::PermissionsExt;
+    let d = std::env::temp_dir().join(format!("rustmad-setb-m-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("rustmad.toml");
+    std::fs::write(&p, MIN).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o660)).unwrap();
+    set_index_backend(&p, Backend::Disk).unwrap();
+    let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o660);
+    let _ = std::fs::remove_dir_all(&d);
 }

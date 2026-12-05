@@ -48,6 +48,9 @@ pub struct Config {
     /// Агент ZeroClaw для операций (`POST /ops/chat`, под токеном операций).
     #[serde(default = "default_zeroclaw_ops_agent")]
     pub zeroclaw_ops_agent: String,
+    /// ZeroClaw agent for routes and places (`POST /chat` with `agent: "navigator"`).
+    #[serde(default = "default_zeroclaw_nav_agent")]
+    pub zeroclaw_nav_agent: String,
     /// Манифест курированных тем (D.1): каталог, ссылки, состояние.
     #[serde(default = "default_curate_manifest")]
     pub curate_manifest: PathBuf,
@@ -102,8 +105,8 @@ pub struct IndexCfg {
     pub backend: Backend,
     /// Каталог дискового индекса.
     pub dir: PathBuf,
-    /// Сколько групп IVF читать на запрос.
-    pub nprobe: usize,
+    /// Сколько групп IVF читать на запрос; `None` — max(16, групп / 32).
+    pub nprobe: Option<usize>,
 }
 
 impl Default for IndexCfg {
@@ -111,7 +114,7 @@ impl Default for IndexCfg {
         Self {
             backend: Backend::Qdrant,
             dir: PathBuf::from("/var/db/rustmad/index"),
-            nprobe: 16,
+            nprobe: None,
         }
     }
 }
@@ -320,6 +323,10 @@ fn default_zeroclaw_ops_agent() -> String {
     "operator".to_string()
 }
 
+fn default_zeroclaw_nav_agent() -> String {
+    "navigator".to_string()
+}
+
 fn default_listen() -> String {
     "127.0.0.1:8090".to_string()
 }
@@ -411,6 +418,7 @@ impl Config {
         set("RUSTMAD_UI_THEME", &mut cfg.ui.theme);
         set("RUSTMAD_ZEROCLAW_URL", &mut cfg.zeroclaw_url);
         set("RUSTMAD_ZEROCLAW_AGENT", &mut cfg.zeroclaw_agent);
+        set("RUSTMAD_ZEROCLAW_NAV_AGENT", &mut cfg.zeroclaw_nav_agent);
         if let Some(token) = env("RUSTMAD_ZEROCLAW_TOKEN") {
             cfg.zeroclaw_token = Some(token);
         }
@@ -451,4 +459,48 @@ impl Config {
         }
         Ok(cfg)
     }
+}
+
+/// Writes `[index] backend` into a config file: replaces the `backend` line of
+/// `[index]`, adds the key to an existing `[index]`, or appends the section. Other
+/// lines and comments stay. Written in place: the owner and mode of the file stay
+/// (the core user may write the file but not create files next to it).
+pub fn set_index_backend(path: &Path, backend: Backend) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let line = format!(
+        "backend = \"{}\"",
+        match backend {
+            Backend::Qdrant => "qdrant",
+            Backend::Disk => "disk",
+        }
+    );
+    let mut out: Vec<String> = Vec::new();
+    let (mut in_index, mut seen, mut done) = (false, false, false);
+    for l in text.lines() {
+        let t = l.trim();
+        if t.starts_with('[') {
+            if in_index && !done {
+                out.push(line.clone());
+                done = true;
+            }
+            in_index = t == "[index]";
+            seen |= in_index;
+        } else if in_index && !done && t.split('=').next().map(str::trim) == Some("backend") {
+            out.push(line.clone());
+            done = true;
+            continue;
+        }
+        out.push(l.to_string());
+    }
+    if in_index && !done {
+        out.push(line.clone());
+    }
+    let mut s = out.join("\n");
+    if text.ends_with('\n') || !seen {
+        s.push('\n');
+    }
+    if !seen {
+        s.push_str(&format!("\n[index]\n{line}\n"));
+    }
+    std::fs::write(path, s)
 }

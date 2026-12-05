@@ -1,0 +1,5 @@
+/* Downloads page. Colours come from the core theme variables. */
+#fetch-queue { width: 100%; border-collapse: collapse; }
+#fetch-queue th, #fetch-queue td { text-align: left; padding: 0.2rem 0.5rem; border-bottom: 1px solid var(--border, currentColor); }
+#fetch-queue progress { width: 10rem; }
+.fetch-failed { color: #ff5555; }

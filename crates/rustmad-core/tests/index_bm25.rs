@@ -30,7 +30,7 @@ fn pt(id: u64, v: Vec<f32>, title: &str, text: &str) -> Point {
 
 async fn index(name: &str, pts: Vec<Point>) -> Result<(DiskIndex, PathBuf), QdrantError> {
     let d = tmp(name);
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     idx.ensure_collection("c", 4).await?;
     idx.upsert("c", pts).await?;
     Ok((idx, d))
@@ -120,7 +120,7 @@ async fn disk_bm25_survives_reopen() -> R {
         let (_idx, d) = index("reopen", vec![pt(1, e(0), "Секстант", "прибор")]).await?;
         d
     };
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     assert_eq!(idx.search_bm25("c", "секстант", 5).await?.len(), 1);
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
@@ -129,7 +129,7 @@ async fn disk_bm25_survives_reopen() -> R {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn disk_search_semaphore_limits_to_4() -> R {
     let d = tmp("sem");
-    let idx = DiskIndex::open(d.clone(), 16)?;
+    let idx = DiskIndex::open(d.clone(), Some(16))?;
     let dim = 64;
     idx.ensure_collection("c", dim).await?;
     let mut s = 1u64;

@@ -26,6 +26,13 @@ url = "https://rustmad.home/mcp" # TLS through the proxy (deploy/proxy/freebsd)
 [mcp_bundles.library]
 servers = ["rustmad"]
 
+# Skill bundles (directories `~/.zeroclaw/shared/skills/<bundle>/`). Docker installs the
+# skills itself; elsewhere copy skills/navigator.md → nav/rustmad-navigator/SKILL.md and
+# skills/ops.md → ops/rustmad-ops/SKILL.md.
+[skill_bundles.nav]
+
+[skill_bundles.ops]
+
 # --- Assistant agent ---
 [agents.assistant]
 model_provider = "ollama.home"
@@ -39,6 +46,15 @@ auto_approve = [
   "rustmad__library_search",
   "rustmad__library_get",
   "rustmad__library_list",
+  "rustmad__library_near",
+  # Maps component (read only; present when the maps component is installed).
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
+  "rustmad__maps_route",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  # Download queue (read only; present when a component is installed).
+  "rustmad__fetch_queue",
 ]
 # Limit the agent to the library tools: the built-in ones (shell, glob, file and so on)
 # are not needed and only get in the way when non-interactive (a confirmation request → refusal).
@@ -46,6 +62,55 @@ allowed_tools = [
   "rustmad__library_search",
   "rustmad__library_get",
   "rustmad__library_list",
+  "rustmad__library_near",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
+  "rustmad__maps_route",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  # Download queue (read only; present when a component is installed).
+  "rustmad__fetch_queue",
+]
+
+# --- Navigator agent (maps) ---
+# Called through rustmad `POST /chat` with `agent: "navigator"` (sessions `nav-…`).
+# The skill (agent/skills/navigator.md) is in the `nav` bundle:
+#   zeroclaw skills bundle add nav; copy navigator.md → <bundle>/rustmad-navigator/SKILL.md
+[agents.navigator]
+model_provider = "ollama.home"
+risk_profile = "navigator"
+mcp_bundles = ["library"]
+skill_bundles = ["nav"]
+
+# Read only. Routes go through library_along only: maps_route is removed from the model's
+# tool list (`excluded_tools`; `allowed_tools` alone does not hide MCP tools), so a small
+# model picks the one route tool. Every other read tool of /mcp is auto-approved, so a
+# stray call (library_list) does not stop the turn with an approval request.
+[risk_profiles.navigator]
+excluded_tools = ["rustmad__maps_route", "rustmad__library_ingest"]
+auto_approve = [
+  "rustmad__library_along",
+  "rustmad__library_near",
+  "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_list",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
+  "rustmad__fetch_queue",
+]
+allowed_tools = [
+  "rustmad__library_along",
+  "rustmad__library_near",
+  "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_list",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
+  "rustmad__fetch_queue",
 ]
 
 # --- Operations agent ---
@@ -74,23 +139,49 @@ skill_bundles = ["ops"]
 [risk_profiles.operator]
 auto_approve = [
   "rustmad__library_list",
+  "rustmad__library_near",
   "rustmad__library_search",
+  "rustmad__fetch_queue",
   "rustmad_ops__ops_services",
   "rustmad_ops__ops_job_status",
+  "rustmad_ops__ops_jobs",
   "rustmad_ops__ops_index",
   "rustmad_ops__ops_reindex",
   "rustmad_ops__ops_curate",
   "rustmad_ops__ops_translate",
   "rustmad_ops__ops_set_setting",
+  # Maps component: the core turns maps_select/maps_download into pending actions.
+  "rustmad_ops__maps_regions",
+  "rustmad_ops__maps_job",
+  "rustmad_ops__maps_route",
+  "rustmad_ops__maps_find_place",
+  "rustmad_ops__maps_blockages",
+  "rustmad_ops__maps_block_add",
+  "rustmad_ops__maps_block_remove",
+  "rustmad_ops__maps_select",
+  "rustmad_ops__maps_download",
 ]
 allowed_tools = [
   "rustmad__library_list",
+  "rustmad__library_near",
   "rustmad__library_search",
+  "rustmad__fetch_queue",
   "rustmad_ops__ops_services",
   "rustmad_ops__ops_job_status",
+  "rustmad_ops__ops_jobs",
   "rustmad_ops__ops_index",
   "rustmad_ops__ops_reindex",
   "rustmad_ops__ops_curate",
   "rustmad_ops__ops_translate",
   "rustmad_ops__ops_set_setting",
+  # Maps component: the core turns maps_select/maps_download into pending actions.
+  "rustmad_ops__maps_regions",
+  "rustmad_ops__maps_job",
+  "rustmad_ops__maps_route",
+  "rustmad_ops__maps_find_place",
+  "rustmad_ops__maps_blockages",
+  "rustmad_ops__maps_block_add",
+  "rustmad_ops__maps_block_remove",
+  "rustmad_ops__maps_select",
+  "rustmad_ops__maps_download",
 ]

@@ -9,6 +9,7 @@
 #        --mqtt-host=HOST — MQTT broker for components ([mqtt] in rustmad.toml);
 #        --mqtt-jail=JAIL — Mosquitto broker jail: create the rustmad account without a question
 #        --searxng-url=URL — web search: SearXNG ([web] in rustmad.toml); off — turn off
+#        --index=disk|qdrant — search index; a change on an existing core starts a migration
 # Secrets only from the environment or a dialog: ZEROCLAW_TOKEN, MQTT_PASSWORD, the Sylve password (RUSTMAD_SYLVE_PASS_FILE).
 # Exit codes: 0 — success; 1 — error; 2 — argument error; 3 — refused to protect data.
 set -u
@@ -38,6 +39,7 @@ opt_provider_model=""
 opt_zeroclaw_url=""
 opt_mqtt_host=""
 opt_mqtt_jail=""
+opt_index=""
 opt_reuse=1
 UI_YES=0
 for a; do
@@ -52,6 +54,7 @@ for a; do
         --mqtt-host=*) opt_mqtt_host=${a#*=} ;;
         --searxng-url=*) WEB_URL=${a#*=}; export WEB_URL ;;
         --mqtt-jail=*) opt_mqtt_jail=${a#*=} ;;
+        --index=*) opt_index=${a#*=} ;;
         --lang=*) UI_LANG=${a#*=}; export UI_LANG ;;
         --yes) UI_YES=1 ;;
         --no-reuse) opt_reuse=0 ;;
@@ -62,6 +65,7 @@ for a; do
 done
 export UI_YES
 [ -z "$opt_mqtt_jail" ] || [ -n "$opt_mqtt_host" ] || die 2 "--mqtt-jail needs --mqtt-host"
+case $opt_index in "" | disk | qdrant) ;; *) die 2 "--index: disk or qdrant, not $opt_index" ;; esac
 
 # Privilege prefix for the provision.sh templates (like as_root).
 if [ -n "${RUSTMAD_AS_ROOT+x}" ]; then
@@ -91,7 +95,7 @@ fi
 # svc_env <svc> — name of a new environment; svc_legacy <svc> — name of an existing service without the prefix.
 svc_env() { env_name "$1"; }
 svc_legacy() { case $1 in core) echo rustmad ;; *) echo "$1" ;; esac; }
-svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; *) echo 8080 ;; esac; }
+svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; *) echo 8080 ;; esac; }
 
 # find_existing <svc> — name of a running or stopped environment of the service (own or legacy).
 find_existing() {
@@ -145,30 +149,164 @@ share_library() {
         return 0
     fi
     as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "shared library not mounted: mount nullfs failed"; return 0; }
+    _share_journal "$1" "$2" "$_line"
+}
+
+# _share_journal <env a> <env b> <line> — the journal line and the boot script that mounts it
+# (a host script, before the jails start).
+_share_journal() {
     as_root mkdir -p "$STATE"
-    printf '%s %s %s\n' "$1" "$2" "$_line" | as_root tee -a "$STATE/shares" >/dev/null
-    # Mount at boot: a host script, before the jails start.
+    printf '%s %s %s\n' "$1" "$2" "$3" | as_root tee -a "$STATE/shares" >/dev/null
     as_root mkdir -p "$RCD" "$LIBEXEC"
     as_root install -m 555 "$REPO/deploy/host/rustmad-shares.sh" "$LIBEXEC/rustmad-shares.sh"
     as_root install -m 555 "$REPO/deploy/host/rc.d/rustmad_shares" "$RCD/rustmad_shares"
     as_root sysrc rustmad_shares_enable=YES >/dev/null
 }
 
+# share_rw <component env> <fetch env> <component id> <folder> — nullfs rw of one download
+# folder of the component (<folder>, inside its jail) into the download queue jail at
+# /var/db/rustmad-fetch/data/<component id>/<last part of folder>, so the queue writes there
+# with the same relative paths as in the other modes. The mount points belong to root (the
+# service cannot swap them for links); after the mount, `mount -p` must show exactly this
+# pair. A failure is a hard error (downloads need the share).
+share_rw() {
+    _c=$(backend_root "$1") || exit 1
+    _f=$(backend_root "$2") || exit 1
+    _in=/var/db/rustmad-fetch/data/$3
+    _mp=$_in/$(basename "$4")
+    _src=$_c$4
+    _dst=$_f$_mp
+    _line="$_src $_dst nullfs rw,late 0 0"
+    grep -qxF "$1 $2 $_line" "$STATE/shares" 2>/dev/null && return 0
+    _cjx "$(backend_jail "$2")" install -d -o root -m 755 "$_in" "$_mp" ||
+        die 1 "share $3: the mount point in the download queue jail was not created"
+    if ! _no_link "$_src" || ! _no_link "$_dst"; then
+        die 1 "share $3: a link in the path $_src or $_dst"
+    fi
+    as_root mount -t nullfs -o rw "$_src" "$_dst" || die 1 "share $3: mount nullfs failed"
+    if ! as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
+        as_root umount "$_dst" 2>/dev/null
+        die 1 "share $3: the mount does not match $_src -> $_dst (a path changed during the mount)"
+    fi
+    _share_journal "$1" "$2" "$_line"
+    log "$3: its download folder is shared with the queue (nullfs rw)"
+}
+
 # unshare_library <env> — remove the mounts involving the environment, and the journal lines.
 # An /etc/fstab line of older versions (if any) is removed too — by exact match.
 unshare_library() {
     [ -f "$STATE/shares" ] || return 0
-    grep -E "^([^ ]+ )?$1 " "$STATE/shares" | while read -r _a _b _line; do
+    # Read from a file, not a pipe: a `die` below must stop the installer, not a subshell.
+    _lines=$(mktemp) || die 1 "unshare: mktemp"
+    grep -E "^([^ ]+ )?$1 " "$STATE/shares" > "$_lines" || true
+    while read -r _a _b _line; do
         set -f
         # shellcheck disable=SC2086 # the line is space-separated fields
         set -- $_line
         set +f
         as_root umount "$2" 2>/dev/null || true
+        # An rw share that stays mounted would be deleted with the jail: stop here.
+        if as_root mount -p | awk -v d="$2" '$2 == d { f = 1 } END { exit !f }'; then
+            as_root umount -f "$2" 2>/dev/null || true
+            if as_root mount -p | awk -v d="$2" '$2 == d { f = 1 } END { exit !f }'; then
+                die 1 "share $2 is still mounted: not removing the environment (umount it by hand)"
+            fi
+        fi
         # shellcheck disable=SC2016 # the inner sh expands $1 and $2
         as_root sh -c 'if grep -qxF "$1" "$2"; then { grep -vxF "$1" "$2" || [ $? = 1 ]; } > "$2.new" && mv "$2.new" "$2"; fi' _ "$_line" "$FSTAB"
         # shellcheck disable=SC2016
         as_root sh -c '{ grep -vxF "$1" "$2" || [ $? = 1 ]; } > "$2.new" && mv "$2.new" "$2"' _ "$_a $_b $_line" "$STATE/shares"
-    done
+    done < "$_lines"
+    rm -f "$_lines"
+}
+
+# The core config inside the core environment (the core template installs it there).
+LIVE_CONF=/usr/local/etc/rustmad/rustmad.toml
+
+# _conf_index <file> — [index] backend of a config on this host; no [index] backend — qdrant
+# (the core default). No file — exit 1.
+_conf_index() {
+    [ -n "$1" ] && [ -f "$1" ] || return 1
+    _b=$(sed -n '/^\[index\]$/,/^\[/s/^backend = "\(.*\)"$/\1/p' "$1")
+    echo "${_b:-qdrant}"
+}
+
+# core_running — the core environment when it runs; "" otherwise.
+core_running() {
+    _ce=$(find_existing core) || exit 1
+    [ -n "$_ce" ] && [ "$(backend_status "$_ce")" = running ] && echo "$_ce"
+    return 0
+}
+
+# _live_index <env> — [index] backend of the config inside the core jail. Read inside the jail
+# (jexec): a link in the jail resolves in the jail and cannot reach a host file.
+_live_index() {
+    # shellcheck disable=SC2016 # the inner sh expands $1 and $b
+    backend_exec "$1" sh -c '[ -f "$1" ] || exit 3; b=$(sed -n "/^\[index\]\$/,/^\[/s/^backend = \"\(.*\)\"\$/\1/p" "$1"); echo "${b:-qdrant}"' _ "$LIVE_CONF"
+}
+
+# current_index — index of the installed core (the config in the running core jail, else the
+# master copy); "" — none.
+current_index() {
+    _ce=$(core_running) || exit 1
+    if [ -n "$_ce" ]; then
+        _i=$(_live_index "$_ce") || _i=""
+        [ -n "$_i" ] && { echo "$_i"; return 0; }
+    fi
+    _conf_index "$CONF" || true
+}
+
+# choose_index — INDEX from --index, else (with --yes) the current one or disk, else a dialog.
+choose_index() {
+    CUR_INDEX=$(current_index) || exit 1
+    if [ -n "$opt_index" ]; then
+        INDEX=$opt_index
+    elif [ "$UI_YES" = 1 ]; then
+        INDEX=${CUR_INDEX:-disk}
+    else
+        INDEX=$(ui_menu "Search index:" "${CUR_INDEX:-disk}" \
+            disk "on disk: low memory, slower search (default)" \
+            qdrant "Qdrant: fast search, needs several GB of RAM") || die 1 "cancelled"
+    fi
+    export INDEX
+}
+
+# _set_qdrant_url <env> <url> — replace qdrant_url in the config inside the core jail, in place
+# (owner and mode stay). Runs inside the jail: a link cannot redirect the write to the host.
+_set_qdrant_url() {
+    # shellcheck disable=SC2016 # the inner sh expands $1 and $2
+    backend_exec "$1" sh -c 'sed "s|^qdrant_url = .*|qdrant_url = \"$2\"|" "$1" > "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"' _ "$LIVE_CONF" "$2"
+}
+
+# start_migration <core env> — move the index of a running core to $INDEX, detached: a migration
+# of millions of points takes days. migrate-index --switch writes [index] backend only after the
+# quality gate passes; then the core restarts. Log: /var/db/rustmad/migrate.log in the core jail.
+start_migration() {
+    case $INDEX in
+        disk) _dir=--from-qdrant ;;
+        qdrant)
+            _dir=--to-qdrant
+            _qu=http://${ADDR_qdrant:?}:6333
+            _set_qdrant_url "$1" "$_qu"
+            # The master copy is the user's own file on this host.
+            if [ -f "$CONF" ]; then
+                sed "s|^qdrant_url = .*|qdrant_url = \"$_qu\"|" "$CONF" > "$CONF.new" && cat "$CONF.new" > "$CONF" && rm -f "$CONF.new"
+            fi
+            ;;
+    esac
+    _m="su -m rustmad -c 'rustmad-core migrate-index $_dir --switch $LIVE_CONF'"
+    if [ "$INDEX" = qdrant ]; then
+        # The core on the disk index holds its redb databases open (one process each): stop
+        # it for the migration; it starts on Qdrant after a switch, else on the disk index.
+        _m="service rustmad stop; $_m; service rustmad start"
+    else
+        # The core keeps serving from Qdrant meanwhile; restart after the switch.
+        _m="$_m && service rustmad restart"
+    fi
+    backend_exec "$1" daemon -o /var/db/rustmad/migrate.log sh -c "$_m"
+    REPORT="$REPORT$(printf '%-12s migration started (%s -> %s); log /var/db/rustmad/migrate.log in %s' index "$CUR_INDEX" "$INDEX" "$1")
+"
+    MIGRATING=1
 }
 
 do_status() {
@@ -183,6 +321,8 @@ do_status() {
             printf '%-12s %-20s %-8s %s\n' "$_s" "$_n" "$_st" "$_a"
         fi
     done
+    _i=$(current_index) || exit 1
+    printf '%-12s %s\n' index "${_i:-none}"
 }
 
 do_remove() {
@@ -196,7 +336,7 @@ do_remove() {
     fi
     _e=$(svc_env "$arg")
     backend_guard "$_e"
-    case $arg in kiwix | core) unshare_library "$_e" ;; esac
+    case $arg in kiwix | core | fetch | maps) unshare_library "$_e" ;; esac
     backend_destroy "$_e"
     log "service $arg ($_e) removed"
 }
@@ -214,15 +354,28 @@ do_install() {
         _sel=$arg
     else
         _sel=$(ui_checklist "Select services:" \
-            qdrant "vector database (the core needs it)" on \
+            qdrant "vector database (only for the Qdrant search index)" off \
             kiwix "Kiwix: ZIM reading" on \
             sausagewiki "wiki" on \
             core "rustmad-core + nginx" on \
+            maps "offline maps (needs an MQTT broker)" off \
             llm "local LLM (ollama)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
     [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "no service selected"
+    INDEX=""
+    MIGRATING=0
+    case " $(printf '%s' "$_sel" | tr ',' ' ') " in
+        *" core "*) choose_index ;;
+    esac
     _order=$(deps_order "$_sel") || exit 2
+    # Components need the user's existing MQTT broker: refuse before any jail is created.
+    case " $_order " in
+        *" maps "* | *" fetch "*)
+            [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ] ||
+                die 2 "maps needs an MQTT broker: give --mqtt-host"
+            ;;
+    esac
     case " $_order " in
         *" core "*)
             if [ "$opt_provider" != local ] && [ -z "$opt_provider_url" ]; then
@@ -258,18 +411,42 @@ do_install() {
         case $_s in
             qdrant | llm | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
             sausagewiki) [ "$_new" = 1 ] && provision sausagewiki WIKI_ADDR="$_addr" ;;
-            core) [ "$_new" = 1 ] && install_core ;;
+            core)
+                if [ "$_new" = 1 ]; then
+                    install_core
+                elif [ -n "$CUR_INDEX" ] && [ "$INDEX" != "$CUR_INDEX" ]; then
+                    start_migration "$ENV_NAME"
+                fi
+                ;;
+            fetch) [ "$_new" = 1 ] && install_fetch ;;
+            maps) [ "$_new" = 1 ] && install_maps ;;
         esac
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
     done
+    if [ -n "$INDEX" ] && [ "$MIGRATING" = 0 ]; then
+        REPORT="$REPORT$(printf '%-12s %s' index "$INDEX")
+"
+    fi
+    if [ "$INDEX" = disk ]; then
+        _qe=$(find_existing qdrant) || exit 1
+        [ -n "$_qe" ] && REPORT="$REPORT$(printf '%-12s %-20s unused (index = disk); remove with: install.sh remove qdrant' qdrant "$_qe")
+"
+    fi
     report
 }
 
 # install_core — rustmad.toml (master copy for the user, 600), the core, nginx, the shared library.
 # shellcheck disable=SC2034 # config_write (lib/config.sh) reads the address variables
 install_core() {
-    QDRANT_URL=http://${ADDR_qdrant:?}:6333
+    # The config needs qdrant_url also with the disk index (unused then).
+    if [ -n "${ADDR_qdrant:-}" ]; then
+        QDRANT_URL=http://$ADDR_qdrant:6333
+    else
+        QDRANT_URL=$(_toml_get "$CONF" qdrant_url)
+        QDRANT_URL=${QDRANT_URL:-http://localhost:6333}
+    fi
+    INDEX_BACKEND=$INDEX
     KIWIX_URL=""
     WIKI_URL=""
     _kv=$(find_existing kiwix) || exit 1
@@ -303,6 +480,126 @@ install_core() {
         share_library "$ENV_NAME" "$_kv"
     fi
     return 0
+}
+
+# _toml_q <text> — a TOML basic string (backslash and quote escaped).
+_toml_q() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# install_maps — the maps component jail: maps.toml (MQTT, token file), the template, the core
+# registry entry (component_register writes the token into the maps jail), start, core restart.
+install_maps() {
+    [ -n "${MQTT_HOST:-}" ] && [ -n "${MQTT_PASSWORD:-}" ] || mqtt_setup
+    [ -n "${MQTT_HOST:-}" ] || die 2 "maps needs an MQTT broker: give --mqtt-host"
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "maps: install the core first"
+    _ma=$(addr_of "$ENV_NAME") || exit 1
+    _mt=$(mktemp) || die 1 "maps: mktemp"
+    chmod 600 "$_mt"
+    {
+        echo "# rustmad-maps — written by installer/install.sh."
+        echo 'listen = "0.0.0.0:8096"'
+        echo "base_url = \"http://$_ma:8096\""
+        echo 'token_file = "/usr/local/etc/rustmad/maps.token"'
+        echo 'dir = "/var/db/rustmad-maps"'
+        echo 'versatiles = "/usr/local/bin/versatiles"'
+        # The routing graph build stops at 90 % of the jail memory limit (Sylve), not at the
+        # host's memory: over it only the build child dies, with a reason.
+        # Sylve without SYLVE_MEMORY gives the jail its default 2 GiB (lib/backend/sylve.sh).
+        _jm=${SYLVE_MEMORY:-}
+        [ -z "$_jm" ] && [ "${BACKEND:-}" = sylve ] && _jm=2147483648
+        if [ -n "$_jm" ]; then
+            echo "graph_memory_gb = $(awk -v b="$_jm" 'BEGIN { printf "%.1f", b * 0.9 / 1073741824 }')"
+        fi
+        echo
+        echo '[mqtt]'
+        echo "host = $(_toml_q "$MQTT_HOST")"
+        echo "port = ${MQTT_PORT:-1883}"
+        echo 'user = "rustmad"'
+        echo "password = $(_toml_q "$MQTT_PASSWORD")"
+    } > "$_mt"
+    _fv=$(find_existing fetch) || exit 1
+    [ -n "$_fv" ] || die 1 "maps: install the download queue (fetch) first"
+    _uid=$(_rustmad_uid "$_fv")
+    provision rustmad-maps MAPS_TOML="$_mt" RUSTMAD_UID="$_uid"
+    rm -f "$_mt"
+    share_rw "$ENV_NAME" "$_fv" maps /var/db/rustmad-maps/pbf
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
+    # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
+    COMPONENT_TOKEN_FILE=/usr/local/etc/rustmad/maps.token
+    # shellcheck disable=SC2034
+    COMPONENT_TOKEN_OWNER=rustmad
+    component_register maps "http://$_ma:8096"
+    _cjx "$COMPONENT_JAIL" service rustmad_maps start || die 1 "maps: the service did not start"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    log "maps: open Maps in rustmad, press \"Update catalog\", pick regions, download."
+}
+
+# The uid of `rustmad` in new jails that share files (fetch and the components).
+RUSTMAD_UID_DEFAULT=8090
+
+# _rustmad_uid <env> — uid of the rustmad user in the environment; the default if none.
+_rustmad_uid() {
+    _u=$(_cjx "$(backend_jail "$1")" id -u rustmad 2>/dev/null) || _u=""
+    case $_u in '' | *[!0-9]*) echo "$RUSTMAD_UID_DEFAULT" ;; *) echo "$_u" ;; esac
+}
+
+# install_fetch — the download queue jail: fetch.toml (MQTT, token file, requesters), the
+# template with the shared uid, the core registry entry, start. An existing maps jail keeps
+# its uid (fetch takes it) and gets its share.
+install_fetch() {
+    [ -n "${MQTT_HOST:-}" ] && [ -n "${MQTT_PASSWORD:-}" ] || mqtt_setup
+    [ -n "${MQTT_HOST:-}" ] || die 2 "fetch needs an MQTT broker: give --mqtt-host"
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "fetch: install the core first"
+    _fa=$(addr_of "$ENV_NAME") || exit 1
+    _mv=$(find_existing maps) || exit 1
+    _uid=$RUSTMAD_UID_DEFAULT
+    [ -n "$_mv" ] && _uid=$(_rustmad_uid "$_mv")
+    _ft=$(mktemp) || die 1 "fetch: mktemp"
+    chmod 600 "$_ft"
+    {
+        echo "# rustmad-fetch — written by installer/install.sh."
+        echo 'listen = "0.0.0.0:8097"'
+        echo "base_url = \"http://$_fa:8097\""
+        echo 'token_file = "/usr/local/etc/rustmad/fetch.token"'
+        echo 'root = "/var/db/rustmad-fetch/data"'
+        echo 'state_dir = "/var/db/rustmad-fetch/state"'
+        echo 'curl = "/usr/local/bin/curl"'
+        echo 'requesters = ["maps"]'
+        echo
+        echo '[mqtt]'
+        echo "host = $(_toml_q "$MQTT_HOST")"
+        echo "port = ${MQTT_PORT:-1883}"
+        echo 'user = "rustmad"'
+        echo "password = $(_toml_q "$MQTT_PASSWORD")"
+    } > "$_ft"
+    provision rustmad-fetch FETCH_TOML="$_ft" RUSTMAD_UID="$_uid"
+    rm -f "$_ft"
+    if [ -n "$_mv" ]; then
+        # The maps service writes in /var/db/rustmad-maps: stop it, so nothing in its jail
+        # can swap the download folder for a link between the check and the mount.
+        _mj=$(backend_jail "$_mv") || exit 1
+        _cjx "$_mj" service rustmad_maps stop >/dev/null 2>&1 || true
+        # Made by the rustmad user itself: no root chown that could follow a link.
+        as_root jexec -U rustmad "$_mj" mkdir -p -m 750 /var/db/rustmad-maps/pbf ||
+            die 1 "fetch: the download folder in the maps jail was not created"
+        # shellcheck disable=SC2016 # sh inside the jail expands $1
+        _cjx "$_mj" sh -c 'test -d "$1" && ! test -L "$1"' _ /var/db/rustmad-maps/pbf ||
+            die 1 "fetch: /var/db/rustmad-maps/pbf in the maps jail is not a plain folder"
+        share_rw "$_mv" "$ENV_NAME" maps /var/db/rustmad-maps/pbf
+        _cjx "$_mj" service rustmad_maps start || log "maps: start it by hand: service rustmad_maps start"
+    fi
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
+    # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
+    COMPONENT_TOKEN_FILE=/usr/local/etc/rustmad/fetch.token
+    # shellcheck disable=SC2034
+    COMPONENT_TOKEN_OWNER=rustmad
+    component_register fetch "http://$_fa:8097"
+    _cjx "$COMPONENT_JAIL" service rustmad_fetch start || die 1 "fetch: the service did not start"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    log "fetch: the download queue is ready (Downloads in the rustmad menu)."
 }
 
 # mqtt_setup — MQTT broker for components (--mqtt-host). Password: MQTT_PASSWORD, the previous one

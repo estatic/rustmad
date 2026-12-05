@@ -16,7 +16,7 @@ sh installer/install.sh remove kiwix    # удалить службу (подт�
 Без диалогов:
 
 ```sh
-sh installer/install.sh --yes --backend=sylve --services=qdrant,kiwix,sausagewiki,core \
+sh installer/install.sh --yes --backend=sylve --index=qdrant --services=qdrant,kiwix,sausagewiki,core \
     --provider-url=http://10.10.0.143:11434 --provider-model=qwen3:8b
 sh installer/install.sh remove kiwix --yes --confirm=kiwix
 ```
@@ -25,6 +25,7 @@ sh installer/install.sh remove kiwix --yes --confirm=kiwix
 |---|---|
 | `--backend=sylve\|jail` | бэкенд; по умолчанию `sylve`, если Sylve установлен и запущен |
 | `--services=a,b` | службы: `qdrant`, `llm`, `kiwix`, `sausagewiki`, `core` |
+| `--index=disk\|qdrant` | поисковый индекс ([docs/ru/disk-index.md](../disk-index.md)): `disk` — мало памяти, поиск медленнее; `qdrant` — быстро, нужно несколько ГБ RAM. Без флага — вопрос; при `--yes` — текущий индекс, иначе `disk`. Смена на готовой системе запускает переезд (ниже) |
 | `--provider=local` | локальная LLM (`ollama` в своём джейле) вместо внешней |
 | `--provider-url=`, `--provider-model=` | внешний провайдер LLM (OpenAI-совместимый) |
 | `--zeroclaw-url=` | адрес ZeroClaw; токен — только `ZEROCLAW_TOKEN` в окружении или диалог |
@@ -36,7 +37,17 @@ sh installer/install.sh remove kiwix --yes --confirm=kiwix
 
 ## Службы и зависимости
 
-Порядок установки: `qdrant` → `llm` → `kiwix` → `sausagewiki` → `core`. `core` требует `qdrant`. Nginx (TLS, `*.home`) ставится в джейл `core`.
+Порядок установки: `qdrant` → `llm` → `kiwix` → `sausagewiki` → `core`. `core` требует `qdrant` только при `--index=qdrant`. Nginx (TLS, `*.home`) ставится в джейл `core`.
+
+### Смена поискового индекса
+
+Запустите установщик с другим `--index` на хосте с ядром. Установщик не ждёт: в джейле ядра он
+запускает в фоне `rustmad-core migrate-index --from-qdrant|--to-qdrant --switch` (лог
+`/var/db/rustmad/migrate.log`); миллионы точек — от часов до суток. Порог качества пройден —
+команда пишет `[index] backend`, ядро перезапускается; не пройден — ядро остаётся на старом
+индексе. `--index=qdrant` сначала создаёт джейл Qdrant и направляет на него `qdrant_url` и останавливает ядро на время переезда (дисковый индекс — один процесс на базу): поиск недоступен до конца переезда.
+`--index=disk` джейл Qdrant не удаляет: в отчёте он помечен как неиспользуемый. `status`
+показывает текущий индекс.
 
 Существующую службу установщик находит по имени: своя среда `rustmad-<svc>` или прежнее имя (`qdrant`, `kiwix`, `sausagewiki`, `rustmad`). Найденную он предлагает переиспользовать.
 
@@ -64,6 +75,7 @@ ZeroClaw установщик не создаёт. Он только спраш�
   - Пароль идёт в джейл через stdin; хэш делает `mosquitto_passwd -U` во временном файле. В argv пароля нет.
   - Нет `password_file` или `acl_file` в `mosquitto.conf` — отказ: настройки брокера установщик не меняет.
 - `component_register <id> <base_url>` (вызывает установщик службы компонента, например `maps`): новый токен (`openssl rand -hex 32`), запись в `/usr/local/etc/rustmad/components.toml` джейла ядра (640 `root:rustmad`; прежняя запись `<id>` заменяется), токен — в файл компонента (`COMPONENT_JAIL`, `COMPONENT_TOKEN_FILE`, 600). Токен не печатается и не попадает в argv. Ядро читает реестр при старте: после записи — перезапуск `rustmad`.
+- Служба `maps` (`--services=maps`; нужен `--mqtt-host` или `[mqtt]` в `rustmad.toml`, иначе отказ до создания jail): jail с `rustmad-maps` и CLI VersaTiles (шаблон `deploy/rustmad-maps/freebsd/provision.sh`), `maps.toml` с `token_file`, `component_register maps http://<jail>:8096` (токен — в jail карт), затем `service rustmad_maps start` и перезапуск ядра. nginx даёт `/c/maps/public/` (тайлы) больший burst.
 - `component_unregister <id>` — запись убрать; пустой сохранённый манифест (`mosquitto_pub -r -n -t rustmad/components/<id>/manifest`) из джейла брокера, пароль — в файле настроек `mosquitto_pub` (`XDG_CONFIG_HOME`), не в argv.
 
 ## Поиск в сети (SearXNG)

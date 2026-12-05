@@ -177,6 +177,15 @@ body.modal-open { overflow: hidden; }
   caret-shape: block;
 }
 .chat-form:focus-within { outline: 1px dashed var(--border); outline-offset: 2px; }
+/* Agent switch (Assistant / Navigator) before the prompt. */
+.chat-agent {
+  background: var(--bg);
+  color: var(--accent);
+  border: 1px solid var(--border);
+  font: inherit;
+  margin-right: 1ch;
+}
+.chat-agent:focus-visible { outline: 1px solid var(--accent); }
 /* The button is for the mouse and screen readers; Enter works without it. */
 .term-submit { margin-left: 1ch; }
 .term-cursor {

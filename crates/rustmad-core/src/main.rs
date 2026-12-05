@@ -19,9 +19,18 @@ async fn main() -> ExitCode {
         Ok(Command::RebuildIndex { collection, config }) => {
             return rebuild_index(collection.as_deref(), &config).await
         }
-        Ok(Command::MigrateIndex { collection, config }) => {
-            return migrate_index(collection.as_deref(), &config).await
-        }
+        Ok(Command::GeoIndex { config }) => return geo_index(&config),
+        Ok(Command::MigrateIndex {
+            direction,
+            collection,
+            switch,
+            config,
+        }) => return migrate_index(direction, collection.as_deref(), switch, &config).await,
+        Ok(Command::CheckIndex {
+            collection,
+            nprobe,
+            config,
+        }) => return check_index(collection.as_deref(), &nprobe, &config).await,
         Err(e) => {
             eprintln!("rustmad-core: {e}");
             return ExitCode::FAILURE;
@@ -121,7 +130,11 @@ async fn main() -> ExitCode {
         .with_allowed_hosts(cfg.allowed_hosts.clone())
         .with_services(targets_from_config(&cfg))
         .with_config_path(path.clone())
-        .with_lang(cfg.ui.lang);
+        .with_lang(cfg.ui.lang)
+        .with_index_dir(cfg.index.dir.clone())
+        .with_geo(Arc::new(rustmad_core::geoindex::SharedGeo::new(
+            cfg.index.dir.clone(),
+        )));
     if !cfg.wiki_url.is_empty() {
         state = state
             .with_wiki(Arc::new(WikiProxy::new(&cfg.wiki_url)))
@@ -201,6 +214,11 @@ async fn main() -> ExitCode {
             cfg.zeroclaw_token.clone(),
             &cfg.zeroclaw_ops_agent,
         )));
+        state = state.with_nav_chat(Arc::new(rustmad_core::chat::ChatClient::new(
+            &cfg.zeroclaw_url,
+            cfg.zeroclaw_token.clone(),
+            &cfg.zeroclaw_nav_agent,
+        )));
     }
     state = state.with_ui(cfg.ui.themes_dir.clone(), cfg.ui.theme.clone());
     // Очередь автоиндексирования (v3 G.3): шаг раз в 10 с, флаг читается из конфига.
@@ -239,6 +257,38 @@ async fn main() -> ExitCode {
 }
 
 /// `rebuild-index`: обучение центров заново для коллекций дискового индекса.
+/// `geo-index`: coordinates of all library articles into `<index dir>/geo/`.
+fn geo_index(config: &std::path::Path) -> ExitCode {
+    let cfg = match Config::load(config) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("rustmad-core: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let started = std::time::Instant::now();
+    let last = std::cell::Cell::new(usize::MAX);
+    let progress = |i: usize, n: usize| {
+        let pct = (i * 100).checked_div(n).unwrap_or(100);
+        if pct != last.replace(pct) {
+            let eta = rustmad_core::jobs::eta_secs(0, i, n, started.elapsed().as_secs())
+                .map(|s| format!(", ETA {}m{:02}s", s / 60, s % 60))
+                .unwrap_or_default();
+            eprintln!("geo-index: {i}/{n} articles, {pct}%{eta}");
+        }
+    };
+    match rustmad_core::geoindex::build_library(&cfg.library_dir, &cfg.index.dir, &progress) {
+        Ok(n) => {
+            eprintln!("geo-index: {n} articles with coordinates");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("geo-index: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 async fn rebuild_index(only: Option<&str>, config: &std::path::Path) -> ExitCode {
     let cfg = match Config::load(config) {
         Ok(cfg) => cfg,
@@ -277,8 +327,36 @@ async fn rebuild_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
 
 /// `migrate-index --from-qdrant`: перенос коллекций из Qdrant и проверка качества.
 /// Выход 0 — все коллекции прошли порог; 1 — нет или ошибка.
-async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode {
-    use rustmad_core::index::migrate::{check_queries, migrate, MigrateOptions};
+async fn migrate_index(
+    direction: rustmad_core::cli::Direction,
+    only: Option<&str>,
+    switch: bool,
+    config: &std::path::Path,
+) -> ExitCode {
+    use rustmad_core::index::migrate::{run_migrate, MigrateOptions};
+    let mut out = std::io::stdout();
+    match run_migrate(
+        config,
+        direction,
+        only,
+        switch,
+        &MigrateOptions::default(),
+        &mut out,
+    )
+    .await
+    {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("rustmad-core: migrate-index: {e} (повторный запуск продолжит с места сбоя)");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `check-index`: recall@10 of the disk index at several `nprobe` values (read only).
+async fn check_index(only: Option<&str>, nprobe: &[usize], config: &std::path::Path) -> ExitCode {
+    use rustmad_core::index::migrate::{check, check_queries};
     let cfg = match Config::load(config) {
         Ok(cfg) => cfg,
         Err(err) => {
@@ -293,25 +371,23 @@ async fn migrate_index(only: Option<&str>, config: &std::path::Path) -> ExitCode
             return ExitCode::FAILURE;
         }
     };
-    let qdrant = rustmad_core::qdrant::QdrantClient::new(&cfg.qdrant_url);
+    let names = match only {
+        Some(n) => vec![n.to_string()],
+        None => match idx.list_collections() {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("rustmad-core: check-index: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let embedder = Embedder::new(&cfg.provider, &cfg.embed_model);
     let mut out = std::io::stdout();
-    match migrate(
-        &qdrant,
-        &idx,
-        &embedder,
-        &check_queries(),
-        only,
-        &MigrateOptions::default(),
-        &mut out,
-    )
-    .await
-    {
-        Ok(reports) if reports.iter().all(|r| r.passed) => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
-        Err(e) => {
-            eprintln!("rustmad-core: migrate-index: {e} (повторный запуск продолжит с места сбоя)");
-            ExitCode::FAILURE
+    for name in names {
+        if let Err(e) = check(&idx, &embedder, &check_queries(), &name, nprobe, &mut out).await {
+            eprintln!("rustmad-core: check-index: {e}");
+            return ExitCode::FAILURE;
         }
     }
+    ExitCode::SUCCESS
 }

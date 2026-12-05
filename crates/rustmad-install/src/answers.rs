@@ -3,6 +3,16 @@
 use std::path::PathBuf;
 
 pub const LANGS: [&str; 4] = ["en", "ru", "pl", "de"];
+/// Components the installer can add.
+pub const COMPONENTS: [&str; 1] = ["maps"];
+
+/// The user's existing MQTT broker (the password is never part of the answers).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MqttAnswer {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -25,6 +35,35 @@ impl Mode {
     }
 }
 
+/// Search index of the core (`[index] backend`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexChoice {
+    /// Files on disk: low memory, slower search.
+    Disk,
+    /// A Qdrant server: fast search, several GB of RAM.
+    Qdrant,
+}
+
+impl IndexChoice {
+    pub fn parse(s: &str) -> Result<IndexChoice, String> {
+        match s {
+            "disk" => Ok(IndexChoice::Disk),
+            "qdrant" => Ok(IndexChoice::Qdrant),
+            _ => Err(format!("unknown index {s:?}: use disk or qdrant")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IndexChoice::Disk => "disk",
+            IndexChoice::Qdrant => "qdrant",
+        }
+    }
+}
+
+/// Default Qdrant address for local services.
+pub const DEFAULT_QDRANT_URL: &str = "http://localhost:6333";
+
 /// Values from flags; `None` — ask (or default with `--yes`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Flags {
@@ -37,6 +76,12 @@ pub struct Flags {
     pub assistant: Option<bool>,
     pub wiki: Option<bool>,
     pub repo: Option<PathBuf>,
+    pub mqtt_host: Option<String>,
+    pub mqtt_port: Option<u16>,
+    pub mqtt_user: Option<String>,
+    pub components: Option<Vec<String>>,
+    pub index: Option<IndexChoice>,
+    pub qdrant_url: Option<String>,
     pub yes: bool,
 }
 
@@ -63,6 +108,31 @@ pub fn parse_args(args: &[String]) -> Result<Flags, String> {
             "--no-assistant" => f.assistant = Some(false),
             "--no-wiki" => f.wiki = Some(false),
             "--repo" => f.repo = Some(PathBuf::from(need()?)),
+            "--mqtt-host" => f.mqtt_host = Some(need()?),
+            "--mqtt-port" => {
+                let v = need()?;
+                f.mqtt_port = Some(v.parse().map_err(|_| format!("bad --mqtt-port {v:?}"))?);
+            }
+            "--mqtt-user" => f.mqtt_user = Some(need()?),
+            "--no-components" => f.components = Some(Vec::new()),
+            "--components" => {
+                let v = need()?;
+                let list: Vec<String> = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if let Some(bad) = list.iter().find(|c| !COMPONENTS.contains(&c.as_str())) {
+                    return Err(format!(
+                        "unknown component {bad:?}: use {}",
+                        COMPONENTS.join(", ")
+                    ));
+                }
+                f.components = Some(list);
+            }
+            "--index" => f.index = Some(IndexChoice::parse(&need()?)?),
+            "--qdrant-url" => f.qdrant_url = Some(need()?),
             "--yes" => f.yes = true,
             _ => return Err(format!("unknown flag {a}")),
         }
@@ -83,6 +153,13 @@ pub struct Answers {
     pub wiki: bool,
     /// The rustmad repository (build context, themes, agent files).
     pub repo: PathBuf,
+    /// Existing broker for components; none — no components.
+    pub mqtt: Option<MqttAnswer>,
+    /// Components to install (`maps`).
+    pub components: Vec<String>,
+    pub index: IndexChoice,
+    /// Qdrant for local services (`--qdrant-url`); Docker uses its own `qdrant` service.
+    pub qdrant_url: Option<String>,
 }
 
 /// The repository this installer was built from.
@@ -134,6 +211,45 @@ impl Answers {
             assistant: f.assistant.unwrap_or(true),
             wiki: f.wiki.unwrap_or(true),
             repo: f.repo.clone().unwrap_or_else(default_repo),
+            mqtt: mqtt_from_flags(f),
+            components: f.components.clone().unwrap_or_default(),
+            index: f.index.unwrap_or(IndexChoice::Disk),
+            qdrant_url: f.qdrant_url.clone(),
         }
     }
+
+    /// Refuse before anything is written: components need a broker; local services
+    /// with Qdrant need its address (the installer does not install Qdrant).
+    pub fn check(&self) -> Result<(), String> {
+        if !self.components.is_empty() && self.mqtt.is_none() {
+            return Err(format!(
+                "components ({}) need an MQTT broker: give --mqtt-host",
+                self.components.join(", ")
+            ));
+        }
+        self.validate()
+    }
+
+    /// The index part of [`Answers::check`].
+    pub fn validate(&self) -> Result<(), String> {
+        if self.mode == Mode::Local
+            && self.index == IndexChoice::Qdrant
+            && self.qdrant_url.is_none()
+        {
+            return Err("--index=qdrant in local mode needs --qdrant-url=URL".into());
+        }
+        Ok(())
+    }
+
+    pub fn has(&self, component: &str) -> bool {
+        self.components.iter().any(|c| c == component)
+    }
+}
+
+pub fn mqtt_from_flags(f: &Flags) -> Option<MqttAnswer> {
+    f.mqtt_host.as_ref().map(|h| MqttAnswer {
+        host: h.clone(),
+        port: f.mqtt_port.unwrap_or(1883),
+        user: f.mqtt_user.clone().unwrap_or_else(|| "rustmad".into()),
+    })
 }

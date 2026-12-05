@@ -1,0 +1,44 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_fetch
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# The rustmad-fetch service (the download queue).
+#
+# rc.conf:
+#   rustmad_fetch_enable="YES"
+#   rustmad_fetch_user="rustmad"                             # default
+#   rustmad_fetch_config="/usr/local/etc/rustmad/fetch.toml"  # default
+#
+# fetch.toml: owner root, group rustmad, mode 640; the token file (token_file): 600 rustmad.
+# Service output goes to syslog with the tag rustmad_fetch.
+
+. /etc/rc.subr
+
+name=rustmad_fetch
+rcvar=rustmad_fetch_enable
+
+load_rc_config $name
+
+: ${rustmad_fetch_enable:="NO"}
+: ${rustmad_fetch_user:="rustmad"}
+: ${rustmad_fetch_config:="/usr/local/etc/rustmad/fetch.toml"}
+
+pidfile="/var/run/${name}.pid"
+rustmad_fetch_bin="/usr/local/bin/rustmad-fetch"
+command="/usr/sbin/daemon"
+command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_fetch_bin} ${rustmad_fetch_config}"
+
+start_precmd="${name}_precmd"
+
+rustmad_fetch_precmd()
+{
+    install -o "${rustmad_fetch_user}" -m 644 /dev/null "${pidfile}"
+    if [ ! -r "${rustmad_fetch_config}" ]; then
+        echo "${name}: config ${rustmad_fetch_config} not found"
+        return 1
+    fi
+}
+
+run_rc_command "$1"

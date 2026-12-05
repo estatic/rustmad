@@ -23,12 +23,13 @@ rustmad is written in Rust, runs as a few small services, and needs no cloud acc
 | Area | Features |
 |---|---|
 | Library | ZIM archives (Wikipedia, Wikibooks, …) via Kiwix; upload of Markdown, HTML, PDF, audio and video (speech is transcribed with whisper.cpp). |
-| Search | Hybrid search: by meaning (embeddings) and by words (BM25, Russian and English stemming), merged with RRF. Disk index (IVF int8 + tantivy) or Qdrant. |
+| Search | Hybrid search: by meaning (embeddings) and by words (BM25, Russian and English stemming), merged with RRF. Index of your choice at install: disk (IVF int8 + tantivy, low memory — the default) or Qdrant; switching later migrates the data in either direction without re-embedding, with a recall check. |
 | Assistant | Chat with the library (ZeroClaw agent + MCP tools); sessions with memory; sources of each answer; an operations assistant that proposes actions — a human confirms each one. |
 | Wiki | Topic pages curated by the assistant from library articles, editable by people (Sausagewiki); a catalog of topics. |
 | Translation | Machine translation of articles into another language, cached and searchable. |
 | Web (optional) | Web search through SearXNG, page summaries, import of pages into the library with de-duplication. |
-| Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. |
+| Maps (component) | Offline maps: pick regions in a tree, see the size, download with a progress bar; the map works without the internet. Car routes with settings (avoid motorways, ferries, tunnels, bridges, tracks, towns and villages — four levels each; towns weigh by size and roads farther from them are preferred), blockages with detours, a chokepoint report with fallback crossings. The road graph is built in a separate process within a memory limit: if it does not fit, the job says so and the rest of the system is not affected. |
+| Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. All downloads go through one queue (`fetch`, page Downloads), one at a time. |
 | Interface | Keyboard-first, themeable (default: green terminal theme); languages: English (default), Russian (Polish and German prepared). |
 
 ## How it is built
@@ -57,13 +58,13 @@ cd rustmad
 cargo run --release -p rustmad-install
 ```
 
-The installer asks, in order: the language, the deployment mode, the install folder, the Ollama URL and models, and optional parts (assistant, wiki).
+The installer asks, in order: the language, the deployment mode, the install folder, the Ollama URL and models, the search index (disk or Qdrant), and optional parts (assistant, wiki). On an existing install a different index choice starts a migration of the data (`--index=disk|qdrant` without questions).
 
 | Mode | For | Needs |
 |---|---|---|
 | Docker Compose | Linux, macOS, Windows (Docker Desktop) | Docker with the compose plugin, Rust to run the installer, Ollama |
 | Local services | Linux (systemd user units), macOS (launchd), Windows (PowerShell scripts) | Rust, kiwix-tools, Ollama |
-| FreeBSD jails | FreeBSD servers (Sylve or native jails) | FreeBSD 15, `installer/install.sh` |
+| FreeBSD jails | FreeBSD servers (Sylve or native jails) | FreeBSD 15, `installer/install.sh` (run from a git clone) |
 
 Then open **http://localhost:8090/**.
 
@@ -80,7 +81,8 @@ ollama pull nomic-embed-text
 2. **Ask.** The home page is a chat with the assistant; answer sources appear on the right. Weak matches are folded away.
 3. **Read.** Links open in the reader (Esc closes it). Library shows all books; Wiki shows curated topics.
 4. **Operate.** Operations: ask the operations assistant (“index the book …”, “switch the interface to English”); it proposes an action, you confirm it. Settings and Status are next to it.
-5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status; `/` search; F1 help.
+5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status, `m` Maps (with the maps component); `/` search; F1 help.
+6. **Maps.** With the maps component: Maps → "Update catalog" → tick regions → choose the max zoom (tick "Routing" for routes) → see the size → Download. The progress bar shows the time left. Routing needs memory for the road graph, about 1.5 × the size of the regions' road data (`graph_memory_gb` in `maps.toml` sets the limit; a bigger graph can be built on a stronger machine and copied, see [docs/install.md](docs/install.md)). Then click the map to add route points; the settings re-route at once. A right click adds a blockage (red circle); "Check chokepoints" lists bridges, tunnels, ferries, borders and tolls with the way around. "Print" (scale 1:50 000 … 1:500 000) opens a printable route sheet — legs with distance, bearing and time, chokepoints, towns on the way — and map pages along the route with a UTM grid and MGRS corners.
 
 ### Example prompts
 
@@ -94,6 +96,7 @@ Both assistants run in ZeroClaw. Write in any language; the assistant answers in
 | Books in the library | `Which books are in the library?` |
 | Index one book | `Index the physics book.` / `Index wikipedia_en_100_mini.` |
 | Re-index everything | `Re-index all books in the library.` (slow: hours on large libraries) |
+| Background tasks | `What is running in the background?` |
 | Job progress | `What is the status of job 7f013788-…?` |
 | Curate wiki topics | `Write wiki pages for the topics: electric current, Ohm's law, capacitor.` |
 | Rebuild existing topics | `Rebuild the wiki page "Ohm's law" from the library.` |
@@ -102,6 +105,12 @@ Both assistants run in ZeroClaw. Write in any language; the assistant answers in
 | Theme | `Switch to the terminal theme.` |
 | Chat model | `Use the model qwen3:14b for answers.` |
 | Auto-indexing | `Turn on auto-indexing of uploaded files.` |
+| Map regions (maps component) | `Which map regions are downloaded?` / `Download maps of Monaco up to zoom 14.` |
+| Route (maps component) | `Route from Zagreb to Split without motorways.` |
+| Articles near a place | `What does the library say about places near Karlovac?` (uses `maps_find_place`, then `library_near`) |
+| Navigator: route and places on the way | In the chat switch to **Navigator** (Alt+N): `Route from Zagreb to Karlovac — what is on the way?` (uses `library_along`) |
+| Chokepoints (maps component) | `Which chokepoints are on the route from Zagreb to Split, and is there a way around?` |
+| Blockage (maps component) | `The tunnel at [15.23, 45.05] is closed: add a blockage of 500 m.` (you confirm it) |
 
 Secrets (tokens, provider addresses) are never changed through the assistant: edit `rustmad.toml` by hand.
 

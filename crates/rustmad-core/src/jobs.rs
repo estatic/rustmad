@@ -39,10 +39,49 @@ pub struct JobStatus {
     /// Оценка оставшегося времени по темпу с начала задачи.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eta_secs: Option<u64>,
+    /// Unix time (s) when the job ended; none while it runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
     #[serde(skip)]
     started: Option<std::time::Instant>,
     #[serde(skip)]
     start_offset: usize,
+}
+
+/// Seconds since the Unix epoch.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+impl JobStatus {
+    /// A job for tests of the task list (`files` = (done, total) of a re-index).
+    #[doc(hidden)]
+    pub fn for_test(
+        path: &str,
+        state: JobState,
+        progress: IngestProgress,
+        files: Option<(usize, usize)>,
+    ) -> JobStatus {
+        JobStatus {
+            id: format!("job-{path}"),
+            path: path.into(),
+            collection: "library".into(),
+            state,
+            progress,
+            resume_offset: None,
+            error: None,
+            files_total: files.map(|f| f.1),
+            files_done: files.map(|f| f.0),
+            elapsed_secs: 0,
+            eta_secs: None,
+            finished_at: None,
+            started: None,
+            start_offset: 0,
+        }
+    }
 }
 
 /// Осталось секунд: статьи после `start` за `elapsed` с — темп; нет данных или всё готово — `None`.
@@ -121,6 +160,16 @@ impl IngestService {
             }
         }
         Some(s)
+    }
+
+    pub fn library_dir(&self) -> &Path {
+        &self.library_dir
+    }
+
+    /// All known jobs with live elapsed time and ETA.
+    pub fn list(&self) -> Vec<JobStatus> {
+        let ids: Vec<String> = self.jobs.lock().unwrap().keys().cloned().collect();
+        ids.iter().filter_map(|id| self.status(id)).collect()
     }
 
     /// Проверяет запрос и запускает задачу в фоне. Возвращает id задачи.
@@ -526,6 +575,7 @@ impl IngestService {
                 files_done: files_total.map(|_| 0),
                 elapsed_secs: 0,
                 eta_secs: None,
+                finished_at: None,
                 started: Some(std::time::Instant::now()),
                 start_offset: offset,
             },
@@ -623,6 +673,7 @@ fn spawn_job(
             Ok(Ok(p)) => set(&jobs, &id, |j| {
                 j.progress = p;
                 j.state = JobState::Done;
+                j.finished_at = Some(unix_now());
             }),
             Ok(Err(e)) => {
                 eprintln!("rustmad-core: ingest job {id}: {e}");
@@ -632,6 +683,7 @@ fn spawn_job(
                     j.resume_offset = Some(e.resume_offset);
                     j.error = Some(msg.to_string());
                     j.state = JobState::Failed;
+                    j.finished_at = Some(unix_now());
                 });
             }
             Err(e) => {
@@ -639,6 +691,7 @@ fn spawn_job(
                 set(&jobs, &id, |j| {
                     j.error = Some("internal error".to_string());
                     j.state = JobState::Failed;
+                    j.finished_at = Some(unix_now());
                 });
             }
         }
@@ -813,6 +866,7 @@ mod tests {
                 files_done: None,
                 elapsed_secs: 0,
                 eta_secs: None,
+                finished_at: None,
                 started: None,
                 start_offset: 0,
             },

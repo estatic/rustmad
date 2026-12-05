@@ -44,6 +44,22 @@ backend_list() {
     return 0
 }
 
-backend_exec() { _mock_log backend_exec "$@"; }
+# RUSTMAD_MOCK_EXEC=1: run sh, sed and cat "inside" the environment — arguments under
+# /usr/local/etc get the environment root in front. Other commands are only logged.
+backend_exec() {
+    _mock_log backend_exec "$@"
+    [ "${RUSTMAD_MOCK_EXEC:-0}" = 1 ] || return 0
+    _r=$(backend_root "$1")
+    shift
+    case $1 in sh | sed | cat) ;; *) return 0 ;; esac
+    for _a; do
+        shift
+        case $_a in
+            /usr/local/etc/*) set -- "$@" "$_r$_a" ;;
+            *) set -- "$@" "$_a" ;;
+        esac
+    done
+    "$@"
+}
 backend_root() { echo "$RUSTMAD_MOCK_DIR/root/$1"; }
 backend_jail() { echo "$1"; }

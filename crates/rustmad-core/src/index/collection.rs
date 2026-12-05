@@ -427,6 +427,44 @@ impl Collection {
         Ok(out)
     }
 
+    /// Ids in key order after `after` (exclusive); the second value is the `after`
+    /// of the next page, `None` on the last page.
+    pub fn scroll_ids(
+        &self,
+        after: Option<&PointId>,
+        limit: usize,
+    ) -> Result<(Vec<PointId>, Option<PointId>), QdrantError> {
+        let tx = self.db.begin_read().map_err(io)?;
+        let loc = tx.open_table(LOC).map_err(io)?;
+        let after = after.map(ids::encode).transpose()?;
+        let iter = match after {
+            Some(k) => loc.range(k..).map_err(io)?,
+            None => loc.range(..).map_err(io)?,
+        };
+        let mut out = Vec::new();
+        for e in iter {
+            let key = e.map_err(io)?.0.value();
+            if Some(key) == after {
+                continue;
+            }
+            if out.len() == limit.max(1) {
+                let next = out.last().cloned();
+                return Ok((out, next));
+            }
+            out.push(ids::decode(key));
+        }
+        Ok((out, None))
+    }
+
+    /// For each id: is it in the collection.
+    pub fn contains(&self, ids_: &[PointId]) -> Result<Vec<bool>, QdrantError> {
+        let tx = self.db.begin_read().map_err(io)?;
+        let loc = tx.open_table(LOC).map_err(io)?;
+        ids_.iter()
+            .map(|id| Ok(loc.get(&ids::encode(id)?).map_err(io)?.is_some()))
+            .collect()
+    }
+
     /// Заменяет ключи верхнего уровня payload. Смена `sources` меняет серии.
     pub fn set_payloads(&self, updates: Vec<(PointId, Value)>) -> Result<(), QdrantError> {
         let _w = self.write.lock().unwrap();

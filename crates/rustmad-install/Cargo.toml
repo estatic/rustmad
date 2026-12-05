@@ -6,6 +6,7 @@ description = "rustmad installer: Docker Compose, local services or FreeBSD jail
 license = "MIT"
 
 [dependencies]
+rpassword = "7"
 toml = "0.8"
 uuid = { version = "1", features = ["v4"] }
 

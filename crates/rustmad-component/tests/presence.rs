@@ -162,7 +162,7 @@ async fn publish_event_does_not_block_without_broker() {
     let p = presence::start(cfg(port), manifest()).await.unwrap();
     let r = tokio::time::timeout(Duration::from_secs(3), async {
         let mut errors = 0;
-        for i in 0..40 {
+        for i in 0..400 {
             if p.publish_event("tick", json!({ "n": i })).await.is_err() {
                 errors += 1;
             }
@@ -170,6 +170,98 @@ async fn publish_event_does_not_block_without_broker() {
         errors
     })
     .await;
-    let errors = r.expect("40 events return in ≤ 3 s without a broker");
+    let errors = r.expect("400 events return in ≤ 3 s without a broker");
     assert!(errors > 0, "full queue is reported as an error");
+}
+
+async fn plain_client(port: u16, id: &str) -> (AsyncClient, rumqttc::EventLoop) {
+    let mut o = MqttOptions::new(id, "127.0.0.1", port);
+    o.set_keep_alive(Duration::from_secs(5));
+    AsyncClient::new(o, 10)
+}
+
+#[tokio::test]
+async fn subscribe_and_publish_roundtrip() {
+    let port = free_port();
+    start_broker(port);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let p = presence::start(cfg(port), manifest()).await.unwrap();
+    let mut rx = p.subscribe("rustmad/fetch/requests/+").unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (c, mut el) = plain_client(port, "sender").await;
+    c.publish(
+        "rustmad/fetch/requests/maps",
+        QoS::AtLeastOnce,
+        false,
+        b"{\"x\":1}".to_vec(),
+    )
+    .await
+    .unwrap();
+    // Drive the sender's loop until the message comes back to the component.
+    let got = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                m = rx.recv() => return m,
+                _ = el.poll() => {}
+            }
+        }
+    })
+    .await
+    .expect("message within 5 s")
+    .unwrap();
+    assert_eq!(got.0, "rustmad/fetch/requests/maps");
+    assert_eq!(got.1, b"{\"x\":1}".to_vec());
+}
+
+#[tokio::test]
+async fn publish_retained_seen_by_late_subscriber() {
+    let port = free_port();
+    start_broker(port);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let p = presence::start(cfg(port), manifest()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    p.publish(
+        "rustmad/fetch/tasks/maps/r1",
+        b"{\"state\":\"done\"}".to_vec(),
+        1,
+        true,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut obs = Observer::new(port).await;
+    obs.wait(
+        "rustmad/fetch/tasks/maps/r1",
+        |b| b == b"{\"state\":\"done\"}",
+        Duration::from_secs(5),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn foreign_topic_refused() {
+    let port = free_port();
+    let p = presence::start(cfg(port), manifest()).await.unwrap();
+    assert!(p.subscribe("other/#").is_err());
+    assert!(p.publish("x/y", vec![], 0, false).await.is_err());
+    assert!(p.publish("rustmad/a/+", vec![], 0, false).await.is_err());
+}
+
+#[test]
+fn topic_filter_matching() {
+    use rustmad_component::presence::topic_matches as m;
+    assert!(m("rustmad/fetch/requests/+", "rustmad/fetch/requests/maps"));
+    assert!(!m(
+        "rustmad/fetch/requests/+",
+        "rustmad/fetch/requests/maps/x"
+    ));
+    assert!(m("rustmad/#", "rustmad/a/b"));
+    assert!(m(
+        "rustmad/components/+/status",
+        "rustmad/components/maps/status"
+    ));
+    assert!(!m(
+        "rustmad/components/+/status",
+        "rustmad/components/maps/manifest"
+    ));
 }

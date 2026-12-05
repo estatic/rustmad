@@ -187,6 +187,31 @@ fn tool_specs() -> Vec<Value> {
                 "required": ["book"]}
         }),
         json!({
+            "name": "library_near",
+            "description": "Library articles about places near a point: title, distance, reader link. Use it for \"what is near …\" and to tell about places on a route (get the point with maps_find_place first).",
+            "inputSchema": {"type": "object",
+                "properties": {
+                    "lat": {"type": "number"}, "lon": {"type": "number"},
+                    "radius_km": {"type": "number", "description": "Default 10, at most 100."},
+                    "limit": {"type": "integer", "description": "Default 10, at most 30."}
+                },
+                "required": ["lat", "lon"]}
+        }),
+        json!({
+            "name": "library_along",
+            "description": "Use it for ANY question about a route between places (distance, time, what is on the way). Answer: route summary, then lines \"<km from start> km — <title> (<km off the road>)\". Points are place names or [lon, lat]; settings as in maps_route. Needs the maps component with the routing layer.",
+            "inputSchema": {"type": "object",
+                "properties": {
+                    "points": {"type": "array", "items": {}, "minItems": 2,
+                        "description": "Start, optional via points, finish: names (\"Split\") or [lon, lat]."},
+                    "settings": {"type": "object", "description": "Per road kind (motorway, trunk, primary, ferry, tunnel, bridge, track, people): allow, little, strong or forbid."},
+                    "report": {"type": "boolean", "description": "Also list chokepoints (bridges, tunnels, ferries, borders) with ways around."},
+                    "radius_km": {"type": "number", "description": "Distance from the road. Default 3, at most 20."},
+                    "limit": {"type": "integer", "description": "Default 10, at most 30."}
+                },
+                "required": ["points"]}
+        }),
+        json!({
             "name": "library_list",
             "description": "Список книг (ZIM) в библиотеке.",
             "inputSchema": {"type": "object", "properties": {}}
@@ -206,6 +231,8 @@ async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
         "library_search" => library_search(state, args).await,
         "library_get" => library_get(state, args),
         "library_list" => library_list(state).await,
+        "library_near" => library_near(state, args),
+        "library_along" => library_along(state, args).await,
         "library_ingest" => library_ingest(state, args),
         other => tool_err(format!("unknown tool: {other}")),
     }
@@ -365,6 +392,11 @@ fn ops_tool_specs() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
+            "name": "ops_jobs",
+            "description": "Background tasks: indexing, curation, translation, component downloads, index migration — state, percent, time left.",
+            "inputSchema": {"type": "object", "properties": {}}
+        }),
+        json!({
             "name": "ops_job_status",
             "description": "Статус задачи индексации по job_id.",
             "inputSchema": {"type": "object", "properties": {
@@ -412,6 +444,7 @@ async fn call_ops_tool(state: &AppState, name: &str, args: &Value) -> Value {
             let statuses = state.service_statuses().await;
             tool_ok(serde_json::to_string(&statuses).unwrap_or_default())
         }
+        "ops_jobs" => tool_ok(crate::tasks::summary(&state.background_tasks())),
         "ops_job_status" => {
             let id = s("job_id").unwrap_or("");
             match state.ingest().and_then(|i| i.status(id)) {
@@ -421,4 +454,114 @@ async fn call_ops_tool(state: &AppState, name: &str, args: &Value) -> Value {
         }
         other => tool_err(format!("unknown tool: {other}")),
     }
+}
+
+/// Route line points at most this many (the geo index samples the line itself).
+const ALONG_MAX_POINTS: usize = 5_000;
+
+/// `library_along`: the route line from the maps component (hidden `geometry` flag of
+/// `maps_route`), then articles along it. The model sees only the summary and short lines.
+async fn library_along(state: &AppState, args: &Value) -> Value {
+    let Some(geo) = state.geo().cloned() else {
+        return tool_err("geo index is not configured");
+    };
+    let points = args["points"].as_array().filter(|p| p.len() >= 2);
+    let Some(points) = points else {
+        return tool_err("points: at least two places");
+    };
+    let Some(g) = gateway(state).filter(|g| g.is_read_only("maps_route") == Some(true)) else {
+        return tool_err("the maps component (routing) is not installed or not online");
+    };
+    let mut route_args = json!({"points": points, "geometry": true});
+    if args["settings"].is_object() {
+        route_args["settings"] = args["settings"].clone();
+    }
+    let res = match g.call("maps_route", &route_args).await {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("rustmad-core: mcp library_along: {e}");
+            return tool_err("maps component unavailable");
+        }
+    };
+    let text = res["content"][0]["text"].as_str().unwrap_or("");
+    if res["isError"].as_bool().unwrap_or(false) {
+        return tool_err(text.to_string());
+    }
+    let Ok(route) = serde_json::from_str::<Value>(text) else {
+        return tool_err("maps component: unexpected route answer");
+    };
+    let line: Vec<[f64; 2]> = serde_json::from_value(route["geometry"].clone()).unwrap_or_default();
+    let Some(&end) = line.last().filter(|_| line.len() >= 2) else {
+        return tool_err("maps component: route has no line");
+    };
+    let step = line.len().div_ceil(ALONG_MAX_POINTS);
+    let mut thin: Vec<[f64; 2]> = line.iter().step_by(step).copied().collect();
+    if thin.last() != Some(&end) {
+        thin.push(end);
+    }
+    let radius = args["radius_km"].as_f64().unwrap_or(3.0).clamp(0.1, 20.0) * 1000.0;
+    let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
+    let hits = tokio::task::spawn_blocking(move || geo.get().along(&thin, radius, limit)).await;
+    let hits = match hits {
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => return tool_err(e),
+        Err(_) => return tool_err("geo query failed"),
+    };
+    let mut out = vec![route["summary"].as_str().unwrap_or("").to_string()];
+    // Chokepoints: the report text of `maps_route` (its first line is the same summary).
+    if args["report"].as_bool() == Some(true) {
+        let mut report_args = json!({"points": points, "report": true});
+        if args["settings"].is_object() {
+            report_args["settings"] = args["settings"].clone();
+        }
+        match g.call("maps_route", &report_args).await {
+            Ok(r) if !r["isError"].as_bool().unwrap_or(false) => {
+                if let Some(t) = r["content"][0]["text"].as_str() {
+                    out = t.lines().map(str::to_string).collect();
+                }
+            }
+            _ => out.push("Chokepoints: not available.".into()),
+        }
+    }
+    if hits.is_empty() {
+        out.push("No library articles with coordinates near this route.".into());
+    }
+    for h in hits {
+        out.push(format!(
+            "{:.0} km — {} ({:.1} km off the road)",
+            h.at_km.unwrap_or(0.0),
+            h.title,
+            h.dist_m as f64 / 1000.0
+        ));
+    }
+    tool_ok(out.join("\n"))
+}
+
+fn library_near(state: &AppState, args: &Value) -> Value {
+    let Some(geo) = state.geo() else {
+        return tool_err("geo index is not configured");
+    };
+    let (Some(lat), Some(lon)) = (args["lat"].as_f64(), args["lon"].as_f64()) else {
+        return tool_err("lat and lon are required");
+    };
+    let radius = args["radius_km"].as_f64().unwrap_or(10.0).clamp(0.1, 100.0) * 1000.0;
+    let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
+    let hits = geo.get().near(lat, lon, radius, limit);
+    if hits.is_empty() {
+        return tool_ok("No library articles with coordinates near this point (run the geo index for new books).".to_string());
+    }
+    tool_ok(
+        hits.iter()
+            .map(|h| {
+                format!(
+                    "{} ({}) — {:.1} km — {}",
+                    h.title,
+                    h.book,
+                    h.dist_m as f64 / 1000.0,
+                    crate::geoindex::reader_link(&h.book, &h.path)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }

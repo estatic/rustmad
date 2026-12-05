@@ -1,0 +1,24 @@
+[package]
+name = "rustmad-fetch"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "rustmad fetch component: one download queue for the whole project (MQTT requests, curl, turns)"
+
+[dependencies]
+rustmad-component = { path = "../rustmad-component" }
+rustmad-proc = { path = "../rustmad-proc" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "fs", "time", "signal", "sync", "process"] }
+tokio-util = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+tower-http = { version = "0.6", features = ["fs"] }
+rumqttc = "0.25"
+rumqttd = "0.20"
+futures-util = "0.3"

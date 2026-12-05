@@ -1,10 +1,13 @@
 //! `compose.yaml` and `.env` for Docker Compose.
 //! Secrets go only to `.env` (mode 600); `compose.yaml` holds none.
 
-use crate::answers::Answers;
+use crate::answers::{Answers, IndexChoice};
 
 /// Kiwix image (official, with kiwix-serve and kiwix-manage).
 pub const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-tools:3.7.0";
+
+/// Qdrant image: the version checked on the FreeBSD reference install (2026-12-03).
+pub const QDRANT_IMAGE: &str = "qdrant/qdrant:v1.19.1";
 
 fn token(cfg: &toml::Value, key: &str) -> String {
     cfg.get(key)
@@ -26,11 +29,17 @@ pub fn needs_host_gateway(docker_info: &str) -> bool {
 /// one: parallel Rust builds do not fit into the memory of a small Docker VM.
 pub fn build_services(a: &Answers) -> Vec<&'static str> {
     let mut v = vec!["core"];
+    if crate::components::needs_fetch(a) {
+        v.push("fetch");
+    }
     if a.wiki {
         v.push("wiki");
     }
     if a.assistant {
         v.push("assistant");
+    }
+    if a.has("maps") {
+        v.push("maps");
     }
     v
 }
@@ -50,6 +59,23 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     };
     let cfg: toml::Value = toml::from_str(config).unwrap_or(toml::Value::Table(Default::default()));
     let repo = a.repo.display();
+    let registry = if a.components.is_empty() {
+        ""
+    } else {
+        "      - ./components.toml:/usr/local/etc/rustmad/components.toml:ro\n"
+    };
+    // Qdrant runs when it is chosen or still in use (a change waits for the migration).
+    let qdrant = a.index == IndexChoice::Qdrant
+        || cfg
+            .get("index")
+            .and_then(|i| i.get("backend"))
+            .and_then(|b| b.as_str())
+            == Some("qdrant");
+    let depends = if qdrant {
+        "    depends_on:\n      - qdrant\n"
+    } else {
+        ""
+    };
     let mut c = String::new();
     c.push_str("# rustmad — written by rustmad-install. Start: docker compose up -d --build\n");
     c.push_str("name: rustmad\n\nservices:\n");
@@ -64,7 +90,7 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     volumes:
       - ./rustmad.toml:/usr/local/etc/rustmad/rustmad.toml:ro
       - core-data:/var/db/rustmad
-{hosts}
+{registry}{depends}{hosts}
   kiwix:
     image: {KIWIX_IMAGE}
     restart: unless-stopped
@@ -78,6 +104,17 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
       - {repo}/deploy/kiwix/freebsd/kiwix-sync.sh:/rustmad/kiwix-sync.sh:ro
 "
     ));
+    if qdrant {
+        c.push_str(&format!(
+            "
+  qdrant:
+    image: {QDRANT_IMAGE}
+    restart: unless-stopped
+    volumes:
+      - qdrant-data:/qdrant/storage
+"
+        ));
+    }
     if a.wiki {
         c.push_str(&format!(
             "
@@ -107,12 +144,51 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
 {hosts}"
         ));
     }
+    if crate::components::needs_fetch(a) {
+        // The download queue writes into the install's data folder (bind mount): each
+        // component sees its own part (`./data/<component>`).
+        c.push_str(&format!(
+            "
+  fetch:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/fetch.Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./fetch.toml:/usr/local/etc/rustmad/fetch.toml:ro
+      - ./data:/var/db/rustmad-fetch/data
+      - fetch-state:/var/db/rustmad-fetch
+{hosts}"
+        ));
+    }
+    if a.has("maps") {
+        // Maps grow to tens of GB: a bind mount in the install folder, not a volume
+        // inside the Docker Desktop VM disk.
+        c.push_str(&format!(
+            "
+  maps:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/maps.Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./maps.toml:/usr/local/etc/rustmad/maps.toml:ro
+      - ./data/maps:/var/db/rustmad-maps
+{hosts}"
+        ));
+    }
     c.push_str("\nvolumes:\n  core-data:\n  kiwix-data:\n");
+    if qdrant {
+        c.push_str("  qdrant-data:\n");
+    }
     if a.wiki {
         c.push_str("  wiki-data:\n");
     }
     if a.assistant {
         c.push_str("  assistant-data:\n");
+    }
+    if crate::components::needs_fetch(a) {
+        c.push_str("  fetch-state:\n");
     }
 
     let mut env =

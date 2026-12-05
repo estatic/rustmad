@@ -35,6 +35,8 @@ pub struct Components {
     /// Кэш MCP компонентов (инструменты, инструкции).
     pub gateway: Arc<Gateway>,
     events: broadcast::Sender<ComponentEvent>,
+    /// Last `progress` / `done` / `failed` event per component: `(event, data, unix s)`.
+    last_task: std::sync::Mutex<std::collections::HashMap<String, (String, Value, u64)>>,
 }
 
 impl Components {
@@ -44,6 +46,7 @@ impl Components {
             registry,
             gateway: Arc::new(Gateway::default()),
             events,
+            last_task: Default::default(),
         }
     }
 
@@ -66,6 +69,18 @@ impl Components {
                 self.spawn_refresh(&e.id);
             }
         }
+    }
+
+    /// Component jobs from their last task events (see `crate::tasks::from_component`).
+    pub fn component_tasks(&self, now: u64) -> Vec<crate::tasks::Task> {
+        self.last_task
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, (event, data, at))| {
+                crate::tasks::from_component(id, event, data, *at.min(&now))
+            })
+            .collect()
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<ComponentEvent> {
@@ -117,6 +132,13 @@ pub fn handle_publish(c: &Components, topic: &str, payload: &[u8]) {
                 return;
             }
             if let Ok(v) = serde_json::from_slice::<Value>(payload) {
+                if matches!(name.as_str(), "progress" | "done" | "failed") && v["data"].is_object()
+                {
+                    c.last_task.lock().unwrap().insert(
+                        id.clone(),
+                        (name.clone(), v["data"].clone(), crate::jobs::unix_now()),
+                    );
+                }
                 // Нет получателей — не ошибка.
                 let _ = c.events.send((id, name, v));
             }

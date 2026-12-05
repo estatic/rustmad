@@ -3,6 +3,7 @@
 //! writes and runs commands.
 
 pub mod answers;
+pub mod components;
 pub mod compose;
 pub mod config;
 pub mod i18n;

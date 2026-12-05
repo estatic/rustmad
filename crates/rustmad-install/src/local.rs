@@ -118,6 +118,30 @@ pub fn specs(a: &Answers, os: Os) -> Vec<Spec> {
             ],
         }
     });
+    if crate::components::needs_fetch(a) {
+        out.push(Spec {
+            name: "fetch".into(),
+            program: join(
+                os,
+                &a.repo,
+                &["target", "release", &exe(os, "rustmad-fetch")],
+            ),
+            args: vec![d(&["fetch.toml"])],
+            env: vec![],
+        });
+    }
+    if a.has("maps") {
+        out.push(Spec {
+            name: "maps".into(),
+            program: join(
+                os,
+                &a.repo,
+                &["target", "release", &exe(os, "rustmad-maps")],
+            ),
+            args: vec![d(&["maps.toml"])],
+            env: vec![],
+        });
+    }
     if a.wiki {
         out.push(Spec {
             name: "wiki".into(),
@@ -321,4 +345,15 @@ pub fn render_zeroclaw_config(
         q(host)
     ));
     out
+}
+
+/// `curl -V` output: whether its protocols include `sftp` and `scp` (downloads over ssh).
+pub fn curl_has_ssh(curl_v: &str) -> bool {
+    curl_v
+        .lines()
+        .find_map(|l| l.strip_prefix("Protocols:"))
+        .is_some_and(|p| {
+            let p: Vec<&str> = p.split_whitespace().collect();
+            p.contains(&"sftp") && p.contains(&"scp")
+        })
 }

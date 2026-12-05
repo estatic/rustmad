@@ -27,6 +27,8 @@ pub struct AppState {
     chat: Option<Arc<ChatClient>>,
     /// Агент операций ZeroClaw (C.3): только под токеном операций.
     ops_chat: Option<Arc<ChatClient>>,
+    /// Navigator agent (maps 3c): `POST /chat` with `agent: "navigator"`.
+    nav_chat: Option<Arc<ChatClient>>,
     /// Действия агента операций, ждущие подтверждения человека (C.3).
     pending: Arc<crate::ops::PendingStore>,
     /// Курирование тем (D.1). `None` — не настроено.
@@ -54,6 +56,10 @@ pub struct AppState {
     components: Option<Arc<crate::components::bus::Components>>,
     /// Поиск в сети и импорт. `None` — выключено (нет `[web] searxng_url`).
     web: Option<Arc<crate::web::Web>>,
+    /// Disk index folder: the migration progress file lives there.
+    index_dir: Option<Arc<std::path::PathBuf>>,
+    /// Coordinates of library articles.
+    geo: Option<Arc<crate::geoindex::SharedGeo>>,
     http: reqwest::Client,
 }
 
@@ -68,6 +74,7 @@ impl AppState {
             wiki_reader: None,
             chat: None,
             ops_chat: None,
+            nav_chat: None,
             pending: Arc::default(),
             curator: None,
             translator: None,
@@ -84,6 +91,8 @@ impl AppState {
             config_path: None,
             components: None,
             web: None,
+            index_dir: None,
+            geo: None,
             http: reqwest::Client::new(),
         }
     }
@@ -145,6 +154,12 @@ impl AppState {
     /// Агент операций ZeroClaw (`POST /ops/chat`, C.3).
     pub fn with_ops_chat(mut self, chat: Arc<ChatClient>) -> Self {
         self.ops_chat = Some(chat);
+        self
+    }
+
+    /// Navigator agent of ZeroClaw (`POST /chat` with `agent: "navigator"`, maps 3c).
+    pub fn with_nav_chat(mut self, chat: Arc<ChatClient>) -> Self {
+        self.nav_chat = Some(chat);
         self
     }
 
@@ -227,6 +242,46 @@ impl AppState {
     }
 
     /// Компоненты: реестр из `components.toml` и шина MQTT.
+    pub fn with_geo(mut self, g: Arc<crate::geoindex::SharedGeo>) -> Self {
+        self.geo = Some(g);
+        self
+    }
+
+    pub(crate) fn geo(&self) -> Option<&Arc<crate::geoindex::SharedGeo>> {
+        self.geo.as_ref()
+    }
+
+    pub fn with_index_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.index_dir = Some(Arc::new(dir));
+        self
+    }
+
+    /// Background tasks: core jobs, component jobs, the index migration.
+    pub fn background_tasks(&self) -> Vec<crate::tasks::Task> {
+        let now = crate::jobs::unix_now();
+        let mut v: Vec<crate::tasks::Task> = self
+            .ingest
+            .as_ref()
+            .map(|i| {
+                i.list()
+                    .iter()
+                    .map(|j| crate::tasks::from_job(j, now))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(c) = &self.components {
+            v.extend(c.component_tasks(now));
+        }
+        if let Some(t) = self
+            .index_dir
+            .as_ref()
+            .and_then(|d| crate::tasks::from_migration(d, now))
+        {
+            v.push(t);
+        }
+        crate::tasks::collect(v, now)
+    }
+
     pub fn with_components(mut self, c: Arc<crate::components::bus::Components>) -> Self {
         self.components = Some(c);
         self
@@ -243,6 +298,13 @@ impl AppState {
 
     pub fn web(&self) -> Option<&Arc<crate::web::Web>> {
         self.web.as_ref()
+    }
+
+    /// The search index target (`index` — disk, `qdrant`) of the service list.
+    pub fn index_target(&self) -> Option<&ServiceTarget> {
+        self.services
+            .iter()
+            .find(|t| t.name == "index" || t.name == "qdrant")
     }
 
     pub fn with_services(mut self, targets: Vec<ServiceTarget>) -> Self {
@@ -324,6 +386,10 @@ pub fn router(state: AppState) -> Router {
         .route("/ops/pending", get(ops_pending))
         .route("/ops/pending/{id}/confirm", post(ops_confirm))
         .route("/ops/pending/{id}/cancel", post(ops_cancel))
+        .route("/ops/jobs", get(ops_jobs))
+        .route("/ops/geo/index", post(ops_geo_index))
+        .route("/geo/near", get(geo_near))
+        .route("/geo/along", post(geo_along))
         .route("/ops/jobs/{id}", get(ingest_status))
         .route("/chat", post(chat))
         .route("/web/summary", get(web_summary))
@@ -626,6 +692,8 @@ fn is_public_ui(path: &str, method: &axum::http::Method) -> bool {
         || path == "/reader/wiki"
         || path == "/reader/translation"
         || path == "/reader/file"
+        // Articles near a point (library reading).
+        || path == "/geo/near"
         // Сводка страницы из сети для окна импорта (чтение; запись — `/ops/web/import`).
         || path == "/web/summary"
         || path == "/wiki"
@@ -637,7 +705,8 @@ fn is_public_ui(path: &str, method: &axum::http::Method) -> bool {
 /// Чат публичен, как поиск в UI: агент `assistant` видит только инструменты чтения.
 /// Защита — проверка Origin (выше), Host, длина сообщения и лимит шлюза.
 fn is_public_chat(req: &Request) -> bool {
-    *req.method() == axum::http::Method::POST && req.uri().path() == "/chat"
+    *req.method() == axum::http::Method::POST
+        && (req.uri().path() == "/chat" || req.uri().path() == "/geo/along")
 }
 
 /// Имя хоста без порта, в нижнем регистре: `localhost`, `127.0.0.1`, `[::1]`, а также `allowed`.
@@ -988,6 +1057,130 @@ async fn start_ingest(
         Err(e @ StartError::Invalid(_)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
         Err(e @ StartError::Busy) => error(StatusCode::CONFLICT, &e.to_string()),
     }
+}
+
+fn geo_hits(hits: Vec<crate::geoindex::GeoHit>) -> Json<serde_json::Value> {
+    let v: Vec<serde_json::Value> = hits
+        .into_iter()
+        .map(|h| {
+            let mut j = serde_json::json!(h);
+            j["reader"] = crate::geoindex::reader_link(&h.book, &h.path).into();
+            j
+        })
+        .collect();
+    Json(serde_json::Value::Array(v))
+}
+
+async fn geo_near(
+    State(state): State<AppState>,
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    let Some(geo) = state.geo() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "geo index is not configured",
+        );
+    };
+    let num = |k: &str| {
+        q.get(k)
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+    };
+    let (Some(lat), Some(lon)) = (num("lat"), num("lon")) else {
+        return error(StatusCode::BAD_REQUEST, "lat and lon are required");
+    };
+    let radius = num("radius_km").unwrap_or(10.0).clamp(0.1, 100.0) * 1000.0;
+    let limit = num("limit").unwrap_or(20.0).clamp(1.0, 100.0) as usize;
+    geo_hits(geo.get().near(lat, lon, radius, limit)).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct AlongReq {
+    line: Vec<[f64; 2]>,
+    #[serde(default = "default_along_radius")]
+    radius_m: f64,
+    #[serde(default = "default_along_limit")]
+    limit: usize,
+}
+
+fn default_along_radius() -> f64 {
+    3_000.0
+}
+
+fn default_along_limit() -> usize {
+    100
+}
+
+async fn geo_along(
+    State(state): State<AppState>,
+    body: Result<Json<AlongReq>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(geo) = state.geo().cloned() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "geo index is not configured",
+        );
+    };
+    let Ok(Json(r)) = body else {
+        return error(StatusCode::BAD_REQUEST, "line, radius_m");
+    };
+    let limit = r.limit.clamp(1, 500);
+    let res =
+        tokio::task::spawn_blocking(move || geo.get().along(&r.line, r.radius_m, limit)).await;
+    match res {
+        Ok(Ok(hits)) => geo_hits(hits).into_response(),
+        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, &e),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "geo query failed"),
+    }
+}
+
+/// Start the geo index job over the library (operations access).
+async fn ops_geo_index(State(state): State<AppState>) -> Response {
+    let (Some(ingest), Some(geo)) = (state.ingest.clone(), state.geo().cloned()) else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "library is not configured");
+    };
+    let lib = ingest.library_dir().to_path_buf();
+    let started = ingest.start_task("geo", "library", move |progress| async move {
+        let g = geo.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let report = |i: usize, n: usize| {
+                progress.set(&crate::ingest::IngestProgress {
+                    articles_done: i,
+                    articles_total: n,
+                    ..Default::default()
+                })
+            };
+            crate::geoindex::build_library(&lib, g.dir(), &report)
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        geo.reload();
+        match res {
+            Ok(n) => Ok(crate::ingest::IngestProgress {
+                articles_done: n,
+                articles_total: n,
+                ..Default::default()
+            }),
+            Err(e) => Err(crate::ingest::IngestError {
+                resume_offset: 0,
+                progress: Default::default(),
+                cause: crate::ingest::IngestCause::Task(e),
+            }),
+        }
+    });
+    match started {
+        Ok(id) => (
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({ "job_id": id })),
+        )
+            .into_response(),
+        Err(e) => error(StatusCode::CONFLICT, &e.to_string()),
+    }
+}
+
+async fn ops_jobs(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "jobs": state.background_tasks() }))
 }
 
 async fn ingest_status(State(state): State<AppState>, Path(id): Path<String>) -> Response {
@@ -1411,23 +1604,42 @@ async fn chat_js() -> Response {
 struct ChatBody {
     message: Option<String>,
     session: Option<String>,
+    /// `assistant` (default) or `navigator`.
+    agent: Option<String>,
 }
 
-/// `POST /chat` `{message, session?}` → `{answer, model}` (прокси к ZeroClaw).
+/// Sessions of the navigator agent: the server adds this prefix.
+const NAV_SESSION_PREFIX: &str = "nav-";
+
+/// `POST /chat` `{message, session?, agent?}` → `{answer, model, sources}` (прокси к ZeroClaw).
 async fn chat(
     State(state): State<AppState>,
     body: Result<Json<ChatBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let Some(client) = &state.chat else {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "assistant (zeroclaw) is not configured",
-        );
-    };
     let Ok(Json(body)) = body else {
         return error(
             StatusCode::BAD_REQUEST,
-            "body must be JSON {message, session?}",
+            "body must be JSON {message, session?, agent?}",
+        );
+    };
+    let navigator = match body.agent.as_deref() {
+        None | Some("assistant") => false,
+        Some("navigator") => true,
+        Some(_) => return error(StatusCode::BAD_REQUEST, "agent: assistant or navigator"),
+    };
+    let client = if navigator {
+        &state.nav_chat
+    } else {
+        &state.chat
+    };
+    let Some(client) = client else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if navigator {
+                "navigator (zeroclaw) is not configured"
+            } else {
+                "assistant (zeroclaw) is not configured"
+            },
         );
     };
     let Some(message) = body.message else {
@@ -1438,13 +1650,32 @@ async fn chat(
     {
         return error(StatusCode::BAD_REQUEST, &m);
     }
-    // Пространство `ops-` — только у агента операций (`/ops/chat`).
+    // Пространства `ops-` и `nav-` задаёт сервер (агент операций, навигатор).
     if body
         .session
         .as_deref()
-        .is_some_and(|x| x.starts_with(OPS_SESSION_PREFIX))
+        .is_some_and(|x| x.starts_with(OPS_SESSION_PREFIX) || x.starts_with(NAV_SESSION_PREFIX))
     {
         return error(StatusCode::BAD_REQUEST, "session id is reserved");
+    }
+    // Navigator: places and routes; no web search, no library sources.
+    if navigator {
+        let session = body
+            .session
+            .as_deref()
+            .map(|s| format!("{NAV_SESSION_PREFIX}{s}"));
+        return match client
+            .ask_in(state.lang(), &message, session.as_deref())
+            .await
+        {
+            Ok(reply) => Json(json!({
+                "answer": reply.answer,
+                "model": reply.model,
+                "sources": [],
+            }))
+            .into_response(),
+            Err(e) => chat_error(e),
+        };
     }
     // Источники ищем сами, параллельно с ассистентом: ссылки есть, даже если
     // модель не вызвала инструмент поиска. Поиск в сети — до вопроса ассистенту

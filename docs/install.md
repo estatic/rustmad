@@ -14,7 +14,11 @@ cargo run --release -p rustmad-install -- [flags]
 | `--provider-url=URL` | Ollama or another OpenAI-compatible server (default `http://localhost:11434`; in Docker `http://host.docker.internal:11434`). |
 | `--chat-model=M`, `--embed-model=M` | Defaults `qwen3:8b`, `nomic-embed-text`. |
 | `--no-assistant`, `--no-wiki` | Leave out ZeroClaw or Sausagewiki. |
+| `--index=disk\|qdrant` | Search index (default `disk`): disk — low memory, slower search; Qdrant — fast, several GB of RAM. Docker adds a `qdrant` service; local mode needs `--qdrant-url`. On an existing install a change prints the migration commands and keeps the current index until the migration passes ([disk-index.md](disk-index.md)). |
+| `--qdrant-url=URL` | Qdrant for local mode with `--index=qdrant` (the installer does not install Qdrant locally). |
 | `--repo=PATH` | The rustmad source folder (default: the one the installer was built from). |
+| `--mqtt-host=H`, `--mqtt-port=P`, `--mqtt-user=U` | Your existing MQTT broker (components need it). Port 1883, user `rustmad` by default. The password comes from `MQTT_PASSWORD` or a hidden question, never from a flag. |
+| `--components=maps` | Install the maps component (needs `--mqtt-host`). `--no-components` skips the question. |
 | `--yes` | No questions: flags plus defaults; commands run without asking. |
 
 Re-running the installer keeps the tokens in `rustmad.toml`.
@@ -35,7 +39,7 @@ Needs: Docker Engine or Docker Desktop **with the compose plugin** (`docker comp
 
 The installer writes into the install folder:
 
-- `rustmad.toml` — core config (mode 600), disk index, chosen language;
+- `rustmad.toml` — core config (mode 600), the chosen index, chosen language;
 - `compose.yaml` — services `core`, `kiwix`, and optionally `wiki`, `assistant`; images are built from this repository;
 - `.env` — tokens for the assistant (mode 600; not in `compose.yaml`).
 
@@ -67,7 +71,7 @@ Optional: `ffmpeg` and `whisper-cli` (whisper.cpp) for audio/video transcription
 
 What the installer does (each command after a yes):
 
-1. Writes `rustmad.toml` (disk index, `http://localhost` addresses) and the `data/` folders.
+1. Writes `rustmad.toml` (the chosen index, `http://localhost` addresses) and the `data/` folders.
 2. Builds the core: `cargo build --release -p rustmad-core`.
 3. Installs Sausagewiki and ZeroClaw at pinned revisions: `cargo install --git … --rev … --root <dir>` (binaries in `<dir>/bin`).
 4. Writes the ZeroClaw config `<dir>/assistant/.zeroclaw/config.toml` (MCP tokens in headers; gateway on `127.0.0.1` only).
@@ -79,6 +83,25 @@ What the installer does (each command after a yes):
 Addresses: core `http://localhost:8090`, Kiwix `:8080`, wiki `:8081`, assistant gateway `:42617` (all on `127.0.0.1`).
 
 Known limits: on Windows, Kiwix does not pick up new ZIM files by itself — after an upload run `kiwix-manage <dir>\data\kiwix\library.xml add <file.zim>`. Windows and macOS builds are not covered by CI yet.
+
+## Components (maps)
+
+Components are extra services under the [component contract](component-contract.md). They announce themselves to the core over MQTT, so the installer asks for **your existing broker** (host, port, user, password); it does not install one. Without a broker the installer refuses to add a component and says why.
+
+The maps component (`rustmad-maps`):
+
+- Docker: service `maps` (image built from `deploy/docker/maps.Dockerfile`, with the VersaTiles CLI). Map files live in `<install dir>/data/maps` (a bind mount: maps grow to many GB and must not fill the Docker VM disk). A broker on `localhost` is written as `host.docker.internal` for the containers.
+- Local: `cargo build -p rustmad-maps`, `cargo install versatiles` into `<install dir>/bin`, then `rustmad-maps fetch-assets` (MapLibre, styles, fonts; checked by sha256), service `maps` next to the others.
+- Files: `components.toml` (core registry, token) and `maps.toml` (token, broker password), both mode 600.
+- ZeroClaw: the maps tools are already in the agent template (`maps_regions`, `maps_job` for chat; all four for operations — writes still need your confirmation).
+
+Routing ("Routing" check box): the job also downloads the regions' PBF from Geofabrik and builds a road graph. Croatia (PBF 203 MB): about 70 s download, 30 s build. Memory for the build: about 1.6 × the PBF size (Slovakia, 333 MB PBF: 0.52 GB); the job checks an estimate (1.5 × the PBF size of all regions) before it starts. Serving routes keeps the graph in memory too: about 3 × the size of the `graph` folder (25 regions, 9.6 GB of PBF: 4.4 GB folder, 10.5 GB in memory, 13.3 GB at load). A graph larger than `graph_memory_gb` is not loaded; the log says "routing graph too large for the memory limit", and the maps work without routes.
+
+The build runs in a separate process with a memory limit, `graph_memory_gb` in `maps.toml` (default: 75 % of the machine's memory; the FreeBSD installer writes 90 % of the jail limit). A build above the limit stops with the reason "not enough memory for the routing graph (limit …, estimated need …)", and the rest of the system is not affected. For many large regions build the graph on a machine with more memory and copy the `graph` folder. The graph is stored in the maps folder and loaded at start in about a second. A graph built by an older version must be rebuilt (download again with "Routing" on); until then routes answer "routing is not ready". Blockages are kept in `blockages.json` in the maps folder.
+
+Articles on the map: the core keeps the coordinates of library articles in `<index dir>/geo/<book>.jsonl`. Build them once after adding books: `POST /ops/geo/index` (operations access), or on the server `rustmad-core geo-index <config>`. It only reads the ZIM files (no embeddings), so it is much faster than indexing; progress is on the Status page.
+
+Disk use: an extract is cut from the VersaTiles planet over HTTP ranges, so only the region is downloaded (Liechtenstein at zoom 14: about 6 MB; a country: hundreds of MB to a few GB). The page shows an estimate first; the download starts only after you confirm.
 
 ## Mode 3 — FreeBSD jails
 
