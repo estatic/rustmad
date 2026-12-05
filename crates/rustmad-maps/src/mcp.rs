@@ -30,6 +30,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
     let s9 = state.clone();
     let s10 = state.clone();
     let s12 = state.clone();
+    let s13 = state.clone();
     let s11 = state;
     Server::new("Maps", INSTRUCTIONS)
         .tool(
@@ -166,6 +167,40 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
                         return serde_json::to_string(&a).map_err(|e| e.to_string());
                     }
                     Ok(analysis_text(&a))
+                })
+            },
+        )
+        .tool(
+            "route_alternatives",
+            "Detour candidates for a car route (same points and settings as route): for the stretches that break the settings, the route with one via point 5 or 10 km to the side. Each candidate: label, points and totals (km, min, people-km, violations).",
+            json!({"type": "object", "required": ["points"], "properties": {
+                "points": {"type": "array", "items": {}, "minItems": 2, "maxItems": crate::route::MAX_POINTS},
+                "settings": {"type": "object"}}}),
+            true,
+            move |args| {
+                let s = s13.clone();
+                Box::pin(async move {
+                    let want_json = args["json"].as_bool().unwrap_or(false);
+                    let req: crate::RouteRequest =
+                        serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+                    let c = s.alternatives(req).await.map_err(|e| e.to_string())?;
+                    if want_json {
+                        return serde_json::to_string(&json!({"candidates": c})).map_err(|e| e.to_string());
+                    }
+                    if c.is_empty() {
+                        return Ok("No candidates: the route breaks no setting, or no detour routes.".into());
+                    }
+                    Ok(c.iter()
+                        .enumerate()
+                        .map(|(i, k)| {
+                            let t = &k.analysis.totals;
+                            format!(
+                                "{}. {}: {:.1} km, {:.0} min, people-km {:.1}, violations {}",
+                                i + 1, k.label, t.length_km, t.time_min, t.people_km, t.violations
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"))
                 })
             },
         )

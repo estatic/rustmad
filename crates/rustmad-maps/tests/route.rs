@@ -955,6 +955,41 @@ fn real_places() {
 mod analyze {
     use super::*;
 
+    /// The people::town fixture with a side road at the north loop's middle: a junction
+    /// (graph node) the detour via point can snap to.
+    fn town_with_loop_junction() -> Router {
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.03),
+            n(3, 45.0, 15.015),
+            n(7, 45.03, 15.0),
+            n(9, 45.03, 15.015),
+            n(8, 45.03, 15.03),
+            n(10, 45.04, 15.015),
+            Elem::Node {
+                id: 60,
+                lat: 45.0,
+                lon: 15.015,
+                tags: vec![
+                    ("place".into(), "town".into()),
+                    ("name".into(), "Town".into()),
+                    ("population".into(), "2000".into()),
+                ],
+            },
+        ];
+        let ways = [
+            way(1, &[1, 3, 2], &[("highway", "residential")]),
+            way(2, &[1, 7, 9, 8, 2], &[("highway", "residential")]),
+            way(3, &[9, 10], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
     fn strong_people() -> Settings {
         Settings {
             people: Level::Strong,
@@ -1030,6 +1065,35 @@ mod analyze {
             .report_and_analysis_judged(&[A, B], &Settings::default(), &strong_people())
             .unwrap();
         assert!(a.totals.violations > 0, "{:?}", a.stretches);
+    }
+
+    #[test]
+    fn alternatives_detour_around_town() {
+        let rt = town_with_loop_junction();
+        let s = strong_people();
+        let (_, base) = rt.report_and_analysis(&[A, B], &s).unwrap();
+        let c = rt.alternatives(&[A, B], &s, &s, 8).unwrap();
+        assert!(!c.is_empty(), "candidates expected");
+        assert!(c.len() <= 8);
+        for k in &c {
+            assert_eq!(k.points.len(), 3, "{k:?}");
+            assert_eq!(k.points[0], A);
+            assert_eq!(k.points[2], B);
+            assert!(!k.label.is_empty());
+        }
+        assert!(
+            c.iter()
+                .any(|k| k.analysis.totals.people_km < base.totals.people_km),
+            "one candidate goes round the town"
+        );
+    }
+
+    #[test]
+    fn alternatives_empty_without_violations() {
+        let c = people::town("2000")
+            .alternatives(&[A, B], &Settings::default(), &Settings::default(), 8)
+            .unwrap();
+        assert!(c.is_empty());
     }
 
     #[test]

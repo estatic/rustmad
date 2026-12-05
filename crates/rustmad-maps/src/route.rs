@@ -330,6 +330,26 @@ fn level_name(l: Level) -> &'static str {
     }
 }
 
+/// A detour candidate: the user's points plus one via point beside a violating stretch.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Candidate {
+    pub label: String,
+    pub points: Vec<[f64; 2]>,
+    pub analysis: Analysis,
+}
+
+/// Via points this far to each side of a violating stretch.
+const ALT_OFFSETS_KM: [f64; 2] = [5.0, 10.0];
+/// Candidates around this many violating stretches (most people-km first).
+const ALT_STRETCHES: usize = 2;
+/// At most this many candidates.
+pub const ALT_MAX: usize = 8;
+
+fn flat_km(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let k = ((a[1] + b[1]) / 2.0).to_radians().cos();
+    ((b[0] - a[0]) * k).hypot(b[1] - a[1]) * 111.32
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     pub route: Route,
@@ -746,14 +766,16 @@ impl Router {
 
     /// The route plus its chokepoints in order; fallbacks for the biggest ones.
     pub fn report(&self, points: &[[f64; 2]], s: &Settings) -> Result<Report, RouteError> {
-        self.report_arcs(points, s).map(|(r, _)| r)
+        self.report_arcs(points, s, true).map(|(r, _)| r)
     }
 
     /// `report` plus the arcs of the route, in order.
+    /// `fallbacks`: check ways around the biggest chokepoints (one CCH customization each).
     fn report_arcs(
         &self,
         points: &[[f64; 2]],
         s: &Settings,
+        fallbacks: bool,
     ) -> Result<(Report, Vec<usize>), RouteError> {
         let ids = self.prepare(points)?;
         let m = self.metric(s);
@@ -826,7 +848,7 @@ impl Router {
         };
         let mut order: Vec<usize> = (0..found.len()).collect();
         order.sort_by_key(|&i| rank(&found[i].1));
-        for &i in order.iter().take(MAX_FALLBACKS) {
+        for &i in order.iter().take(if fallbacks { MAX_FALLBACKS } else { 0 }) {
             let mut w = m.0.clone();
             let run = &found[i].2;
             for &a in run {
@@ -878,7 +900,17 @@ impl Router {
         s: &Settings,
         judge: &Settings,
     ) -> Result<(Report, Analysis), RouteError> {
-        let (report, arcs) = self.report_arcs(points, s)?;
+        self.analysis_inner(points, s, judge, true)
+    }
+
+    fn analysis_inner(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+        judge: &Settings,
+        fallbacks: bool,
+    ) -> Result<(Report, Analysis), RouteError> {
+        let (report, arcs) = self.report_arcs(points, s, fallbacks)?;
         let s = judge;
         let g = &self.g;
         let point = |i: usize| [g.geom_lon[i] as f64, g.geom_lat[i] as f64];
@@ -1078,6 +1110,90 @@ impl Router {
             }
         }
         hits
+    }
+
+    /// Detour candidates: for the violating stretches with the most people-km, one via
+    /// point 5 and 10 km to each side of the stretch middle, inserted where it adds the
+    /// least straight-line detour. Each is routed with `s` and judged by `judge`;
+    /// candidates that do not route are dropped. Empty when nothing is violated.
+    pub fn alternatives(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+        judge: &Settings,
+        max: usize,
+    ) -> Result<Vec<Candidate>, RouteError> {
+        let (_, base) = self.analysis_inner(points, s, judge, false)?;
+        let mut bad: Vec<&Stretch> = base
+            .stretches
+            .iter()
+            .filter(|x| !x.violates.is_empty())
+            .collect();
+        bad.sort_by(|a, b| {
+            b.people_km
+                .total_cmp(&a.people_km)
+                .then((b.to_km - b.from_km).total_cmp(&(a.to_km - a.from_km)))
+        });
+        let mut out = Vec::new();
+        for st in bad.into_iter().take(ALT_STRETCHES) {
+            let mid = [
+                (st.start[0] + st.end[0]) / 2.0,
+                (st.start[1] + st.end[1]) / 2.0,
+            ];
+            let k = mid[1].to_radians().cos().max(0.01);
+            let (dx, dy) = ((st.end[0] - st.start[0]) * k, st.end[1] - st.start[1]);
+            let len = dx.hypot(dy);
+            // Unit vector across the stretch (in "km-like" plane units); a point stretch → north.
+            let (px, py) = if len > 0.0 {
+                (-dy / len, dx / len)
+            } else {
+                (0.0, 1.0)
+            };
+            for km in ALT_OFFSETS_KM {
+                for side in [1.0, -1.0] {
+                    let d = km / 111.32;
+                    let via = [mid[0] + side * px * d / k, mid[1] + side * py * d];
+                    let at = (0..points.len() - 1)
+                        .min_by(|&i, &j| {
+                            let cost = |i: usize| {
+                                flat_km(points[i], via) + flat_km(via, points[i + 1])
+                                    - flat_km(points[i], points[i + 1])
+                            };
+                            cost(i).total_cmp(&cost(j))
+                        })
+                        .unwrap_or(0);
+                    let mut pts = points.to_vec();
+                    pts.insert(at + 1, via);
+                    if let Ok((_, analysis)) = self.analysis_inner(&pts, s, judge, false) {
+                        let dir = if (side * py).abs() >= (side * px).abs() {
+                            if side * py > 0.0 {
+                                "north"
+                            } else {
+                                "south"
+                            }
+                        } else if side * px > 0.0 {
+                            "east"
+                        } else {
+                            "west"
+                        };
+                        out.push(Candidate {
+                            label: format!(
+                                "{km:.0} km {dir} of km {:.0}–{:.0} ({})",
+                                st.from_km,
+                                st.to_km,
+                                st.violates.join(", ")
+                            ),
+                            points: pts,
+                            analysis,
+                        });
+                        if out.len() >= max {
+                            return Ok(out);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Printable route sheet: legs by road, places along the route, chokepoints.

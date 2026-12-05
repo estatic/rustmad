@@ -307,6 +307,31 @@ impl AppState {
         .unwrap_or(Err(route::RouteError::NoRoute))
     }
 
+    /// Detour candidates around the violating stretches (judged by `judge_settings`).
+    pub async fn alternatives(
+        &self,
+        req: RouteRequest,
+    ) -> Result<Vec<route::Candidate>, route::RouteError> {
+        let r = self.router().ok_or(route::RouteError::NotReady)?;
+        if req.points.len() > route::MAX_POINTS {
+            return Err(route::RouteError::TooManyPoints);
+        }
+        let permit = self
+            .route_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| route::RouteError::NotReady)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let pts = resolve(&r, &req.points)?;
+            let judge = req.judge_settings.as_ref().unwrap_or(&req.settings);
+            r.alternatives(&pts, &req.settings, judge, route::ALT_MAX)
+        })
+        .await
+        .unwrap_or(Err(route::RouteError::NoRoute))
+    }
+
     /// Route sheet on a blocking thread (it includes the chokepoint report).
     pub async fn sheet(&self, req: RouteRequest) -> Result<route::Sheet, route::RouteError> {
         let r = self.router().ok_or(route::RouteError::NotReady)?;

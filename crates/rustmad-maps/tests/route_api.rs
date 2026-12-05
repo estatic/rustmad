@@ -653,3 +653,28 @@ async fn route_report_judge_settings_parsed() {
     let ok = s.mcp("tools/call", call(json!({"people": "strong"}))).await;
     assert_eq!(ok["result"]["isError"], json!(false), "{ok}");
 }
+
+#[tokio::test]
+async fn route_alternatives_json() {
+    let s = serve(false).await;
+    with_router(&s);
+    let list = s.mcp("tools/list", json!({})).await;
+    let t = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "route_alternatives")
+        .expect("route_alternatives listed")
+        .clone();
+    assert_eq!(t["annotations"]["readOnlyHint"], json!(true));
+    let r = s
+        .mcp(
+            "tools/call",
+            json!({"name": "route_alternatives", "arguments": {
+                "points": [[15.0, 45.0], [15.02, 45.0]], "settings": {"people": "strong"}, "json": true}}),
+        )
+        .await;
+    let j: Value =
+        serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(j["candidates"].is_array(), "{j}");
+}
