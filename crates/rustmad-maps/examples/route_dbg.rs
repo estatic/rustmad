@@ -1,6 +1,6 @@
 //! Route near people: `route_dbg <maps dir> <from name> <lat> <lon>`. Prints length, time,
-//! "people-km" (length × closeness to places, villages without a population tag counted
-//! at 300 / hamlets 50) and the towns of 20 000+ whose inner half-zone the route enters.
+//! "people-km" (from `Router::analyze`: length × the router's closeness to places, villages without a
+//! population tag counted at 300 / hamlets 50) and the towns of 20 000+ whose inner half-zone the route enters.
 use rustmad_maps::graph::haversine;
 use rustmad_maps::route::{zone_radius_m, Level, Router, Settings};
 
@@ -62,7 +62,8 @@ fn main() {
             ..Settings::default()
         };
         let rt = r.route(&[start, to], &s).unwrap();
-        let (mut pk, mut first30) = (0.0, Vec::new());
+        let pk = r.analyze(&[start, to], &s).unwrap().totals.people_km;
+        let mut first30 = Vec::new();
         let mut big = Vec::new();
         let mut dist = 0.0;
         for w in rt.geometry.windows(2) {
@@ -82,14 +83,13 @@ fn main() {
                     first30.push(z.3);
                 }
             }
-            pk += d * c;
             dist += d;
         }
         println!(
             "{label:>6}: {:4.0} km {:4.0} min  people-km {:4.0}  big towns (inner half): {}",
             rt.length_m as f64 / 1e3,
             rt.time_s as f64 / 60.0,
-            pk / 1e3,
+            pk,
             big.join(", ")
         );
         println!("        first 30 km: {}", first30.join(" → "));

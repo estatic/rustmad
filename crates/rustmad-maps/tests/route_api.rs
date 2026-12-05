@@ -577,3 +577,63 @@ async fn people_bad_bbox_and_not_ready() {
     }
     assert_eq!(s.get("/api/people").await.status(), 400);
 }
+
+#[tokio::test]
+async fn report_has_analysis() {
+    let s = serve(false).await;
+    with_router(&s);
+    let v: Value = s
+        .send(
+            "POST",
+            "/api/route/report",
+            json!({"points": [[15.0, 45.0], [15.02, 45.0]]}),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        v["analysis"]["totals"]["length_km"].as_f64().unwrap() > 0.0,
+        "{v}"
+    );
+    assert!(!v["analysis"]["stretches"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn route_report_text_and_json() {
+    let s = serve(false).await;
+    with_router(&s);
+    let list = s.mcp("tools/list", json!({})).await;
+    let t = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "route_report")
+        .expect("route_report listed")
+        .clone();
+    assert_eq!(t["annotations"]["readOnlyHint"], json!(true));
+    let args = json!({"points": [[15.0, 45.0], [15.02, 45.0]], "settings": {"people": "strong"}});
+    let r = s
+        .mcp(
+            "tools/call",
+            json!({"name": "route_report", "arguments": args}),
+        )
+        .await;
+    let text = r["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("people-km"), "{text}");
+    assert!(text.len() <= 4096);
+    let mut a = args.clone();
+    a["json"] = json!(true);
+    let r = s
+        .mcp(
+            "tools/call",
+            json!({"name": "route_report", "arguments": a}),
+        )
+        .await;
+    let j: Value =
+        serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(j["totals"]["length_km"].as_f64().unwrap() > 0.0, "{j}");
+}

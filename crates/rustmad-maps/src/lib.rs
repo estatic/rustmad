@@ -279,6 +279,30 @@ impl AppState {
         .unwrap_or(Err(route::RouteError::NoRoute))
     }
 
+    /// The route report and its per-stretch analysis.
+    pub async fn report_and_analysis(
+        &self,
+        req: RouteRequest,
+    ) -> Result<(route::Report, route::Analysis), route::RouteError> {
+        let r = self.router().ok_or(route::RouteError::NotReady)?;
+        if req.points.len() > route::MAX_POINTS {
+            return Err(route::RouteError::TooManyPoints);
+        }
+        let permit = self
+            .route_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| route::RouteError::NotReady)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let pts = resolve(&r, &req.points)?;
+            r.report_and_analysis(&pts, &req.settings)
+        })
+        .await
+        .unwrap_or(Err(route::RouteError::NoRoute))
+    }
+
     /// Route sheet on a blocking thread (it includes the chokepoint report).
     pub async fn sheet(&self, req: RouteRequest) -> Result<route::Sheet, route::RouteError> {
         let r = self.router().ok_or(route::RouteError::NotReady)?;

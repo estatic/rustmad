@@ -450,7 +450,7 @@ mod people {
     use super::*;
     use rustmad_maps::route::zone_radius_m;
 
-    fn town(pop: &str) -> Router {
+    pub(super) fn town(pop: &str) -> Router {
         let nodes = [
             n(1, 45.0, 15.0),
             n(2, 45.0, 15.03),
@@ -949,5 +949,85 @@ fn real_places() {
                 .collect::<Vec<_>>(),
             t.elapsed().as_secs_f64() * 1e3
         );
+    }
+}
+
+mod analyze {
+    use super::*;
+
+    fn strong_people() -> Settings {
+        Settings {
+            people: Level::Strong,
+            ..Settings::default()
+        }
+    }
+
+    fn km_by_class_sum(a: &rustmad_maps::route::Analysis) -> f64 {
+        a.totals.km_by_class.values().sum()
+    }
+
+    #[test]
+    fn analyze_counts_people_km_and_town_through_centre() {
+        let a = people::town("2000")
+            .analyze(&[A, B], &strong_people())
+            .unwrap();
+        assert!(a.totals.people_km > 0.0, "{:?}", a.totals);
+        assert_eq!(a.towns.len(), 1, "{:?}", a.towns);
+        assert_eq!(a.towns[0].name, "Town");
+        assert!(a.towns[0].km_inside > 0.0);
+        assert!(
+            a.stretches
+                .iter()
+                .any(|s| s.violates.contains(&"people strong".to_string())),
+            "{:?}",
+            a.stretches
+        );
+        assert_eq!(
+            a.totals.violations as usize,
+            a.stretches
+                .iter()
+                .filter(|s| !s.violates.is_empty())
+                .count()
+        );
+    }
+
+    #[test]
+    fn analyze_flags_strong_class_and_totals_match_route() {
+        let s = Settings {
+            motorway: Level::Strong,
+            ..Settings::default()
+        };
+        let r = router();
+        let a = r.analyze(&[A, B], &s).unwrap();
+        let rt = r.route(&[A, B], &s).unwrap();
+        assert!((a.totals.length_km - rt.length_m as f64 / 1000.0).abs() < 0.01);
+        assert!((a.totals.time_min - rt.time_s as f64 / 60.0).abs() < 0.1);
+        assert!((km_by_class_sum(&a) - a.totals.length_km).abs() < 0.01);
+        if a.totals.km_by_class.contains_key("motorway") {
+            assert!(a
+                .stretches
+                .iter()
+                .any(|s| s.violates.contains(&"motorway strong".to_string())));
+        }
+    }
+
+    #[test]
+    fn analyze_merges_short_stretches() {
+        let a = router().analyze(&[A, B], &Settings::default()).unwrap();
+        assert!(
+            a.stretches.len() == 1 || a.stretches.iter().all(|s| s.to_km - s.from_km >= 0.5),
+            "{:?}",
+            a.stretches
+        );
+        assert_eq!(a.stretches.first().unwrap().from_km, 0.0);
+        assert!((a.stretches.last().unwrap().to_km - a.totals.length_km).abs() < 0.01);
+    }
+
+    #[test]
+    fn analyze_without_people_setting_has_no_violations() {
+        let a = people::town("2000")
+            .analyze(&[A, B], &Settings::default())
+            .unwrap();
+        assert_eq!(a.totals.violations, 0);
     }
 }

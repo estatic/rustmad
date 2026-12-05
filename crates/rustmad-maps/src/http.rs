@@ -210,11 +210,13 @@ async fn api_report(
         Ok(b) => b,
         Err(e) => return MapsError::Invalid(e.body_text()).into_response(),
     };
-    match s.report(req).await {
-        Ok(r) => {
-            Json(serde_json::json!({ "route": route_json(&r.route), "chokepoints": r.chokepoints }))
-                .into_response()
-        }
+    match s.report_and_analysis(req).await {
+        Ok((r, a)) => Json(serde_json::json!({
+            "route": route_json(&r.route),
+            "chokepoints": r.chokepoints,
+            "analysis": a,
+        }))
+        .into_response(),
         Err(e) => route_error(e),
     }
 }

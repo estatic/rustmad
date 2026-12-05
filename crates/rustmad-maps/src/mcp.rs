@@ -29,6 +29,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
     let s8 = state.clone();
     let s9 = state.clone();
     let s10 = state.clone();
+    let s12 = state.clone();
     let s11 = state;
     Server::new("Maps", INSTRUCTIONS)
         .tool(
@@ -143,6 +144,28 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
                         out.push(format!("… {} more chokepoints", rep.chokepoints.len() - 15));
                     }
                     Ok(out.join("\n"))
+                })
+            },
+        )
+        .tool(
+            "route_report",
+            "Review facts of a car route (same points and settings as route): totals with people-km (length weighted by closeness to towns and villages), km by road class, towns of 2 000+ whose centre the route enters, and the stretches that break or strain the settings (\"people strong\", \"primary strong\") with km from the start and [lon, lat] ends. Use it to compare candidate routes.",
+            json!({"type": "object", "required": ["points"], "properties": {
+                "points": {"type": "array", "description": "Each point is [lon, lat] or a place name.", "items": {}, "minItems": 2, "maxItems": crate::route::MAX_POINTS},
+                "settings": {"type": "object"}}}),
+            true,
+            move |args| {
+                let s = s12.clone();
+                Box::pin(async move {
+                    // Hidden flag (not in the schema): the core asks for JSON.
+                    let want_json = args["json"].as_bool().unwrap_or(false);
+                    let req: crate::RouteRequest =
+                        serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+                    let (_, a) = s.report_and_analysis(req).await.map_err(|e| e.to_string())?;
+                    if want_json {
+                        return serde_json::to_string(&a).map_err(|e| e.to_string());
+                    }
+                    Ok(analysis_text(&a))
                 })
             },
         )
@@ -418,4 +441,66 @@ fn job_line(s: &AppState) -> String {
         "{state}; regions {}/{}; {:.0} %{eta}{wait}",
         p.regions_done, p.regions_total, p.percent
     )
+}
+
+/// At most this many bytes of `route_report` text.
+const REPORT_TEXT_MAX: usize = 4096;
+
+/// Short text of a route analysis for a model.
+pub fn analysis_text(a: &crate::route::Analysis) -> String {
+    let t = &a.totals;
+    let classes: Vec<String> = t
+        .km_by_class
+        .iter()
+        .map(|(c, km)| format!("{c} {km:.1}"))
+        .collect();
+    let chokes: Vec<String> = t
+        .chokepoints
+        .iter()
+        .map(|(k, n)| format!("{k} {n}"))
+        .collect();
+    let mut out = vec![format!(
+        "Route: {:.1} km, {:.0} min, people-km {:.1}, violations {}. Km by class: {}. Chokepoints: {}.",
+        t.length_km,
+        t.time_min,
+        t.people_km,
+        t.violations,
+        classes.join(", "),
+        if chokes.is_empty() { "none".to_string() } else { chokes.join(", ") }
+    )];
+    if !a.towns.is_empty() {
+        let towns: Vec<String> = a
+            .towns
+            .iter()
+            .map(|h| format!("{} ({}) {:.1} km inside", h.name, h.population, h.km_inside))
+            .collect();
+        out.push(format!("Towns entered: {}.", towns.join("; ")));
+    }
+    let bad: Vec<&crate::route::Stretch> = a
+        .stretches
+        .iter()
+        .filter(|s| !s.violates.is_empty())
+        .collect();
+    let mut used: usize = out.iter().map(|l| l.len() + 1).sum();
+    for (i, st) in bad.iter().enumerate() {
+        let line = format!(
+            "- km {:.1}–{:.1} {}, people-km {:.1}: {} [{:.4}, {:.4}] → [{:.4}, {:.4}]",
+            st.from_km,
+            st.to_km,
+            st.class,
+            st.people_km,
+            st.violates.join(", "),
+            st.start[0],
+            st.start[1],
+            st.end[0],
+            st.end[1]
+        );
+        if used + line.len() + 1 > REPORT_TEXT_MAX - 40 {
+            out.push(format!("… {} more", bad.len() - i));
+            break;
+        }
+        used += line.len() + 1;
+        out.push(line);
+    }
+    out.join("\n")
 }
