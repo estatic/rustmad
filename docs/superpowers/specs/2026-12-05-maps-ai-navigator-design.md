@@ -212,3 +212,54 @@ MCP ≤ 4 KB.
 - Switching `llm.active` in Operations changes the model answering in the public chat,
   Operations chat and the review, without restarting core or ZeroClaw.
 - The navigator cannot call `block_add`, `library_ingest` or any ops tool.
+
+## 10. Revision after the live acceptance (2026-12-05): candidates by core, the LLM chooses
+
+Live result of §4.2 (agent loop): Qwen4-35B-A3B ignored the "at most 3 new points"
+rule, built 10+ point chains across the map ("no route" with major roads forbidden), and
+spent ~10 s per turn → 504 at 120 s. The user chose approach **A**: the maps component
+builds and measures detour candidates; the LLM makes one choice.
+
+### 10.1 Maps: `route_alternatives`
+
+- `Router::alternatives(points, settings, judge, max) -> Vec<Candidate>`;
+  `Candidate { points: Vec<[f64; 2]>, analysis: Analysis, label: String }`.
+- Take the 2 violating stretches with the most people-km (ties: longer first). For each,
+  take its middle point (between `start` and `end`) and place via points across the
+  stretch direction at 5 km and 10 km to each side (4 per stretch). Insert each via point
+  between the two user points where it adds the least straight-line detour. Candidates
+  whose new point has no road within the snap radius or that do not route are dropped.
+- Each candidate is analysed (routed with `settings`, judged by `judge`); at most `max`
+  (8) are returned, in the order generated. `label`: "5 km west of km 120–134" style.
+- MCP tool `route_alternatives` (read only; same arguments as `route_report` plus hidden
+  `json`, `judge_settings`); the text form lists label + totals per candidate.
+
+### 10.2 Core: `POST /maps/review`
+
+1. Measure the old route (as now).
+2. If it has no violations and there is no wish → `unchanged` (no LLM, no candidates).
+3. Get candidates from maps (`judge_settings` = the user's settings). Keep those that
+   `compare` judges `better`; sort best first by (violations, people-km, chokepoints,
+   time).
+4. No better candidate → `no_better_found` (or `unchanged` when the route has no
+   violations), no LLM call.
+5. Otherwise one LLM call to agent `reviewer`: the wish and the top 3 candidates (label +
+   totals, numbers from maps). Answer: `{"choice": 1|2|3|null, "why": [...]}`. Core
+   validates the index. `null` with a wish the candidates do not meet →
+   `no_better_found` with the model's `why`.
+6. The LLM is unavailable or answers no valid JSON (after one retry) → core takes the
+   best candidate itself; `why` = ["chosen by measurement; the AI did not answer"].
+7. Answer as before: `{verdict, old, new, proposal: {points, settings}, why, model}`;
+   `proposal.settings` = the user's settings (candidates do not change settings).
+
+### 10.3 Agent `reviewer`
+
+- No tools (every /mcp tool excluded), `max_tool_iterations = 1`. The skill: choose the
+  candidate that fits the settings and the wish best; words only in `why`.
+
+### 10.4 Limits and non-goals
+
+- A wish that names a place ("through Milna") is not turned into a candidate in this
+  revision; the model may answer `null`. Next revision: `find_place` → a candidate.
+- Settings-only proposals (a stricter level) are dropped from this revision.
+- Review time target: ≤ 30 s (maps candidates + one LLM turn).
