@@ -237,3 +237,44 @@ Ruling in the plan: the existing chat agent `navigator` (part 3c) hides `maps_ro
 - [ ] **Step 2:** Acceptance: (a) Modlniczka case with motorway/trunk/primary/ferry forbid + people strong → `verdict: "better"` with fewer people-km or violations; Accept rebuild shows the same totals as the `new` column. (b) A route that already fits → `unchanged`. (c) `llm.active` ollama ↔ llamacpp in Operations: the public chat, Operations chat and the review answer with the switched model (`model` field), no restarts. (d) The reviewer cannot call `maps_block_add` (ask it to; it refuses or the call is not available).
 - [ ] **Step 3:** Write the results into spec §9; commit `docs: maps AI review — acceptance results`.
 - [ ] **Step 4 (only on the user's word):** deploy — ZeroClaw: add `reviewer` agent + `review` skill bundle, `navigator` if missing; core: binary + `[llm]` in `rustmad.toml`, `zeroclaw_review_agent`; maps component per its deploy notes; backups `.bak-pre-maps-ai`; verify services and one review via https.
+
+---
+
+## Revision (spec §10): candidates by maps, the LLM chooses
+
+### Task 8: maps `Router::alternatives` and MCP `route_alternatives`
+
+**Files:** `crates/rustmad-maps/src/route.rs`, `src/lib.rs` (`AppState::alternatives`), `src/mcp.rs`; tests in `tests/route.rs` (mod analyze), `tests/route_api.rs`.
+
+**Interfaces (produces):**
+- `pub struct Candidate { pub label: String, pub points: Vec<[f64; 2]>, pub analysis: Analysis }` (Serialize).
+- `pub fn Router::alternatives(&self, points: &[[f64; 2]], s: &Settings, judge: &Settings, max: usize) -> Result<Vec<Candidate>, RouteError>` — error only when the original route fails; empty when no violating stretch.
+- Offsets `ALT_OFFSETS_KM = [5.0, 10.0]`, both sides, `ALT_STRETCHES = 2`, `ALT_MAX = 8`.
+- MCP `route_alternatives`: args as `route_report` (+ hidden `json`, `judge_settings`); json → `{"candidates": [Candidate…]}`; text → one line per candidate.
+
+- [ ] Tests (RED first): `alternatives_detour_around_town` (town fixture, people strong: at least one candidate with fewer people-km than the original, every candidate keeps the user's start and finish, has exactly one more point); `alternatives_empty_without_violations` (default settings → empty); API `route_alternatives_json` (tools/list has it read-only; json parses with `candidates` array).
+- [ ] Implement; full maps suite + clippy; commit `feat(maps): route alternatives — detour candidates around violating stretches`.
+
+### Task 9: core `/maps/review` on candidates
+
+**Files:** `crates/rustmad-core/src/review.rs`; tests `tests/review.rs` (rewrite the HTTP part).
+
+**Interfaces:**
+- `pub fn parse_choice(answer: &str, n: usize) -> Result<(Option<usize>, Vec<String>), String>` — last JSON block `{"choice": 1..=n | null, "why": [...]}`.
+- `pub fn rank_key(a: &Value) -> (u64, f64, f64, f64)` (violations, people_km, chokepoints, time_min).
+- Flow per spec §10.2; prompt: settings lines, wish, then `Candidate k: <label>; <brief totals>` for the top 3; LLM failure → best candidate, why `["chosen by measurement; the AI did not answer"]`.
+
+- [ ] Tests (RED first): `unchanged_without_violations_skips_llm` (FakeZeroclaw sees 0 connections); `no_better_candidate_skips_llm` (candidates worse → `no_better_found`, 0 connections); `llm_choice_picks_candidate` (two better candidates, agent answers choice 2 → proposal = candidate 2 points, verdict better, numbers from maps); `llm_failure_falls_back_to_best` (agent prose twice → 200, best candidate, fallback why); `choice_out_of_range_retries_then_falls_back`; keep `review_needs_ops_access`, `review_rejects_bad_input`, `no_review_agent_is_503` (503 only when candidates exist and no agent? → rule: no agent configured → fall back to best candidate, not 503).
+- [ ] Implement; full core suite + clippy; commit `feat(core): review on maps candidates — one LLM choice, measured fallback`.
+
+### Task 10: agent `reviewer` — chooser without tools
+
+**Files:** `agent/zeroclaw.toml`, `agent/skills/reviewer.md`, `crates/rustmad-core/tests/agent_template.rs`.
+
+- [ ] Tests (RED first): `reviewer_has_no_tools` (allowed_tools and auto_approve empty, all 15 public tools excluded, `max_tool_iterations = 1`); skill states the `{"choice", "why"}` contract.
+- [ ] Implement; commit `feat(agent): reviewer chooses one candidate, no tools`.
+
+### Task 11: redeploy and acceptance (user's word given 2026-12-05)
+
+- [ ] Build in `aaaeo`, install maps (`aaaeq`) and core (`aaael`) with backups `.bak-pre-maps-ai-2`; PATCH the reviewer profile live; copy the skill.
+- [ ] Modlniczka case: verdict `better` or `no_better_found` within 30 s; record numbers in spec §9.
