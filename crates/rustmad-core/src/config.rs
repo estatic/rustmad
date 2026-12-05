@@ -36,6 +36,10 @@ pub struct Config {
     #[serde(default = "default_embed_dim")]
     pub embed_dim: u64,
     pub provider: ProviderCfg,
+    /// Named chat LLM providers; the active one serves chat calls (embeddings stay on
+    /// `provider`). Absent — chat calls use `provider.chat()`.
+    #[serde(default)]
+    pub llm: Option<LlmCfg>,
     /// Шлюз ZeroClaw для чата (`POST /webhook`). Пусто — чат не настроен.
     #[serde(default)]
     pub zeroclaw_url: String,
@@ -370,6 +374,39 @@ impl ProviderCfg {
     }
 }
 
+/// `[llm]`: named chat providers and the active one.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LlmCfg {
+    pub active: String,
+    #[serde(default)]
+    pub providers: std::collections::BTreeMap<String, LlmProvider>,
+}
+
+/// One chat provider: an OpenAI-compatible server and the matching ZeroClaw provider alias.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LlmProvider {
+    pub base_url: String,
+    pub model: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    /// ZeroClaw `providers.models` alias for the same server (`llamacpp.pc`).
+    #[serde(default)]
+    pub zeroclaw_provider: Option<String>,
+}
+
+impl LlmProvider {
+    /// As a provider for chat calls (its own key only).
+    pub fn to_provider(&self) -> ProviderCfg {
+        ProviderCfg {
+            base_url: self.base_url.clone(),
+            model: self.model.clone(),
+            api_key: self.api_key.clone(),
+            chat_base_url: None,
+            chat_api_key: None,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("cannot read config file {path}: {source}")]
@@ -379,11 +416,25 @@ pub enum ConfigError {
     },
     #[error("invalid config: {0}")]
     Parse(#[from] toml::de::Error),
+    #[error("invalid config: {0}")]
+    Invalid(String),
     #[error("invalid {key}: {value:?}")]
     Env { key: &'static str, value: String },
 }
 
 impl Config {
+    /// Provider for chat calls: the active `[llm]` entry, else `provider.chat()`.
+    pub fn chat_provider(&self) -> ProviderCfg {
+        match &self.llm {
+            Some(l) => l
+                .providers
+                .get(&l.active)
+                .map(LlmProvider::to_provider)
+                .unwrap_or_else(|| self.provider.chat()),
+            None => self.provider.chat(),
+        }
+    }
+
     /// Читает TOML-файл и применяет оверрайды из окружения процесса.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         Self::load_with_env(path, |key| std::env::var(key).ok())
@@ -407,6 +458,14 @@ impl Config {
         env: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, ConfigError> {
         let mut cfg: Config = toml::from_str(text)?;
+        if let Some(l) = &cfg.llm {
+            if !l.providers.contains_key(&l.active) {
+                return Err(ConfigError::Invalid(format!(
+                    "llm.active {:?} is not in [llm.providers]",
+                    l.active
+                )));
+            }
+        }
         let set = |key: &str, field: &mut String| {
             if let Some(value) = env(key) {
                 *field = value;

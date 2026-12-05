@@ -179,9 +179,7 @@ struct DraftSection {
 }
 
 pub struct Curator {
-    llm_url: String,
-    model: String,
-    api_key: Option<String>,
+    llm: std::sync::Arc<crate::llm::Llm>,
     wiki: String,
     manifest: PathBuf,
     /// Чтение-правка-запись манифеста — под замком.
@@ -192,12 +190,19 @@ pub struct Curator {
 
 impl Curator {
     pub fn new(provider: &ProviderCfg, wiki_url: &str, manifest: PathBuf) -> Self {
-        let base = provider.base_url.trim_end_matches('/');
-        let llm_url = if base.ends_with("/v1") {
-            format!("{base}/chat/completions")
-        } else {
-            format!("{base}/v1/chat/completions")
-        };
+        Self::from_llm(
+            crate::llm::Llm::new("default", provider.clone()),
+            wiki_url,
+            manifest,
+        )
+    }
+
+    /// With the live chat provider (switchable in Operations).
+    pub fn from_llm(
+        llm: std::sync::Arc<crate::llm::Llm>,
+        wiki_url: &str,
+        manifest: PathBuf,
+    ) -> Self {
         let http = reqwest::Client::builder()
             .timeout(LLM_TIMEOUT)
             .build()
@@ -208,9 +213,7 @@ impl Curator {
             .build()
             .expect("reqwest client with static config");
         Self {
-            llm_url,
-            model: provider.model.clone(),
-            api_key: provider.api_key.clone(),
+            llm,
             wiki: wiki_url.trim_end_matches('/').to_string(),
             manifest,
             lock: Mutex::new(()),
@@ -302,7 +305,7 @@ impl Curator {
             section: req.section.clone(),
             slug,
             lang: req.lang.clone(),
-            model: self.model.clone(),
+            model: self.llm.current().model.clone(),
             updated: now_rfc3339(),
             revision,
             status: Status::Done,
@@ -335,10 +338,11 @@ impl Curator {
             ));
         }
         // Модель скопировала фразу — повтор с этой фразой в замечании.
-        let mut draft = self.ask(req, sources, None).await?;
+        let p = self.llm.current();
+        let mut draft = self.ask(&p, req, sources, None).await?;
         let mut tries = 0;
         let body = loop {
-            match render(req, &self.model, &draft, sources) {
+            match render(req, &p.model, &draft, sources) {
                 Err(CurateError::Copied { .. }) if tries < COPY_RETRIES => {
                     tries += 1;
                     let span = copied_span(&draft_prose(&draft), sources).unwrap_or_default();
@@ -346,7 +350,7 @@ impl Curator {
                         "rustmad-core: curate {:?}: copy, retry {tries}: «{span}»",
                         req.topic
                     );
-                    draft = self.ask(req, sources, Some(&span)).await?;
+                    draft = self.ask(&p, req, sources, Some(&span)).await?;
                 }
                 other => break other?,
             }
@@ -363,6 +367,7 @@ impl Curator {
 
     async fn ask(
         &self,
+        p: &ProviderCfg,
         req: &TopicRequest,
         sources: &[Source],
         note: Option<&str>,
@@ -388,7 +393,7 @@ impl Curator {
             Ставь ссылки [n] на источники в тексте. Используй только номера из списка. \
             Не больше 5 разделов. Не пиши раздел «Источники»: его добавит программа.";
         let body = json!({
-            "model": self.model,
+            "model": p.model,
             "stream": false,
             "temperature": 0.3,
             "response_format": {"type": "json_object"},
@@ -397,8 +402,11 @@ impl Curator {
                 {"role": "user", "content": user},
             ],
         });
-        let mut r = self.http.post(&self.llm_url).json(&body);
-        if let Some(k) = &self.api_key {
+        let mut r = self
+            .http
+            .post(crate::config::llm_url(&p.base_url))
+            .json(&body);
+        if let Some(k) = &p.api_key {
             r = r.bearer_auth(k);
         }
         let resp = r

@@ -538,3 +538,59 @@ fn set_backend_keeps_mode() {
     assert_eq!(mode, 0o660);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+const LLM_TOML: &str = r#"
+qdrant_url = "http://q:6333"
+embed_model = "nomic-embed-text"
+[provider]
+base_url = "http://ollama:11434"
+model = "qwen3:8b"
+api_key = "embed-secret"
+[llm]
+active = "llamacpp"
+[llm.providers.ollama]
+base_url = "http://ollama:11434"
+model = "qwen4:35b"
+zeroclaw_provider = "ollama.home"
+[llm.providers.llamacpp]
+base_url = "http://llamacpp:8080"
+model = "Qwen4-35B"
+api_key = "llama-secret"
+zeroclaw_provider = "llamacpp.pc"
+"#;
+
+#[test]
+fn llm_table_selects_active_provider_for_chat() {
+    let cfg = Config::from_toml_str(LLM_TOML, no_env).unwrap();
+    let chat = cfg.chat_provider();
+    assert_eq!(chat.base_url, "http://llamacpp:8080");
+    assert_eq!(chat.model, "Qwen4-35B");
+    assert_eq!(chat.api_key.as_deref(), Some("llama-secret"));
+    assert_eq!(
+        cfg.provider.base_url, "http://ollama:11434",
+        "embeddings stay"
+    );
+    let llm = cfg.llm.as_ref().unwrap();
+    assert_eq!(llm.active, "llamacpp");
+    assert_eq!(
+        llm.providers["ollama"].zeroclaw_provider.as_deref(),
+        Some("ollama.home")
+    );
+    // An entry without its own key never gets the embeddings key.
+    let o = LLM_TOML.replace("active = \"llamacpp\"", "active = \"ollama\"");
+    let chat = Config::from_toml_str(&o, no_env).unwrap().chat_provider();
+    assert_eq!(chat.api_key, None);
+}
+
+#[test]
+fn llm_active_must_exist() {
+    let bad = LLM_TOML.replace("active = \"llamacpp\"", "active = \"lmstudio\"");
+    let err = Config::from_toml_str(&bad, no_env).unwrap_err();
+    assert!(err.to_string().contains("lmstudio"), "{err}");
+}
+
+#[test]
+fn without_llm_table_chat_provider_is_provider_chat() {
+    let cfg = Config::from_toml_str(CHAT_TOML, no_env).unwrap();
+    assert_eq!(cfg.chat_provider(), cfg.provider.chat());
+}

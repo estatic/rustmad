@@ -34,6 +34,20 @@ model = "qwen3:8b"
 # chat_base_url = "http://localhost:8080"
 # chat_api_key = "sk-..."
 
+# Named chat providers (optional). The active one serves chat calls (curation,
+# translation, web summaries); switch it in Operations (`llm.active`) — core also moves
+# the ZeroClaw agents to the entry's `zeroclaw_provider`. Embeddings stay on [provider].
+# [llm]
+# active = "llamacpp"
+# [llm.providers.ollama]
+# base_url = "http://<pc>:11434"
+# model = "qwen3:8b"
+# zeroclaw_provider = "ollama.home"
+# [llm.providers.llamacpp]
+# base_url = "http://<pc>:8080"
+# model = "qwen"
+# zeroclaw_provider = "llamacpp.pc"
+
 # Application language: en (default), ru, pl, de. See docs/i18n.md.
 # [ui]
 # lang = "ru"

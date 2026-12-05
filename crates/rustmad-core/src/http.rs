@@ -31,6 +31,8 @@ pub struct AppState {
     nav_chat: Option<Arc<ChatClient>>,
     /// Route reviewer agent (maps AI review): `POST /maps/review`.
     review_chat: Option<Arc<ChatClient>>,
+    /// The live chat LLM provider (`[llm]`, switch `llm.active`).
+    llm: Option<Arc<crate::llm::Llm>>,
     /// Действия агента операций, ждущие подтверждения человека (C.3).
     pending: Arc<crate::ops::PendingStore>,
     /// Курирование тем (D.1). `None` — не настроено.
@@ -78,6 +80,7 @@ impl AppState {
             ops_chat: None,
             nav_chat: None,
             review_chat: None,
+            llm: None,
             pending: Arc::default(),
             curator: None,
             translator: None,
@@ -170,6 +173,15 @@ impl AppState {
     pub fn with_review_chat(mut self, chat: Arc<ChatClient>) -> Self {
         self.review_chat = Some(chat);
         self
+    }
+
+    pub fn with_llm(mut self, llm: Arc<crate::llm::Llm>) -> Self {
+        self.llm = Some(llm);
+        self
+    }
+
+    pub fn llm(&self) -> Option<&Arc<crate::llm::Llm>> {
+        self.llm.as_ref()
     }
 
     pub(crate) fn review_chat(&self) -> Option<&Arc<ChatClient>> {
