@@ -2,6 +2,7 @@
 //! missing or coarse depth data. The check helps; it never calls a leg "safe".
 
 use super::depth::{Depths, Source};
+use super::index::{dist_m, seg_dist_m};
 use super::magnetic::declination;
 use super::{SeaData, SeaKind, SeaObject};
 use serde::{Deserialize, Serialize};
@@ -9,11 +10,22 @@ use std::collections::HashMap;
 
 const EARTH_M: f64 = 6_371_008.8;
 const NM: f64 = 1852.0;
-const M_PER_DEG: f64 = 111_320.0;
 /// At most this many depth samples per leg.
 pub const MAX_SAMPLES: usize = 20_000;
-/// A crossing this close to a leg end is the harbour edge, not land on the way.
+/// A leg end this close to the coast is a harbour point (it may lie just inside the
+/// coastline edge).
 pub const END_TOLERANCE_M: f64 = 30.0;
+/// The crossing next to a harbour end is its edge when it is this close to the end
+/// (a point 20 m inland reached at 8° or more).
+pub const END_CROSSING_M: f64 = 150.0;
+/// Longest leg the check accepts: a coastal passage is split into legs.
+pub const MAX_LEG_NM: f64 = 300.0;
+
+/// Great-circle length of a leg (`[lon, lat]` ends) in nautical miles.
+pub fn leg_nm(p: [f64; 2], q: [f64; 2]) -> f64 {
+    Arc::new(p, q).len_m() / NM
+}
+
 /// Depth grids coarser than this give a `Coarse` warning.
 const COARSE_CELL_M: f64 = 200.0;
 
@@ -177,24 +189,6 @@ fn deg1(x: f64) -> f64 {
     }
 }
 
-/// Distance in metres from `o` to the segment `p`–`q` (`[lon, lat]`; local plane).
-fn seg_dist_m(o: [f64; 2], p: [f64; 2], q: [f64; 2]) -> f64 {
-    let k = o[1].to_radians().cos();
-    let xy = |a: [f64; 2]| {
-        let dl = (a[0] - o[0] + 540.0).rem_euclid(360.0) - 180.0;
-        [dl * k * M_PER_DEG, (a[1] - o[1]) * M_PER_DEG]
-    };
-    let (a, b) = (xy(p), xy(q));
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let len2 = d[0] * d[0] + d[1] * d[1];
-    let t = if len2 > 0.0 {
-        (-(a[0] * d[0] + a[1] * d[1]) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (a[0] + t * d[0]).hypot(a[1] + t * d[1])
-}
-
 fn grid_text(s: Source) -> String {
     format!(
         "depth grid ≈ {:.0} m — shoals and rocks smaller than a cell are not in it",
@@ -260,30 +254,41 @@ fn leg(
     let mut warnings = Vec::new();
     let need = (boat.draft_m + boat.margin_m) as f32;
 
-    // Land: crossings away from the leg ends.
-    if len > 2.0 * END_TOLERANCE_M {
-        let (t0, t1) = (END_TOLERANCE_M / len, 1.0 - END_TOLERANCE_M / len);
-        let mut line = vec![arc.at(t0)];
-        line.extend(
-            (1..segs)
-                .map(|i| (i as f64 / segs as f64, pts[i]))
-                .filter(|(t, _)| *t > t0 && *t < t1)
-                .map(|(_, x)| x),
-        );
-        line.push(arc.at(t1));
-        let hit = line
-            .windows(2)
-            .filter(|s| (s[1][0] - s[0][0]).abs() <= 180.0)
-            .find_map(|s| sea.crossing(s[0], s[1]));
-        if let Some(x) = hit {
-            warnings.push(warning(
-                WarnKind::Land,
-                x,
-                0.0,
-                "OSM",
-                "coastline from OpenStreetMap".into(),
-            ));
+    // Land: every coastline crossing on the leg. An end within END_TOLERANCE_M of the
+    // coast is a harbour point: the one crossing next to it (within END_CROSSING_M)
+    // is its harbour edge, not land on the way.
+    let mut hits: Vec<[f64; 2]> = Vec::new();
+    for s in pts.windows(2) {
+        if (s[1][0] - s[0][0]).abs() > 180.0 {
+            continue; // crosses the antimeridian
         }
+        for x in sea.crossings(s[0], s[1]) {
+            if hits
+                .last()
+                .is_none_or(|l| dist_m(l[1], l[0], x[1], x[0]) > 1.0)
+            {
+                hits.push(x);
+            }
+        }
+    }
+    let harbour_end = |end: [f64; 2], x: [f64; 2]| {
+        sea.coast_dist_m(end[1], end[0], END_TOLERANCE_M).is_some()
+            && dist_m(end[1], end[0], x[1], x[0]) <= END_CROSSING_M
+    };
+    if hits.first().is_some_and(|&x| harbour_end(p, x)) {
+        hits.remove(0);
+    }
+    if hits.last().is_some_and(|&x| harbour_end(q, x)) {
+        hits.pop();
+    }
+    if let Some(&x) = hits.first() {
+        warnings.push(warning(
+            WarnKind::Land,
+            x,
+            0.0,
+            "OSM",
+            "coastline from OpenStreetMap".into(),
+        ));
     }
 
     // Depth along the leg.
@@ -329,7 +334,7 @@ fn leg(
     // Hazards: one warning per object (a reef way: its nearest node).
     let mut near: HashMap<(i64, SeaKind), (f64, &SeaObject)> = HashMap::new();
     for (i, &x) in pts.iter().enumerate() {
-        for o in sea.near(x[1], x[0], boat.hazard_m + step) {
+        for o in sea.near(x[1], x[0], boat.hazard_m + step.min(100.0)) {
             if !o.kind.is_hazard() {
                 continue;
             }

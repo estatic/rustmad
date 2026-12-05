@@ -170,8 +170,9 @@ fn set_mem_limit(_bytes: u64) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Entry of `rustmad-maps build-graph …`; returns the exit code (2 — bad arguments).
-pub fn run_child(args: &[OsString]) -> i32 {
+/// Arguments of a build child: `--mem-limit <bytes> --out <dir> <pbf>...`.
+/// Err: the exit code (2 — bad arguments), the message is printed.
+fn parse_args(name: &str, args: &[OsString]) -> Result<(PathBuf, Vec<PathBuf>), i32> {
     let mut limit: Option<u64> = None;
     let mut out: Option<PathBuf> = None;
     let mut paths = Vec::new();
@@ -181,34 +182,43 @@ pub fn run_child(args: &[OsString]) -> i32 {
             Some("--mem-limit") => match it.next().and_then(|v| v.to_str()?.parse().ok()) {
                 Some(v) => limit = Some(v),
                 None => {
-                    eprintln!("build-graph: --mem-limit needs a number of bytes");
-                    return 2;
+                    eprintln!("{name}: --mem-limit needs a number of bytes");
+                    return Err(2);
                 }
             },
             Some("--out") => match it.next() {
                 Some(v) => out = Some(PathBuf::from(v)),
                 None => {
-                    eprintln!("build-graph: --out needs a folder");
-                    return 2;
+                    eprintln!("{name}: --out needs a folder");
+                    return Err(2);
                 }
             },
             _ => paths.push(PathBuf::from(a)),
         }
     }
     let Some(out) = out else {
-        eprintln!("build-graph: give --out <maps dir>");
-        return 2;
+        eprintln!("{name}: give --out <maps dir>");
+        return Err(2);
     };
     if paths.is_empty() {
-        eprintln!("build-graph: give the PBF files");
-        return 2;
+        eprintln!("{name}: give the PBF files");
+        return Err(2);
     }
     if let Some(l) = limit {
         if let Err(e) = set_mem_limit(l) {
-            eprintln!("build-graph: memory limit: {e}");
-            return 1;
+            eprintln!("{name}: memory limit: {e}");
+            return Err(1);
         }
     }
+    Ok((out, paths))
+}
+
+/// Entry of `rustmad-maps build-graph …`; returns the exit code (2 — bad arguments).
+pub fn run_child(args: &[OsString]) -> i32 {
+    let (out, paths) = match parse_args("build-graph", args) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
     // Reading is about 60 % of the time, the contraction order the rest.
     let g = match crate::pbf::read_pbf(&paths, &|f| println!("progress {:.3}", f * 0.6)) {
         Ok(g) => g,
@@ -221,6 +231,29 @@ pub fn run_child(args: &[OsString]) -> i32 {
     println!("progress 0.950");
     if let Err(e) = crate::graph::save(router.graph(), &order, &out) {
         eprintln!("save the graph: {e}");
+        return 1;
+    }
+    println!("progress 1.000");
+    0
+}
+
+/// Entry of `rustmad-maps build-sea …`: sea objects and the coastline into
+/// `<out>/sea` (`sea::store::save`); returns the exit code (2 — bad arguments).
+pub fn run_sea_child(args: &[OsString]) -> i32 {
+    let (out, paths) = match parse_args("build-sea", args) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let (objects, coast) =
+        match crate::pbf::read_sea(&paths, &|f| println!("progress {:.3}", f * 0.95)) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{e}");
+                return 1;
+            }
+        };
+    if let Err(e) = crate::sea::store::save(&out, &objects, &coast) {
+        eprintln!("save the sea data: {e}");
         return 1;
     }
     println!("progress 1.000");

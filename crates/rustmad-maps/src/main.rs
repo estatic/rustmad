@@ -2,6 +2,8 @@
 //! `rustmad-maps fetch-assets [config]` — download the map client assets (needs internet).
 //! `rustmad-maps build-graph --mem-limit <bytes> --out <dir> <pbf>...` — the routing graph
 //! build (a child of the service; see `buildproc`).
+//! `rustmad-maps build-sea --mem-limit <bytes> --out <dir> <pbf>...` — sea objects and
+//! the coastline (a child of the service).
 
 use rustmad_maps::job::{EventSink, NoEvents, PresenceSink};
 use rustmad_maps::{config, http, manifest, AppState};
@@ -14,6 +16,9 @@ async fn main() {
     // The graph build in a child process (spawned by the job): no config, no runtime use.
     if args.first().is_some_and(|a| a == "build-graph") {
         std::process::exit(rustmad_maps::buildproc::run_child(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "build-sea") {
+        std::process::exit(rustmad_maps::buildproc::run_sea_child(&args[1..]));
     }
     let fetch = args.first().is_some_and(|a| a == "fetch-assets");
     if fetch {

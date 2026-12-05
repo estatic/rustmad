@@ -93,6 +93,9 @@ fn name(tags: &[(String, String)]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Spacing of the points made along a hazard way (reef, obstruction line).
+pub const HAZARD_STEP_M: f64 = 10.0;
+
 /// A sea way kept from pass 1.
 struct SeaWay {
     kind: SeaKind,
@@ -160,16 +163,31 @@ pub fn extract(
     });
 
     for w in sea_ways {
-        for r in &w.refs {
-            if let Some(&[lon, lat]) = pos.get(r) {
-                objs.push(SeaObject {
-                    kind: w.kind,
-                    lat,
-                    lon,
-                    name: w.name.clone(),
-                    light: w.light.clone(),
-                    osm: w.osm,
-                });
+        let line: Vec<[f64; 2]> = w.refs.iter().filter_map(|r| pos.get(r).copied()).collect();
+        let mut push = |[lon, lat]: [f64; 2]| {
+            objs.push(SeaObject {
+                kind: w.kind,
+                lat,
+                lon,
+                name: w.name.clone(),
+                light: w.light.clone(),
+                osm: w.osm,
+            })
+        };
+        if let Some(&first) = line.first() {
+            push(first);
+        }
+        // Hazard lines: a point every ≤ HAZARD_STEP_M, so a leg through the line between
+        // two far nodes still passes close to a point.
+        for s in line.windows(2) {
+            let d = super::index::dist_m(s[0][1], s[0][0], s[1][1], s[1][0]);
+            let n = (d / HAZARD_STEP_M).ceil().clamp(1.0, 10_000.0) as usize;
+            for i in 1..=n {
+                let t = i as f64 / n as f64;
+                push([
+                    s[0][0] + t * (s[1][0] - s[0][0]),
+                    s[0][1] + t * (s[1][1] - s[0][1]),
+                ]);
             }
         }
     }

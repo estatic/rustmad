@@ -19,6 +19,24 @@ pub fn dist_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     (dx * dx + dy * dy).sqrt() * M_PER_DEG
 }
 
+/// Distance in metres from `o` to the segment `p`–`q` (`[lon, lat]`; local plane).
+pub fn seg_dist_m(o: [f64; 2], p: [f64; 2], q: [f64; 2]) -> f64 {
+    let k = o[1].to_radians().cos();
+    let xy = |a: [f64; 2]| {
+        let dl = (a[0] - o[0] + 540.0).rem_euclid(360.0) - 180.0;
+        [dl * k * M_PER_DEG, (a[1] - o[1]) * M_PER_DEG]
+    };
+    let (a, b) = (xy(p), xy(q));
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    let t = if len2 > 0.0 {
+        (-(a[0] * d[0] + a[1] * d[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a[0] + t * d[0]).hypot(a[1] + t * d[1])
+}
+
 /// Sea objects and coastline of all selected regions.
 pub struct SeaData {
     pub objects: Vec<SeaObject>,
@@ -102,12 +120,13 @@ impl SeaData {
         hits.into_iter().take(limit).map(|(_, o)| o).collect()
     }
 
-    /// The first point (from `p`) where the leg `p`→`q` (`[lon, lat]`) crosses the
-    /// coastline; `None` when it does not.
-    pub fn crossing(&self, p: [f64; 2], q: [f64; 2]) -> Option<[f64; 2]> {
+    /// Every point where the segment `p`→`q` (`[lon, lat]`) crosses the coastline,
+    /// in order from `p`.
+    pub fn crossings(&self, p: [f64; 2], q: [f64; 2]) -> Vec<[f64; 2]> {
         let env = AABB::from_corners(p, q);
         let r = [q[0] - p[0], q[1] - p[1]];
-        self.coast_tree
+        let mut ts: Vec<f64> = self
+            .coast_tree
             .locate_in_envelope_intersecting(&env)
             .filter_map(|b| {
                 let s = &self.coast[b.data];
@@ -121,7 +140,31 @@ impl SeaData {
                 let u = (w[0] * r[1] - w[1] * r[0]) / den;
                 ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(t)
             })
-            .min_by(f64::total_cmp)
+            .collect();
+        ts.sort_by(f64::total_cmp);
+        ts.into_iter()
             .map(|t| [p[0] + t * r[0], p[1] + t * r[1]])
+            .collect()
+    }
+
+    /// The first point (from `p`) where the segment `p`→`q` crosses the coastline.
+    pub fn crossing(&self, p: [f64; 2], q: [f64; 2]) -> Option<[f64; 2]> {
+        self.crossings(p, q).first().copied()
+    }
+
+    /// Distance in metres from the point to the nearest coastline segment, when it is
+    /// within `max_m`.
+    pub fn coast_dist_m(&self, lat: f64, lon: f64, max_m: f64) -> Option<f64> {
+        let dlat = max_m / M_PER_DEG;
+        let dlon = dlat / lat.to_radians().cos().max(0.01);
+        let env = AABB::from_corners([lon - dlon, lat - dlat], [lon + dlon, lat + dlat]);
+        self.coast_tree
+            .locate_in_envelope_intersecting(&env)
+            .map(|b| {
+                let s = &self.coast[b.data];
+                seg_dist_m([lon, lat], s.a, s.b)
+            })
+            .filter(|d| *d <= max_m)
+            .min_by(f64::total_cmp)
     }
 }

@@ -386,9 +386,40 @@ impl AppState {
                     }),
             })
             .collect::<Result<Vec<_>, _>>()?;
+        for (i, p) in points.iter().enumerate() {
+            if !(p[0].is_finite()
+                && p[1].is_finite()
+                && (-180.0..=180.0).contains(&p[0])
+                && (-90.0..=90.0).contains(&p[1]))
+            {
+                return Err(SeaError::Invalid(format!(
+                    "point {}: give [lon, lat] with lon −180…180, lat −90…90",
+                    i + 1
+                )));
+            }
+        }
+        for (i, w) in points.windows(2).enumerate() {
+            let nm = sea::check::leg_nm(w[0], w[1]);
+            if nm > sea::check::MAX_LEG_NM {
+                return Err(SeaError::Invalid(format!(
+                    "leg {}→{} is {nm:.0} NM: split it into legs of at most {:.0} NM",
+                    i + 1,
+                    i + 2,
+                    sea::check::MAX_LEG_NM
+                )));
+            }
+        }
         let depths = self.depths.clone();
         let b = boat.clone();
+        // Shares the CPU slots with routes; the permit lives inside the blocking task.
+        let permit = self
+            .route_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| SeaError::Invalid("service is stopping".into()))?;
         let legs = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             sea::check::check(&points, &b, &depths, &sea, decimal_year())
         })
         .await

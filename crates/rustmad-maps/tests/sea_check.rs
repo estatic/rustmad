@@ -310,3 +310,96 @@ fn antimeridian_leg_does_not_wrap() {
     assert_eq!(r.course_true.round(), 90.0);
     assert_eq!(kinds(&r), [WarnKind::NoData]);
 }
+
+/// `p` moved by metres east and north.
+fn offset(p: [f64; 2], east_m: f64, north_m: f64) -> [f64; 2] {
+    [
+        p[0] + east_m / (111_320.0 * p[1].to_radians().cos()),
+        p[1] + north_m / 111_320.0,
+    ]
+}
+
+#[test]
+fn leg_through_a_sparse_reef_way_is_danger() {
+    use rustmad_maps::graph::Elem;
+    // Two reef nodes 400 m apart, the leg passes between them.
+    let w = offset([16.5, 43.05], -200.0, 0.0);
+    let e = offset([16.5, 43.05], 200.0, 0.0);
+    let ways = [Elem::Way {
+        id: 50,
+        refs: vec![1, 2],
+        tags: vec![("natural".into(), "reef".into())],
+    }];
+    let nodes = [
+        Elem::Node {
+            id: 1,
+            lat: w[1],
+            lon: w[0],
+            tags: vec![],
+        },
+        Elem::Node {
+            id: 2,
+            lat: e[1],
+            lon: e[0],
+            tags: vec![],
+        },
+    ];
+    let (o, c) = rustmad_maps::sea::objects::extract(
+        |f| ways.iter().cloned().for_each(&mut *f),
+        |f| nodes.iter().cloned().for_each(&mut *f),
+    );
+    let r = one(
+        &[A, B],
+        &boat(Profile::Experienced),
+        &deep(),
+        &SeaData::new(o, c),
+    );
+    assert_eq!(r.status, Status::Danger, "{:?}", r.warnings);
+    assert_eq!(kinds(&r), [WarnKind::Hazard(SeaKind::Shoal)]);
+    assert!(r.warnings[0].dist_m < 6.0, "{}", r.warnings[0].dist_m);
+}
+
+#[test]
+fn inland_marina_at_a_shallow_angle_is_not_land() {
+    let end = [16.5, 43.05 + 20.0 / 111_320.0];
+    let a = 10f64.to_radians();
+    let start = offset(end, -2000.0 * a.cos(), -2000.0 * a.sin());
+    let r = one(
+        &[start, end],
+        &boat(Profile::Beginner),
+        &deep(),
+        &coast_at(43.05),
+    );
+    assert!(!kinds(&r).contains(&WarnKind::Land), "{:?}", r.warnings);
+}
+
+#[test]
+fn mole_near_the_leg_end_is_land() {
+    // A 22 m wide mole; the leg ends 22 m past it.
+    let coast = SeaData::new(
+        Vec::new(),
+        vec![
+            CoastSeg {
+                a: [16.4, 43.05],
+                b: [16.6, 43.05],
+            },
+            CoastSeg {
+                a: [16.6, 43.0502],
+                b: [16.4, 43.0502],
+            },
+        ],
+    );
+    let r = one(
+        &[A, [16.5, 43.0504]],
+        &boat(Profile::Beginner),
+        &deep(),
+        &coast,
+    );
+    assert_eq!(r.status, Status::Danger);
+    let w = r
+        .warnings
+        .iter()
+        .find(|w| w.kind == WarnKind::Land)
+        .expect("land");
+    assert!((w.lat - 43.05).abs() < 1e-5, "{}", w.lat);
+}

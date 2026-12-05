@@ -126,8 +126,15 @@ fn extract_objects_and_coast() {
     assert_eq!(of(SeaKind::Rock).len(), 1);
 
     let shoal = of(SeaKind::Shoal);
-    assert_eq!(shoal.len(), 3, "a reef way keeps every node");
+    // Nodes 81 m apart: every node plus a point every ≤ 10 m (9 per segment).
+    assert_eq!(shoal.len(), 19, "a reef way keeps its whole line");
     assert!(shoal.iter().all(|o| o.kind.is_hazard()));
+    for n in [16.0, 16.001, 16.002] {
+        assert!(
+            shoal.iter().any(|o| (o.lon - n).abs() < 1e-12),
+            "node at {n}"
+        );
+    }
 
     let marina = of(SeaKind::Marina);
     assert_eq!(marina.len(), 1);
@@ -135,7 +142,7 @@ fn extract_objects_and_coast() {
     assert_eq!(marina[0].name.as_deref(), Some("ACI Split"));
     assert!(!SeaKind::Marina.is_hazard());
 
-    assert_eq!(objs.len(), 6, "the road way gives nothing: {objs:?}");
+    assert_eq!(objs.len(), 22, "the road way gives nothing: {objs:?}");
 
     assert_eq!(coast.len(), 2);
     assert_eq!(coast[0].a, [15.0, 44.0]);

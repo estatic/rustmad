@@ -145,3 +145,33 @@ async fn mcp_tools_answer_in_short_text() {
         "{p}"
     );
 }
+
+#[tokio::test]
+async fn check_rejects_bad_coordinates_and_long_legs() {
+    let s = serve(false).await;
+    give_sea(&s);
+    for pts in [
+        json!([[16.5, 95.0], [16.5, 43.1]]),
+        json!([[400.0, 43.0], [16.5, 43.1]]),
+    ] {
+        let r = s
+            .send(
+                "POST",
+                "/api/sea/check",
+                json!({"points": pts, "draft_m": 1.8}),
+            )
+            .await;
+        assert_eq!(r.status(), 400, "{pts}");
+    }
+    // 1° of latitude is 60 NM: 6° is over the 300 NM leg limit.
+    let r = s
+        .send(
+            "POST",
+            "/api/sea/check",
+            json!({"points": [[16.5, 37.0], [16.5, 43.1]], "draft_m": 1.8}),
+        )
+        .await;
+    assert_eq!(r.status(), 400);
+    let v: Value = r.json().await.unwrap();
+    assert!(v["error"].as_str().unwrap().contains("split"), "{v}");
+}

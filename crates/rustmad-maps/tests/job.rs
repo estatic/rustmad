@@ -660,3 +660,19 @@ async fn sea_without_routing_takes_pbf_and_builds_sea_data() {
     assert_eq!(data.objects.len(), 1);
     assert!(j.snapshot().sea);
 }
+
+#[tokio::test]
+async fn sea_failure_does_not_stop_the_graph() {
+    let mut e = env("");
+    serve_pbf(&mut e, true);
+    let (j, built) = with_seam(jobs(&e));
+    let j = j.with_sea_build(Arc::new(|_: &[PathBuf]| Err("sea broke".to_string())));
+    let mut s = routing(&["monaco"]);
+    s.sea = true;
+    j.start(s, &e.catalog, true).unwrap();
+    match wait_idle(&j).await {
+        JobState::Failed(r) => assert!(r.contains("sea broke"), "{r}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(built.lock().unwrap().len(), 1, "the graph is built anyway");
+}
