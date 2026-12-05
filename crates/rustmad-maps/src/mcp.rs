@@ -13,7 +13,10 @@ const MAX_LINES: usize = 50;
 
 const INSTRUCTIONS: &str = "Offline maps. `maps_regions` lists map regions (search with `query`), \
 `maps_job` shows the download progress. `maps_route` gives a car route between `[lon, lat]` points with settings (allow, little, strong, forbid per road kind); routing needs the \"Routing\" layer downloaded. To download maps: `maps_select` (regions, max_zoom 10–14), \
-then `maps_download`; both need a human confirmation. Region ids come from `maps_regions`.";
+then `maps_download`; both need a human confirmation. Region ids come from `maps_regions`. \
+Sea (coastal sailing; needs the \"Sea\" layer): `maps_sea_check` checks a hand-made sea route leg by leg \
+(course, distance, least depth, land, rocks, missing data) — read its warnings first and never call a leg safe \
+when it says WARN or DANGER; `maps_sea_places` finds marinas, anchorages, harbours and lights.";
 
 pub fn router(state: Arc<AppState>) -> axum::Router {
     let s1 = state.clone();
@@ -24,7 +27,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
     let s6 = state.clone();
     let s7 = state.clone();
     let s8 = state.clone();
-    let s9 = state;
+    let s9 = state.clone();
+    let s10 = state.clone();
+    let s11 = state;
     Server::new("Maps", INSTRUCTIONS)
         .tool(
             "regions",
@@ -164,6 +169,61 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             },
         )
         .tool(
+            "sea_check",
+            "Check a sea route leg by leg for a boat. Points are [lon, lat] or sea place names (marina, anchorage, harbour, light). Gives course (true and magnetic), distance in NM, time, least depth with its source, and warnings: land, shallow, hazards (rocks, wrecks), no depth data, coarse data. Status per leg: OK, WARN, DANGER.",
+            json!({"type": "object", "required": ["points", "draft_m"], "properties": {
+                "points": {"type": "array", "items": {}, "minItems": 2, "maxItems": crate::route::MAX_POINTS},
+                "draft_m": {"type": "number", "description": "Boat draft in metres."},
+                "profile": {"type": "string", "enum": ["beginner", "experienced", "custom"], "description": "Default margins: beginner 1.0 m under keel and hazards within 200 m; experienced 0.5 m and 50 m."},
+                "speed_kn": {"type": "number"}, "margin_m": {"type": "number"}, "hazard_m": {"type": "number"}}}),
+            true,
+            move |args| {
+                let s = s10.clone();
+                Box::pin(async move {
+                    let req: crate::SeaCheckRequest =
+                        serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+                    let r = s.sea_check(req).await.map_err(|e| e.to_string())?;
+                    Ok(sea_text(&r))
+                })
+            },
+        )
+        .tool(
+            "sea_places",
+            "Find sea places: marinas, anchorages, harbours, lights, buoys, rocks. By name (`query`, no diacritics needed) or near [lon, lat] (`near`, 10 km). Optional `kind`.",
+            json!({"type": "object", "properties": {
+                "query": {"type": "string"},
+                "near": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                "kind": {"type": "string", "enum": ["light", "buoy", "beacon", "harbour", "marina", "anchorage", "rock", "wreck", "obstruction", "shoal", "other"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20}}}),
+            true,
+            move |args| {
+                let s = s11.clone();
+                Box::pin(async move {
+                    let near = args["near"].as_array().and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]));
+                    let kind = match args.get("kind") {
+                        Some(k) if !k.is_null() => Some(serde_json::from_value(k.clone()).map_err(|e| format!("bad kind: {e}"))?),
+                        _ => None,
+                    };
+                    let limit = args["limit"].as_u64().unwrap_or(10).min(20) as usize;
+                    let hits = s
+                        .sea_places(args["query"].as_str(), near, kind, limit)
+                        .map_err(|e| e.to_string())?;
+                    if hits.is_empty() {
+                        return Ok("No sea place matches.".to_string());
+                    }
+                    Ok(hits
+                        .iter()
+                        .map(|o| {
+                            let kind = serde_json::to_value(o.kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                            let light = o.light.as_deref().map(|l| format!(", {l}")).unwrap_or_default();
+                            format!("{} ({kind}{light}) at [{:.4}, {:.4}]", o.name.as_deref().unwrap_or("unnamed"), o.lon, o.lat)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"))
+                })
+            },
+        )
+        .tool(
             "blockages",
             "List road blockages (places where roads cannot be used): id, label, radius, position.",
             json!({"type": "object", "properties": {}}),
@@ -223,6 +283,59 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             },
         )
         .router()
+}
+
+/// A sea check as short text: one line per leg, then its warnings.
+fn sea_text(r: &crate::SeaCheck) -> String {
+    use crate::sea::check::{Status, WarnKind};
+    let mut out = Vec::new();
+    for (i, l) in r.legs.iter().enumerate() {
+        let mins = l.time_min.round() as u64;
+        let least = match &l.least_depth {
+            Some((d, _, src)) => format!("least {d:.1} m ({src})"),
+            None => "least: no depth data".to_string(),
+        };
+        let status = match l.status {
+            Status::Ok => "OK",
+            Status::Warn => "WARN",
+            Status::Danger => "DANGER",
+        };
+        out.push(format!(
+            "{}→{} {:05.1}°T/{:05.1}°M {:.1} NM {}h{:02} {least} — {status}",
+            i + 1,
+            i + 2,
+            l.course_true,
+            l.course_mag,
+            l.dist_nm,
+            mins / 60,
+            mins % 60
+        ));
+        for w in l.warnings.iter().take(10) {
+            let what = match w.kind {
+                WarnKind::Land => "land (leg crosses the coastline)".to_string(),
+                WarnKind::Shallow => "shallow".to_string(),
+                WarnKind::Hazard(k) => format!(
+                    "{} {:.0} m off the leg",
+                    serde_json::to_value(k)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .unwrap_or_default(),
+                    w.dist_m
+                ),
+                WarnKind::NoData => "no depth data".to_string(),
+                WarnKind::Coarse => "coarse depth data".to_string(),
+            };
+            out.push(format!(
+                "  ! {what} at ({:.4}, {:.4}) — {}: {}",
+                w.lat, w.lon, w.source, w.accuracy
+            ));
+        }
+        if l.warnings.len() > 10 {
+            out.push(format!("  … {} more warnings", l.warnings.len() - 10));
+        }
+    }
+    out.push(format!("Sources: {}", r.sources.join("; ")));
+    out.join("\n")
 }
 
 /// `3 h 35 min`, `25 min`.

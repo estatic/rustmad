@@ -28,6 +28,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/resume", post(api_resume))
         .route("/api/route", post(api_route))
         .route("/api/places", get(api_places))
+        .route("/api/sea/check", post(api_sea_check))
+        .route("/api/sea/places", get(api_sea_places))
         .route("/api/people", get(api_people))
         .route("/api/route/report", post(api_report))
         .route("/api/route/sheet", post(api_sheet))
@@ -113,6 +115,62 @@ async fn api_route(
         Ok(r) => Json(route_json(&r)).into_response(),
         Err(e) => route_error(e),
     }
+}
+
+fn sea_error(e: crate::SeaError) -> Response {
+    let code = match e {
+        crate::SeaError::NotReady => StatusCode::CONFLICT,
+        crate::SeaError::Invalid(_) => StatusCode::BAD_REQUEST,
+    };
+    (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
+}
+
+async fn api_sea_check(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<crate::SeaCheckRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return MapsError::Invalid(e.body_text()).into_response(),
+    };
+    match s.sea_check(req).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => sea_error(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SeaPlacesQuery {
+    q: Option<String>,
+    /// `lon,lat`.
+    near: Option<String>,
+    kind: Option<crate::sea::SeaKind>,
+    limit: Option<usize>,
+}
+
+async fn api_sea_places(
+    State(s): State<Arc<AppState>>,
+    q: Result<axum::extract::Query<SeaPlacesQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let Ok(axum::extract::Query(q)) = q else {
+        return sea_error(crate::SeaError::Invalid("bad query".into()));
+    };
+    let near = match q.near.as_deref().map(parse_lonlat) {
+        None => None,
+        Some(Some(p)) => Some(p),
+        Some(None) => return sea_error(crate::SeaError::Invalid("near: give lon,lat".into())),
+    };
+    match s.sea_places(q.q.as_deref(), near, q.kind, q.limit.unwrap_or(10)) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => sea_error(e),
+    }
+}
+
+/// `"lon,lat"` → `[lon, lat]`.
+fn parse_lonlat(v: &str) -> Option<[f64; 2]> {
+    let (a, b) = v.split_once(',')?;
+    let p = [a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?];
+    ((-180.0..=180.0).contains(&p[0]) && (-90.0..=90.0).contains(&p[1])).then_some(p)
 }
 
 fn route_error(e: crate::route::RouteError) -> Response {
