@@ -456,7 +456,7 @@ function reviewTable(old, neu, changes) {
     [T.review_time, (a) => duration(Math.round(a.totals.time_min * 60))],
     [T.review_length, (a) => `${a.totals.length_km.toFixed(1)} km`],
     [T.review_people_km, (a) => a.totals.people_km.toFixed(1)],
-    [T.review_violations, (a) => String(a.totals.violations)],
+    [T.review_violations, (a) => `${(a.totals.violation_km || 0).toFixed(1)} km`],
     [T.review_chokepoints, (a) => String(sum(a.totals.chokepoints))],
     [T.review_towns, (a) => (a.towns || []).map((h) => h.name).join(", ") || "—"],
   ];

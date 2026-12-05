@@ -1097,6 +1097,21 @@ mod analyze {
     }
 
     #[test]
+    fn analyze_counts_violation_km() {
+        let a = people::town("2000")
+            .analyze(&[A, B], &strong_people())
+            .unwrap();
+        let km: f64 = a
+            .stretches
+            .iter()
+            .filter(|s| !s.violates.is_empty())
+            .map(|s| s.to_km - s.from_km)
+            .sum();
+        assert!(a.totals.violation_km > 0.0);
+        assert!((a.totals.violation_km - km).abs() < 1e-9);
+    }
+
+    #[test]
     fn analyze_without_people_setting_has_no_violations() {
         let a = people::town("2000")
             .analyze(&[A, B], &Settings::default())

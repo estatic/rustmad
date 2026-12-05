@@ -17,7 +17,7 @@ mod common;
 use common::fake_zeroclaw::{FakeZeroclaw, Reply};
 
 fn totals(violations: u32, people_km: f64, chokes: u32, time_min: f64) -> serde_json::Value {
-    json!({"totals": {"violations": violations, "people_km": people_km,
+    json!({"totals": {"violations": violations, "violation_km": violations as f64, "people_km": people_km,
         "chokepoints": {"bridge": chokes}, "time_min": time_min}})
 }
 
@@ -69,7 +69,8 @@ fn rpc(result: Value) -> ResponseTemplate {
 
 fn analysis(violations: u32, people_km: f64) -> Value {
     let a = json!({"totals": {"time_min": 10.0, "length_km": 5.0, "people_km": people_km,
-        "km_by_class": {"minor": 5.0}, "chokepoints": {}, "violations": violations},
+        "km_by_class": {"minor": 5.0}, "chokepoints": {}, "violations": violations,
+        "violation_km": violations as f64},
         "towns": [], "stretches": [], "chokepoints": []});
     json!({"content": [{"type": "text", "text": a.to_string()}], "isError": false})
 }
@@ -359,4 +360,28 @@ async fn review_rejects_bad_input() {
         assert_eq!(s, 400, "{b} {v}");
     }
     assert!(zc.seen().is_empty());
+}
+
+fn vk(violation_km: f64, violations: u32, people_km: f64) -> Value {
+    json!({"totals": {"violation_km": violation_km, "violations": violations,
+        "people_km": people_km, "chokepoints": {}, "time_min": 60.0}})
+}
+
+/// Live finding: a via point splits stretches, so their count rises even when the detour
+/// leaves people behind. Kilometres of violating stretches decide first.
+#[test]
+fn compare_by_violation_km_not_count() {
+    assert_eq!(
+        compare(&vk(10.0, 2, 9.0), &vk(8.0, 5, 9.5)),
+        Verdict::Better
+    );
+    assert_eq!(
+        compare(&vk(10.0, 2, 9.0), &vk(12.0, 1, 1.0)),
+        Verdict::NotBetter
+    );
+    assert_eq!(
+        compare(&vk(10.0, 2, 9.0), &vk(9.95, 9, 8.0)),
+        Verdict::Better,
+        "within 1 %: people-km decides"
+    );
 }

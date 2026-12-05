@@ -35,10 +35,24 @@ fn reviewer_has_no_tools() {
     assert!(names(&rp["auto_approve"]).is_empty());
     let excluded = names(&rp["excluded_tools"]);
     for tool in [
-        "library_search", "library_get", "library_near", "library_along", "library_list",
-        "library_ingest", "fetch_queue", "maps_regions", "maps_job", "maps_route",
-        "maps_route_report", "maps_route_alternatives", "maps_find_place", "maps_blockages",
-        "maps_sea_check", "maps_sea_places", "maps_block_add", "maps_block_remove",
+        "library_search",
+        "library_get",
+        "library_near",
+        "library_along",
+        "library_list",
+        "library_ingest",
+        "fetch_queue",
+        "maps_regions",
+        "maps_job",
+        "maps_route",
+        "maps_route_report",
+        "maps_route_alternatives",
+        "maps_find_place",
+        "maps_blockages",
+        "maps_sea_check",
+        "maps_sea_places",
+        "maps_block_add",
+        "maps_block_remove",
     ] {
         let full = format!("rustmad__{tool}");
         assert!(excluded.contains(&full), "{full} not excluded");
@@ -49,7 +63,13 @@ fn reviewer_has_no_tools() {
 #[test]
 fn reviewer_skill_states_the_choice_contract() {
     let s = std::fs::read_to_string(root().join("agent/skills/reviewer.md")).unwrap();
-    for needle in ["\"choice\"", "\"why\"", "null", "No numbers in `why`", "Do not call tools"] {
+    for needle in [
+        "\"choice\"",
+        "\"why\"",
+        "null",
+        "No numbers in `why`",
+        "Do not call tools",
+    ] {
         assert!(s.contains(needle), "skill lacks {needle:?}");
     }
 }

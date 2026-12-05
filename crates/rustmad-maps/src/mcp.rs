@@ -195,8 +195,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
                         .map(|(i, k)| {
                             let t = &k.analysis.totals;
                             format!(
-                                "{}. {}: {:.1} km, {:.0} min, people-km {:.1}, violations {}",
-                                i + 1, k.label, t.length_km, t.time_min, t.people_km, t.violations
+                                "{}. {}: {:.1} km, {:.0} min, people-km {:.1}, violations {:.1} km",
+                                i + 1, k.label, t.length_km, t.time_min, t.people_km, t.violation_km
                             )
                         })
                         .collect::<Vec<_>>()
@@ -495,11 +495,12 @@ pub fn analysis_text(a: &crate::route::Analysis) -> String {
         .map(|(k, n)| format!("{k} {n}"))
         .collect();
     let mut out = vec![format!(
-        "Route: {:.1} km, {:.0} min, people-km {:.1}, violations {}. Km by class: {}. Chokepoints: {}.",
+        "Route: {:.1} km, {:.0} min, people-km {:.1}, violations {} ({:.1} km). Km by class: {}. Chokepoints: {}.",
         t.length_km,
         t.time_min,
         t.people_km,
         t.violations,
+        t.violation_km,
         classes.join(", "),
         if chokes.is_empty() { "none".to_string() } else { chokes.join(", ") }
     )];

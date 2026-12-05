@@ -255,6 +255,8 @@ pub struct Totals {
     pub chokepoints: std::collections::BTreeMap<String, u32>,
     /// Stretches with a non-empty `violates`.
     pub violations: u32,
+    /// Kilometres of those stretches (stable when a via point splits a stretch).
+    pub violation_km: f64,
 }
 
 /// A town (2 000+) whose inner half-zone the route enters.
@@ -1040,6 +1042,11 @@ impl Router {
             km_by_class,
             chokepoints,
             violations: stretches.iter().filter(|s| !s.violates.is_empty()).count() as u32,
+            violation_km: stretches
+                .iter()
+                .filter(|s| !s.violates.is_empty())
+                .map(|s| s.to_km - s.from_km)
+                .sum(),
         };
         let analysis = Analysis {
             totals,

@@ -142,19 +142,20 @@ fn chokes(v: &Value) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Sort key of a route analysis: (violations, people-km, chokepoints, minutes).
+/// Sort key of a route analysis: (km breaking settings, people-km, chokepoints, minutes).
 pub fn rank_key(a: &Value) -> (f64, f64, f64, f64) {
     (
-        num(a, "violations"),
+        num(a, "violation_km"),
         num(a, "people_km"),
         chokes(a),
         num(a, "time_min").round(),
     )
 }
 
-/// Is `new` better than `old` (route analyses)? Fewer violations, then people-km lower by
-/// at least 1 %, then fewer chokepoints, then less time; the first criterion that differs
-/// decides; all equal → not better.
+/// Is `new` better than `old` (route analyses)? Fewer km breaking the settings, then fewer
+/// people-km (each by at least 1 %), then fewer chokepoints, then less time; the first
+/// criterion that differs decides; all equal → not better. Kilometres, not the count of
+/// stretches: a via point splits stretches and raises their count.
 pub fn compare(old: &Value, new: &Value) -> Verdict {
     let decide = |o: f64, n: f64| -> Option<Verdict> {
         if n < o {
@@ -165,17 +166,22 @@ pub fn compare(old: &Value, new: &Value) -> Verdict {
             None
         }
     };
-    if let Some(v) = decide(num(old, "violations"), num(new, "violations")) {
+    let by_share = |o: f64, n: f64| -> Option<Verdict> {
+        if n < o * (1.0 - PEOPLE_KM_MARGIN) {
+            Some(Verdict::Better)
+        } else if n > o * (1.0 + PEOPLE_KM_MARGIN) {
+            Some(Verdict::NotBetter)
+        } else {
+            None
+        }
+    };
+    if let Some(v) = by_share(num(old, "violation_km"), num(new, "violation_km")) {
         return v;
     }
-    let (op, np) = (num(old, "people_km"), num(new, "people_km"));
-    if np < op * (1.0 - PEOPLE_KM_MARGIN) {
-        return Verdict::Better;
+    // Within the margin a criterion does not decide.
+    if let Some(v) = by_share(num(old, "people_km"), num(new, "people_km")) {
+        return v;
     }
-    if np > op * (1.0 + PEOPLE_KM_MARGIN) {
-        return Verdict::NotBetter;
-    }
-    // Within the margin people-km does not decide.
     if let Some(v) = decide(chokes(old), chokes(new)) {
         return v;
     }
@@ -203,11 +209,11 @@ pub fn settings_lines(s: &Map<String, Value>) -> String {
 pub fn totals_line(a: &Value) -> String {
     let t = &a["totals"];
     format!(
-        "{:.1} km, {:.0} min, people-km {:.1}, settings broken {}, chokepoints {}",
+        "{:.1} km, {:.0} min, people-km {:.1}, km breaking settings {:.1}, chokepoints {}",
         t["length_km"].as_f64().unwrap_or(0.0),
         t["time_min"].as_f64().unwrap_or(0.0),
         t["people_km"].as_f64().unwrap_or(0.0),
-        t["violations"].as_u64().unwrap_or(0),
+        t["violation_km"].as_f64().unwrap_or(0.0),
         chokes(a)
     )
 }

@@ -263,3 +263,10 @@ builds and measures detour candidates; the LLM makes one choice.
   revision; the model may answer `null`. Next revision: `find_place` → a candidate.
 - Settings-only proposals (a stricter level) are dropped from this revision.
 - Review time target: ≤ 30 s (maps candidates + one LLM turn).
+
+### 10.5 "Better" by kilometres (2026-12-05, user's decision)
+
+Live run (Modlniczka): a via point splits stretches, so the count of violating stretches
+rose (90 → 91–98) even for a candidate with fewer people-km. The first criterion is now
+`totals.violation_km` (kilometres of violating stretches), then people-km, each lower by
+at least 1 %; then chokepoints, then time. The count stays in the analysis for display.
