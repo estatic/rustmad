@@ -64,6 +64,22 @@ fn light_text_sector_keys() {
     assert_eq!(light_text(&t).as_deref(), Some("Iso G 2s 5M"));
 }
 
+/// Real Split harbour light (OSM node 1377046604): a plain `reference` key next to the
+/// sector keys must not hide them.
+#[test]
+fn light_text_sector_keys_with_reference() {
+    let t = tags(&[
+        ("seamark:light:1:character", "Fl"),
+        ("seamark:light:1:colour", "red"),
+        ("seamark:light:1:height", "6"),
+        ("seamark:light:1:period", "2"),
+        ("seamark:light:1:range", "3"),
+        ("seamark:light:reference", "E 3351"),
+        ("seamark:type", "light_minor"),
+    ]);
+    assert_eq!(light_text(&t).as_deref(), Some("Fl R 2s 6m 3M"));
+}
+
 fn fixture() -> (Vec<Elem>, Vec<Elem>) {
     let ways = vec![
         way(100, &[10, 11, 12], &[("natural", "reef")]),

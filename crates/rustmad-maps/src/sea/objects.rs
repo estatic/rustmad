@@ -52,10 +52,12 @@ fn colour(c: &str) -> String {
 /// Light character text, e.g. "Fl(2) W 10s 15m 8M", from `seamark:light:*` (or, for a
 /// sector light, from `seamark:light:1:*`). Missing parts are left out.
 pub fn light_text(tags: &[(String, String)]) -> Option<String> {
-    let plain = tags.iter().any(|(k, _)| {
-        k.strip_prefix("seamark:light:")
-            .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()))
-    });
+    // Plain keys only when they carry the text: `seamark:light:reference` and the
+    // like sit beside the sector keys too.
+    const PARTS: [&str; 6] = ["character", "group", "colour", "period", "height", "range"];
+    let plain = PARTS
+        .iter()
+        .any(|p| get(tags, &format!("seamark:light:{p}")).is_some());
     let prefix = if plain {
         "seamark:light:"
     } else {
