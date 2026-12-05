@@ -19,107 +19,37 @@ fn names(v: &toml::Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// Spec §10: the reviewer only chooses among measured candidates — no tools, one turn.
 #[test]
-fn reviewer_agent_is_read_only() {
+fn reviewer_has_no_tools() {
     let t = template();
     let agent = &t["agents"]["reviewer"];
     assert_eq!(agent["risk_profile"].as_str(), Some("reviewer"));
-    let rp = &t["risk_profiles"]["reviewer"];
-    let allowed = names(&rp["allowed_tools"]);
-    let expected: BTreeSet<String> = [
-        "rustmad__maps_route_report",
-        "rustmad__maps_find_place",
-        "rustmad__maps_blockages",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    assert_eq!(allowed, expected);
-    assert_eq!(names(&rp["auto_approve"]), allowed);
-    for t in &allowed {
-        for bad in ["block_add", "block_remove", "ingest", "ops_"] {
-            assert!(!t.contains(bad), "{t}");
-        }
-    }
-    let excluded = names(&rp["excluded_tools"]);
-    for t in [
-        "rustmad__maps_route",
-        "rustmad__maps_block_add",
-        "rustmad__maps_block_remove",
-        "rustmad__library_ingest",
-    ] {
-        assert!(excluded.contains(t), "{t} not excluded");
-    }
-    assert!(names(&agent["skill_bundles"]).contains("review"));
-    assert!(t["skill_bundles"].get("review").is_some());
-}
-
-#[test]
-fn reviewer_skill_states_the_json_contract() {
-    let s = std::fs::read_to_string(root().join("agent/skills/reviewer.md")).unwrap();
-    for needle in [
-        "\"points\"",
-        "\"settings\"",
-        "\"why\"",
-        "[lon, lat]",
-        "maps_route_report",
-    ] {
-        assert!(s.contains(needle), "skill lacks {needle}");
-    }
-}
-
-#[test]
-fn reviewer_skill_states_safety_rules() {
-    let s = std::fs::read_to_string(root().join("agent/skills/reviewer.md")).unwrap();
-    for needle in [
-        "Keep every point of the user",
-        "Never set a level lower than the user's",
-        "No numbers in `why`",
-        "never place names",
-    ] {
-        assert!(s.contains(needle), "skill lacks {needle:?}");
-    }
-    assert!(
-        !s.contains("41 → 18"),
-        "the example must not teach numbers in why"
+    assert_eq!(agent["runtime_profile"].as_str(), Some("reviewer"));
+    assert_eq!(
+        t["runtime_profiles"]["reviewer"]["max_tool_iterations"].as_integer(),
+        Some(1)
     );
-}
-
-/// Live finding (2026-12-05): `allowed_tools` does not hide MCP tools; a visible tool that
-/// is not auto-approved stops the turn with an approval request. The reviewer must see
-/// only its own tools: every other tool of the public `/mcp` is excluded.
-#[test]
-fn reviewer_hides_every_other_public_tool() {
-    let t = template();
-    let excluded = names(&t["risk_profiles"]["reviewer"]["excluded_tools"]);
+    let rp = &t["risk_profiles"]["reviewer"];
+    assert!(names(&rp["allowed_tools"]).is_empty());
+    assert!(names(&rp["auto_approve"]).is_empty());
+    let excluded = names(&rp["excluded_tools"]);
     for tool in [
-        "library_search",
-        "library_get",
-        "library_near",
-        "library_along",
-        "library_list",
-        "library_ingest",
-        "fetch_queue",
-        "maps_regions",
-        "maps_job",
-        "maps_route",
-        "maps_sea_check",
-        "maps_sea_places",
+        "library_search", "library_get", "library_near", "library_along", "library_list",
+        "library_ingest", "fetch_queue", "maps_regions", "maps_job", "maps_route",
+        "maps_route_report", "maps_route_alternatives", "maps_find_place", "maps_blockages",
+        "maps_sea_check", "maps_sea_places", "maps_block_add", "maps_block_remove",
     ] {
         let full = format!("rustmad__{tool}");
         assert!(excluded.contains(&full), "{full} not excluded");
     }
+    assert!(names(&agent["skill_bundles"]).contains("review"));
 }
 
 #[test]
-fn reviewer_skill_limits_new_points() {
+fn reviewer_skill_states_the_choice_contract() {
     let s = std::fs::read_to_string(root().join("agent/skills/reviewer.md")).unwrap();
-    assert!(
-        s.contains("At most 3 new points"),
-        "skill lacks the point limit"
-    );
-    assert!(
-        s.contains("only when the wish names a place"),
-        "skill lacks the find_place rule"
-    );
+    for needle in ["\"choice\"", "\"why\"", "null", "No numbers in `why`", "Do not call tools"] {
+        assert!(s.contains(needle), "skill lacks {needle:?}");
+    }
 }

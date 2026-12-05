@@ -11,7 +11,7 @@ Russian version: [docs/ru/agent/README.md](../docs/ru/agent/README.md).
 - ZeroClaw → MCP `https://rustmad.home/mcp` (rustmad-core; needs `Authorization: Bearer <api_token>`).
 - ZeroClaw → LLM `http://10.10.0.143:11434` (Ollama, provider `ollama.home`).
 - Tools: `rustmad__library_search/get/list/ingest` (see `skills/library.md`).
-- Agents: `assistant` (public chat), `navigator` (chat switch "Navigator": routes and places, read only; `skills/navigator.md`), `operator` (`/ui/ops`; `skills/ops.md`), `reviewer` (the map's "Review with AI" button through `POST /maps/review`; read only; `skills/reviewer.md`; at most 12 tool calls by `runtime_profiles.reviewer`).
+- Agents: `assistant` (public chat), `navigator` (chat switch "Navigator": routes and places, read only; `skills/navigator.md`), `operator` (`/ui/ops`; `skills/ops.md`), `reviewer` (the map's "Review with AI" button through `POST /maps/review`; no tools: it chooses one of the detour candidates that maps measured; `skills/reviewer.md`; one turn by `runtime_profiles.reviewer`).
 
 ## Steps (in a FreeBSD jail)
 
