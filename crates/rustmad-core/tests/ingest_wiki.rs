@@ -72,6 +72,7 @@ fn embedder(url: &str) -> Embedder {
         base_url: url.into(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     Embedder::new(&cfg, "nomic-embed-text").with_retry(RetryPolicy {
         max_attempts: 1,

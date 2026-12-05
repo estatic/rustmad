@@ -75,6 +75,7 @@ async fn env_opts(
         base_url: embed.uri(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&cfg, "e").with_retry(RetryPolicy {
         max_attempts: 1,
@@ -445,6 +446,7 @@ async fn add_translation(e: &Env, book: &str) -> PathBuf {
         base_url: e._embed.uri(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let q = rustmad_core::store::Store::from(QdrantClient::new(&e._qdrant.uri()));
     let emb = Embedder::new(&cfg, "e");

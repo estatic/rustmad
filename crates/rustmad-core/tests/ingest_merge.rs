@@ -135,6 +135,7 @@ impl Env {
             base_url: self.embed.uri(),
             model: "llm".into(),
             api_key: None,
+            ..Default::default()
         };
         let e = Embedder::new(&cfg, "nomic-embed-text").with_retry(RetryPolicy {
             max_attempts: 1,
@@ -631,6 +632,7 @@ async fn slow_article_reads_do_not_block_the_runtime() {
         base_url: env.embed.uri(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let e = Embedder::new(&cfg, "nomic-embed-text");
     let o = IngestOptions {
@@ -670,6 +672,7 @@ async fn live_reimport_embeds_nothing_and_new_version_cleans_up() {
         base_url: std::env::var("RUSTMAD_TEST_EMBED_URL").unwrap(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let e = Embedder::new(&cfg, "nomic-embed-text");
     let name = format!("rustmad_test_merge_{}", std::process::id());

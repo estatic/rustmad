@@ -19,6 +19,7 @@ fn provider() -> ProviderCfg {
         base_url: "http://127.0.0.1:1".into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     }
 }
 

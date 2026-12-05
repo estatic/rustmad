@@ -97,6 +97,7 @@ async fn spawn_full(ops_token: Option<&str>, curate: Option<(&str, &str)>) -> Ap
         base_url: embed.uri(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&cfg, "e").with_retry(RetryPolicy {
         max_attempts: 1,
@@ -128,6 +129,7 @@ async fn spawn_full(ops_token: Option<&str>, curate: Option<(&str, &str)>) -> Ap
                 base_url: llm.into(),
                 model: "qwen3:8b".into(),
                 api_key: None,
+                ..Default::default()
             };
             state
                 .with_curator(Arc::new(Curator::new(

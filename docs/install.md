@@ -31,7 +31,7 @@ Re-running the installer keeps the tokens in `rustmad.toml`.
 | Ollama | LLM for answers, embeddings for search | <https://ollama.com>, then `ollama pull qwen3:8b` and `ollama pull nomic-embed-text` |
 | Git | fetches the source | system package |
 
-Any OpenAI-compatible server (llama.cpp server, LM Studio, a hosted API) works instead of Ollama: give its URL with `--provider-url`. The embedding model must stay the same after indexing (its vector size is fixed in the index).
+Any OpenAI-compatible server (llama.cpp server, LM Studio, a hosted API) works instead of Ollama: give its URL with `--provider-url`. The embedding model must stay the same after indexing (its vector size is fixed in the index). To keep embeddings on Ollama and send chat calls (curation, translation, web summaries) to llama.cpp, set `chat_base_url` in `[provider]` of `rustmad.toml`.
 
 ## Mode 1 — Docker Compose (Linux, macOS, Windows)
 

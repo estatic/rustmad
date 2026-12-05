@@ -25,6 +25,7 @@ fn provider(url: &str) -> ProviderCfg {
         base_url: url.into(),
         model: "m".into(),
         api_key: None,
+        ..Default::default()
     }
 }
 

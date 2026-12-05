@@ -29,6 +29,10 @@ zeroclaw_agent = "assistant"
 base_url = "http://localhost:11434"
 model = "qwen3:8b"
 # api_key = "sk-..."   # not needed for local providers
+# Separate server for chat calls (curation, translation, web summaries), e.g. llama.cpp.
+# Embeddings stay on base_url. api_key is never sent there; use chat_api_key.
+# chat_base_url = "http://localhost:8080"
+# chat_api_key = "sk-..."
 
 # Application language: en (default), ru, pl, de. See docs/i18n.md.
 # [ui]

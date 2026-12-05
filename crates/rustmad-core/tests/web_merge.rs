@@ -158,6 +158,7 @@ async fn env(also_from: Value) -> Env {
         base_url: embed.uri(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&provider, "nomic-embed-text").with_retry(RetryPolicy {
         max_attempts: 1,

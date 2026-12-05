@@ -86,6 +86,7 @@ fn curator(llm: &MockServer, wiki: &MockServer, manifest: &std::path::Path) -> C
         base_url: llm.uri(),
         model: "qwen3:8b".into(),
         api_key: None,
+        ..Default::default()
     };
     Curator::new(&provider, &wiki.uri(), manifest.to_path_buf())
 }

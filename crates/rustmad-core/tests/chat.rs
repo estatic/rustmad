@@ -20,6 +20,7 @@ fn base_state() -> AppState {
         base_url: "http://127.0.0.1:1".into(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let search = SearchService::new(
         QdrantClient::new("http://127.0.0.1:1"),
@@ -297,6 +298,7 @@ async fn chat_returns_sources_from_own_search_with_reader_links() {
         base_url: embed.uri(),
         model: "llm".into(),
         api_key: None,
+        ..Default::default()
     };
     let embedder = Embedder::new(&cfg, "nomic-embed-text").with_retry(RetryPolicy {
         max_attempts: 1,
