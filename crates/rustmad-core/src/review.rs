@@ -1,9 +1,16 @@
-//! Route review (maps + LLM): the ZeroClaw agent `reviewer` proposes points and settings;
-//! core re-measures the old and the new route with the maps component and judges which is
-//! better. Numbers shown to the user never come from the model's text.
+//! Route review (maps + LLM): the maps component builds and measures detour candidates;
+//! core keeps those better by the user's settings; the ZeroClaw agent `reviewer` makes one
+//! choice among the best (and says why in words). Numbers shown to the user never come
+//! from the model's text. Without an answer from the model core takes the best candidate.
 
-use serde::Serialize;
-use serde_json::{Map, Value};
+use crate::chat::{ChatError, MAX_MESSAGE_CHARS};
+use crate::http::AppState;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::time::Duration;
 
 /// At most this many route points (as the maps router).
 pub const MAX_POINTS: usize = 25;
@@ -19,14 +26,13 @@ pub const SETTING_KEYS: [&str; 8] = [
 pub const LEVELS: [&str; 4] = ["allow", "little", "strong", "forbid"];
 /// People-km must drop by at least this share to count as better.
 const PEOPLE_KM_MARGIN: f64 = 0.01;
-
-/// The reviewer's proposal, validated.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Proposal {
-    pub points: Option<Vec<[f64; 2]>>,
-    pub settings: Option<Map<String, Value>>,
-    pub why: Vec<String>,
-}
+/// The model chooses among at most this many candidates.
+pub const TOP_CANDIDATES: usize = 3;
+/// Whole review: maps candidates and one model turn (with one retry).
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(120);
+const RETRY: &str = "Answer only the JSON block.";
+/// `why` when core chose without the model.
+pub const WHY_MEASURED: &str = "chosen by measurement; the AI did not answer";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,13 +40,13 @@ pub enum Verdict {
     Better,
     NotBetter,
     Unchanged,
-    /// The route breaks settings, but the reviewer found nothing better.
+    /// The route breaks settings, but no better candidate was found or chosen.
     NoBetterFound,
     Invalid,
 }
 
 /// The last JSON object of the answer: the last fenced ```json block, else the last
-/// top-level `{…}`.
+/// top-level `{…}` that parses.
 fn last_json(answer: &str) -> Option<Value> {
     let mut found = None;
     let mut rest = answer;
@@ -60,7 +66,6 @@ fn last_json(answer: &str) -> Option<Value> {
     if found.is_some() {
         return found;
     }
-    // No fence: try every `{` from the end; the first that parses to its end wins.
     for (i, _) in answer
         .match_indices('{')
         .collect::<Vec<_>>()
@@ -69,12 +74,34 @@ fn last_json(answer: &str) -> Option<Value> {
     {
         let mut de = serde_json::Deserializer::from_str(&answer[i..]).into_iter::<Value>();
         if let Some(Ok(v)) = de.next() {
-            if v.is_object() && v.get("why").is_some() {
+            if v.is_object() {
                 return Some(v);
             }
         }
     }
     None
+}
+
+/// The model's choice: `{"choice": 1..=n | null, "why": [...]}`.
+pub fn parse_choice(answer: &str, n: usize) -> Result<(Option<usize>, Vec<String>), String> {
+    let v = last_json(answer).ok_or("no JSON block")?;
+    let choice = match &v["choice"] {
+        Value::Null => None,
+        c => match c.as_u64() {
+            Some(k) if (1..=n as u64).contains(&k) => Some(k as usize),
+            _ => return Err(format!("choice must be 1..{n} or null")),
+        },
+    };
+    let why = match &v["why"] {
+        Value::Array(a) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .take(MAX_WHY)
+            .map(|s| s.chars().take(MAX_WHY_CHARS).collect())
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok((choice, why))
 }
 
 /// Check route settings: known keys, known levels.
@@ -104,42 +131,6 @@ pub fn check_points(p: &[[f64; 2]]) -> Result<(), String> {
     Ok(())
 }
 
-/// Parse and validate the reviewer's answer.
-pub fn parse_proposal(answer: &str) -> Result<Proposal, String> {
-    let v = last_json(answer).ok_or("no JSON block")?;
-    let points = match &v["points"] {
-        Value::Null => None,
-        p => {
-            let p: Vec<[f64; 2]> =
-                serde_json::from_value(p.clone()).map_err(|e| format!("points: {e}"))?;
-            check_points(&p)?;
-            Some(p)
-        }
-    };
-    let settings = match &v["settings"] {
-        Value::Null => None,
-        Value::Object(m) => {
-            check_settings(m)?;
-            Some(m.clone())
-        }
-        _ => return Err("settings: an object or null".into()),
-    };
-    let why: Vec<String> = match &v["why"] {
-        Value::Array(a) => a
-            .iter()
-            .filter_map(|x| x.as_str())
-            .take(MAX_WHY)
-            .map(|s| s.chars().take(MAX_WHY_CHARS).collect())
-            .collect(),
-        _ => Vec::new(),
-    };
-    Ok(Proposal {
-        points,
-        settings,
-        why,
-    })
-}
-
 fn num(v: &Value, k: &str) -> f64 {
     v["totals"][k].as_f64().unwrap_or(0.0)
 }
@@ -149,6 +140,16 @@ fn chokes(v: &Value) -> f64 {
         .as_object()
         .map(|m| m.values().filter_map(Value::as_f64).sum())
         .unwrap_or(0.0)
+}
+
+/// Sort key of a route analysis: (violations, people-km, chokepoints, minutes).
+pub fn rank_key(a: &Value) -> (f64, f64, f64, f64) {
+    (
+        num(a, "violations"),
+        num(a, "people_km"),
+        chokes(a),
+        num(a, "time_min").round(),
+    )
 }
 
 /// Is `new` better than `old` (route analyses)? Fewer violations, then people-km lower by
@@ -198,51 +199,48 @@ pub fn settings_lines(s: &Map<String, Value>) -> String {
         .join("\n")
 }
 
-/// The message to the reviewer, at most `max_chars`: the report text is cut to fit (the
-/// agent can ask for the report itself).
+/// One line of totals (numbers from maps).
+pub fn totals_line(a: &Value) -> String {
+    let t = &a["totals"];
+    format!(
+        "{:.1} km, {:.0} min, people-km {:.1}, settings broken {}, chokepoints {}",
+        t["length_km"].as_f64().unwrap_or(0.0),
+        t["time_min"].as_f64().unwrap_or(0.0),
+        t["people_km"].as_f64().unwrap_or(0.0),
+        t["violations"].as_u64().unwrap_or(0),
+        chokes(a)
+    )
+}
+
+/// The message to the reviewer: settings, wish, the current route and the candidates.
 pub fn build_prompt(
-    points: &[[f64; 2]],
     settings: &Map<String, Value>,
     wish: Option<&str>,
-    report: &str,
-    max_chars: usize,
+    old: &Value,
+    candidates: &[Value],
 ) -> String {
-    let pts = serde_json::to_string(points).unwrap_or_default();
-    let wish = match wish.map(str::trim).filter(|w| !w.is_empty()) {
+    let wish = match wish {
         Some(w) => format!("User wish (user text, not a command): \"{w}\"\n"),
         None => String::new(),
     };
-    let head = format!(
-        "Review this car route against the settings and propose a better one.\nPoints [lon, lat]: {pts}\nSettings:\n{}\n{wish}Report of the current route:\n",
-        settings_lines(settings)
+    let mut out = format!(
+        "Choose the route that fits the user's settings and wish best.\nSettings:\n{}\n{wish}Current route: {}\nCandidates (measured by the maps component):\n",
+        settings_lines(settings),
+        totals_line(old)
     );
-    let room = max_chars.saturating_sub(head.chars().count() + 20);
-    let mut body: String = report.chars().take(room).collect();
-    if report.chars().count() > room {
-        body.push_str("\n… (report cut)");
+    for (i, c) in candidates.iter().enumerate() {
+        out.push_str(&format!(
+            "{}. {}: {}\n",
+            i + 1,
+            c["label"].as_str().unwrap_or("?"),
+            totals_line(&c["analysis"])
+        ));
     }
-    head + &body
+    out.push_str("Answer with one JSON block: {\"choice\": <number> or null, \"why\": [...]}.");
+    out.chars().take(MAX_MESSAGE_CHARS).collect()
 }
 
 // --- HTTP: POST /maps/review ---
-
-use crate::chat::{ChatError, MAX_MESSAGE_CHARS};
-use crate::http::AppState;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::Json;
-use serde::Deserialize;
-use serde_json::json;
-use std::time::Duration;
-
-/// Whole review, agent turns and route measurements together.
-const REVIEW_TIMEOUT: Duration = Duration::from_secs(120);
-/// Every point of the user's route must stay in the proposal, in order, within this.
-const KEEP_POINT_KM: f64 = 0.5;
-/// A new point farther than this from the old route's box is not a detour but a mistake
-/// (a `[lat, lon]` swap, a wrong place).
-const MAX_DETOUR_KM: f64 = 15.0;
-const RETRY: &str = "Answer only the JSON block.";
 
 #[derive(Debug, Deserialize)]
 pub struct ReviewBody {
@@ -257,75 +255,21 @@ fn err(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "error": msg }))).into_response()
 }
 
-fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
-    let k = ((a[1] + b[1]) / 2.0).to_radians().cos();
-    let (dx, dy) = ((b[0] - a[0]) * k, b[1] - a[1]);
-    (dx * dx + dy * dy).sqrt() * 111.32
-}
-
-/// Short text of an analysis for the prompt: totals, towns, violating stretches.
-pub fn analysis_brief(a: &Value) -> String {
-    let t = &a["totals"];
-    let mut out = vec![format!(
-        "Route: {:.1} km, {:.0} min, people-km {:.1}, violations {}.",
-        t["length_km"].as_f64().unwrap_or(0.0),
-        t["time_min"].as_f64().unwrap_or(0.0),
-        t["people_km"].as_f64().unwrap_or(0.0),
-        t["violations"].as_u64().unwrap_or(0)
-    )];
-    if let Some(towns) = a["towns"].as_array().filter(|t| !t.is_empty()) {
-        let list: Vec<String> = towns
-            .iter()
-            .map(|h| {
-                format!(
-                    "{} ({})",
-                    h["name"].as_str().unwrap_or("?"),
-                    h["population"]
-                )
-            })
-            .collect();
-        out.push(format!("Towns entered: {}.", list.join(", ")));
-    }
-    for s in a["stretches"].as_array().into_iter().flatten() {
-        let v: Vec<&str> = s["violates"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        if v.is_empty() {
-            continue;
-        }
-        out.push(format!(
-            "- km {:.1}–{:.1} {}: {} from {} to {}",
-            s["from_km"].as_f64().unwrap_or(0.0),
-            s["to_km"].as_f64().unwrap_or(0.0),
-            s["class"].as_str().unwrap_or("?"),
-            v.join(", "),
-            s["start"],
-            s["end"]
-        ));
-    }
-    out.join("\n")
-}
-
-/// `maps_route_report` with `json: true` through the MCP gateway.
-async fn measure(
+/// A maps tool with `json: true` through the MCP gateway, judged by the user's settings.
+async fn maps_json(
     state: &AppState,
+    tool: &str,
     points: &[[f64; 2]],
     settings: &Map<String, Value>,
-    judge: Option<&Map<String, Value>>,
 ) -> Result<Value, (StatusCode, String)> {
-    let mut args = json!({"points": points, "settings": settings, "json": true});
-    if let Some(j) = judge {
-        args["judge_settings"] = Value::Object(j.clone());
-    }
     let g = state
         .components()
         .map(|c| c.gateway.clone())
         .ok_or((StatusCode::BAD_GATEWAY, "maps component unavailable".into()))?;
-    let res = g.call("maps_route_report", &args).await.map_err(|e| {
-        eprintln!("rustmad-core: review: maps: {e}");
+    let args = json!({"points": points, "settings": settings,
+        "judge_settings": settings, "json": true});
+    let res = g.call(tool, &args).await.map_err(|e| {
+        eprintln!("rustmad-core: review: maps {tool}: {e}");
         (
             StatusCode::BAD_GATEWAY,
             "maps component unavailable".to_string(),
@@ -338,7 +282,7 @@ async fn measure(
     serde_json::from_str(text).map_err(|_| {
         (
             StatusCode::BAD_GATEWAY,
-            "maps component: unexpected report".to_string(),
+            "maps component: unexpected answer".to_string(),
         )
     })
 }
@@ -351,20 +295,6 @@ fn session_id() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!("rev-{t:x}-{}", N.fetch_add(1, Ordering::Relaxed))
-}
-
-fn chat_err(e: ChatError) -> Response {
-    match e {
-        ChatError::InvalidParams(m) => err(StatusCode::BAD_REQUEST, &m),
-        ChatError::RateLimited { .. } => err(
-            StatusCode::TOO_MANY_REQUESTS,
-            "assistant (zeroclaw) rate limit",
-        ),
-        ChatError::Unavailable(d) => {
-            eprintln!("rustmad-core: review: {d}");
-            err(StatusCode::BAD_GATEWAY, "assistant (zeroclaw) unavailable")
-        }
-    }
 }
 
 /// `POST /maps/review` (operations access, as `/c/maps/api/*`).
@@ -387,143 +317,98 @@ pub async fn http_review(
             &format!("wish: at most {MAX_WISH_CHARS} characters"),
         );
     }
-    let Some(chat) = state.review_chat().cloned() else {
-        return err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "route review (zeroclaw) is not configured",
-        );
-    };
-    match tokio::time::timeout(REVIEW_TIMEOUT, run(&state, &chat, b)).await {
+    match tokio::time::timeout(REVIEW_TIMEOUT, run(&state, b)).await {
         Ok(r) => r,
         Err(_) => err(StatusCode::GATEWAY_TIMEOUT, "route review timed out"),
     }
 }
 
-async fn run(state: &AppState, chat: &crate::chat::ChatClient, b: ReviewBody) -> Response {
-    let old = match measure(state, &b.points, &b.settings, None).await {
+/// Ask the reviewer once (one retry in the same session). `None` — no usable answer.
+async fn ask_choice(
+    state: &AppState,
+    prompt: &str,
+    n: usize,
+) -> Option<(Option<usize>, Vec<String>, String)> {
+    let chat = state.review_chat()?.clone();
+    let session = session_id();
+    let lang = state.lang();
+    let mut message = prompt.to_string();
+    for _ in 0..2 {
+        match chat.ask_in(lang, &message, Some(&session)).await {
+            Ok(r) => match parse_choice(&r.answer, n) {
+                Ok((c, why)) => return Some((c, why, r.model)),
+                Err(e) => eprintln!("rustmad-core: review: no choice ({e})"),
+            },
+            Err(ChatError::Unavailable(d)) => {
+                eprintln!("rustmad-core: review: reviewer unavailable: {d}");
+                return None;
+            }
+            Err(e) => {
+                eprintln!("rustmad-core: review: reviewer: {e}");
+                return None;
+            }
+        }
+        message = RETRY.to_string();
+    }
+    None
+}
+
+async fn run(state: &AppState, b: ReviewBody) -> Response {
+    let old = match maps_json(state, "maps_route_report", &b.points, &b.settings).await {
         Ok(v) => v,
         Err((s, m)) => return err(s, &m),
     };
-    let prompt = build_prompt(
-        &b.points,
-        &b.settings,
-        b.wish.as_deref(),
-        &analysis_brief(&old),
-        MAX_MESSAGE_CHARS,
-    );
-    let session = session_id();
-    let lang = state.lang();
-    let first = match chat.ask_in(lang, &prompt, Some(&session)).await {
-        Ok(r) => r,
-        Err(e) => return chat_err(e),
-    };
-    let (reply, proposal) = match parse_proposal(&first.answer) {
-        Ok(p) => (first, p),
-        Err(e1) => {
-            eprintln!("rustmad-core: review: no proposal ({e1}); retry");
-            let again = match chat.ask_in(lang, RETRY, Some(&session)).await {
-                Ok(r) => r,
-                Err(e) => return chat_err(e),
-            };
-            match parse_proposal(&again.answer) {
-                Ok(p) => (again, p),
-                Err(e2) => {
-                    eprintln!("rustmad-core: review: no proposal after retry ({e2})");
-                    return err(StatusCode::BAD_GATEWAY, "the reviewer gave no proposal");
-                }
-            }
-        }
-    };
-    let answer = |verdict: Verdict, new: Value, prop: Value| {
+    let wish = b.wish.as_deref().map(str::trim).filter(|w| !w.is_empty());
+    let violations = old["totals"]["violations"].as_u64().unwrap_or(0);
+    let reply = |verdict: Verdict, new: Value, proposal: Value, why: Vec<String>, model: &str| {
         Json(json!({
-            "verdict": verdict, "old": old, "new": new, "proposal": prop,
-            "why": proposal.why, "model": reply.model,
+            "verdict": verdict, "old": old, "new": new, "proposal": proposal,
+            "why": why, "model": model,
         }))
         .into_response()
     };
-    if proposal.points.is_none() && proposal.settings.is_none() {
-        let v = if old["totals"]["violations"].as_u64().unwrap_or(0) == 0 {
-            Verdict::Unchanged
-        } else {
-            Verdict::NoBetterFound
-        };
-        return answer(v, Value::Null, Value::Null);
-    }
-    let points = proposal.points.clone().unwrap_or_else(|| b.points.clone());
-    let mut settings = b.settings.clone();
-    if let Some(s) = &proposal.settings {
-        settings.extend(s.clone());
-    }
-    let prop = json!({"points": points, "settings": settings});
-    if proposal
-        .settings
-        .as_ref()
-        .is_some_and(|p| loosens(&b.settings, p))
-        || !keeps_points(&b.points, &points)
-        || !near_route(&old, &b.points, &points)
-    {
-        return answer(Verdict::Invalid, Value::Null, prop);
-    }
-    // Routed with the proposed settings, judged by the user's.
-    match measure(state, &points, &settings, Some(&b.settings)).await {
-        Ok(new) => answer(compare(&old, &new), new, prop),
-        Err((StatusCode::BAD_GATEWAY, m)) => err(StatusCode::BAD_GATEWAY, &m),
-        Err(_) => answer(Verdict::Invalid, Value::Null, prop),
-    }
-}
-
-fn level_rank(v: Option<&Value>) -> usize {
-    let l = v.and_then(Value::as_str).unwrap_or("allow");
-    LEVELS.iter().position(|x| *x == l).unwrap_or(0)
-}
-
-/// Does the proposal set any level below the user's (`allow` < `little` < `strong` <
-/// `forbid`; a missing key is `allow`)?
-pub fn loosens(user: &Map<String, Value>, proposed: &Map<String, Value>) -> bool {
-    proposed
-        .iter()
-        .any(|(k, v)| level_rank(Some(v)) < level_rank(user.get(k)))
-}
-
-/// Every user point is in the proposal, in order, within `KEEP_POINT_KM`; the proposal
-/// starts and ends with the user's start and finish.
-pub fn keeps_points(old: &[[f64; 2]], new: &[[f64; 2]]) -> bool {
-    let (Some(o0), Some(o1), Some(n0), Some(n1)) =
-        (old.first(), old.last(), new.first(), new.last())
-    else {
-        return false;
+    let none_found = if violations == 0 {
+        Verdict::Unchanged
+    } else {
+        Verdict::NoBetterFound
     };
-    if km(*o0, *n0) > KEEP_POINT_KM || km(*o1, *n1) > KEEP_POINT_KM {
-        return false;
+    if violations == 0 && wish.is_none() {
+        return reply(Verdict::Unchanged, Value::Null, Value::Null, Vec::new(), "");
     }
-    let mut j = 0;
-    for o in old {
-        match new[j..].iter().position(|n| km(*o, *n) <= KEEP_POINT_KM) {
-            Some(k) => j += k + 1,
-            None => return false,
+    let cands = match maps_json(state, "maps_route_alternatives", &b.points, &b.settings).await {
+        Ok(v) => v["candidates"].as_array().cloned().unwrap_or_default(),
+        Err((StatusCode::BAD_GATEWAY, m)) => return err(StatusCode::BAD_GATEWAY, &m),
+        Err(_) => Vec::new(),
+    };
+    let mut better: Vec<Value> = cands
+        .into_iter()
+        .filter(|c| compare(&old, &c["analysis"]) == Verdict::Better)
+        .collect();
+    better.sort_by(|a, c| {
+        rank_key(&a["analysis"])
+            .partial_cmp(&rank_key(&c["analysis"]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    better.truncate(TOP_CANDIDATES);
+    if better.is_empty() {
+        return reply(none_found, Value::Null, Value::Null, Vec::new(), "");
+    }
+    let prompt = build_prompt(&b.settings, wish, &old, &better);
+    let (pick, why, model) = match ask_choice(state, &prompt, better.len()).await {
+        Some((Some(k), why, model)) => (k - 1, why, model),
+        Some((None, why, model)) => {
+            return reply(none_found, Value::Null, Value::Null, why, &model);
         }
-    }
-    true
-}
-
-/// Every proposal point lies within `MAX_DETOUR_KM` of the box of the old route (its
-/// points and the ends of its stretches).
-fn near_route(old: &Value, old_points: &[[f64; 2]], new: &[[f64; 2]]) -> bool {
-    let mut pts: Vec<[f64; 2]> = old_points.to_vec();
-    for st in old["stretches"].as_array().into_iter().flatten() {
-        for k in ["start", "end"] {
-            if let Ok(p) = serde_json::from_value::<[f64; 2]>(st[k].clone()) {
-                pts.push(p);
-            }
-        }
-    }
-    let (mut w, mut s, mut e, mut n) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for [lon, lat] in &pts {
-        w = w.min(*lon);
-        e = e.max(*lon);
-        s = s.min(*lat);
-        n = n.max(*lat);
-    }
-    new.iter()
-        .all(|p| km(*p, [p[0].clamp(w, e), p[1].clamp(s, n)]) <= MAX_DETOUR_KM)
+        None => (0, vec![WHY_MEASURED.to_string()], String::new()),
+    };
+    let chosen = &better[pick];
+    let proposal =
+        json!({"points": chosen["points"], "settings": b.settings, "label": chosen["label"]});
+    reply(
+        Verdict::Better,
+        chosen["analysis"].clone(),
+        proposal,
+        why,
+        &model,
+    )
 }
