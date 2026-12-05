@@ -637,3 +637,19 @@ async fn route_report_text_and_json() {
         serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert!(j["totals"]["length_km"].as_f64().unwrap() > 0.0, "{j}");
 }
+
+#[tokio::test]
+async fn route_report_judge_settings_parsed() {
+    let s = serve(false).await;
+    with_router(&s);
+    let call = |judge: Value| {
+        json!({"name": "route_report", "arguments": {"points": [[15.0, 45.0], [15.02, 45.0]],
+            "judge_settings": judge, "json": true}})
+    };
+    let bad = s
+        .mcp("tools/call", call(json!({"motorway": "bogus"})))
+        .await;
+    assert_eq!(bad["result"]["isError"], json!(true), "{bad}");
+    let ok = s.mcp("tools/call", call(json!({"people": "strong"}))).await;
+    assert_eq!(ok["result"]["isError"], json!(false), "{ok}");
+}

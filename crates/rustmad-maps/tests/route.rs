@@ -1024,6 +1024,15 @@ mod analyze {
     }
 
     #[test]
+    fn analysis_judged_by_other_settings() {
+        // Routed with people allowed, judged by the user's "people strong".
+        let (_, a) = people::town("2000")
+            .report_and_analysis_judged(&[A, B], &Settings::default(), &strong_people())
+            .unwrap();
+        assert!(a.totals.violations > 0, "{:?}", a.stretches);
+    }
+
+    #[test]
     fn analyze_without_people_setting_has_no_violations() {
         let a = people::town("2000")
             .analyze(&[A, B], &Settings::default())

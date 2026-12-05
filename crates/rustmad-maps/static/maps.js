@@ -435,7 +435,14 @@ function reviewClear() {
   $("maps-review-status").textContent = "";
 }
 
-function reviewTable(old, neu) {
+// Settings the proposal changes: "people: strong → forbid".
+function settingsDiff(cur, prop) {
+  return Object.keys(prop || {})
+    .filter((k) => (cur[k] || "allow") !== prop[k])
+    .map((k) => `${k}: ${cur[k] || "allow"} → ${prop[k]}`);
+}
+
+function reviewTable(old, neu, changes) {
   const t = document.createElement("table");
   t.className = "maps-review-table";
   const head = t.insertRow();
@@ -459,6 +466,12 @@ function reviewTable(old, neu) {
     r.insertCell().textContent = f(old);
     r.insertCell().textContent = neu ? f(neu) : "—";
   });
+  if (changes && changes.length) {
+    const r = t.insertRow();
+    r.insertCell().textContent = T.review_settings;
+    r.insertCell().textContent = "";
+    r.insertCell().textContent = changes.join("; ");
+  }
   return t;
 }
 
@@ -507,8 +520,13 @@ async function review() {
   }
   status.textContent = T["review_" + v.verdict] || v.verdict;
   const box = $("maps-review-result");
-  box.appendChild(reviewTable(v.old, v.new));
+  const changes = v.proposal && v.new ? settingsDiff(settings(), v.proposal.settings) : [];
+  box.appendChild(reviewTable(v.old, v.new, changes));
   if (v.why && v.why.length) {
+    const h = document.createElement("p");
+    h.className = "maps-hint";
+    h.textContent = T.review_notes;
+    box.appendChild(h);
     const ul = document.createElement("ul");
     v.why.forEach((w) => {
       const li = document.createElement("li");

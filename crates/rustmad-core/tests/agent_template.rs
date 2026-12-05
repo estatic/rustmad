@@ -67,3 +67,20 @@ fn reviewer_skill_states_the_json_contract() {
         assert!(s.contains(needle), "skill lacks {needle}");
     }
 }
+
+#[test]
+fn reviewer_skill_states_safety_rules() {
+    let s = std::fs::read_to_string(root().join("agent/skills/reviewer.md")).unwrap();
+    for needle in [
+        "Keep every point of the user",
+        "Never set a level lower than the user's",
+        "No numbers in `why`",
+        "never place names",
+    ] {
+        assert!(s.contains(needle), "skill lacks {needle:?}");
+    }
+    assert!(
+        !s.contains("41 → 18"),
+        "the example must not teach numbers in why"
+    );
+}

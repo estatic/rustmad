@@ -4,6 +4,18 @@
 
 use crate::config::ProviderCfg;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+/// Every call to the ZeroClaw config API: Operations and the services list must not hang.
+const ZEROCLAW_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn net_err(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        "timeout".into()
+    } else {
+        e.without_url().to_string()
+    }
+}
 
 pub struct Llm {
     inner: RwLock<(String, Arc<ProviderCfg>)>,
@@ -55,15 +67,14 @@ pub async fn switch_zeroclaw(
     };
     let read = || async {
         let r = auth(http.get(format!("{base}/api/config")))
+            .timeout(ZEROCLAW_TIMEOUT)
             .send()
             .await
-            .map_err(|e| e.without_url().to_string())?;
+            .map_err(net_err)?;
         if !r.status().is_success() {
             return Err(format!("HTTP {}", r.status().as_u16()));
         }
-        r.json::<serde_json::Value>()
-            .await
-            .map_err(|e| e.without_url().to_string())
+        r.json::<serde_json::Value>().await.map_err(net_err)
     };
     let cfg = read().await?;
     let mut present: Vec<&String> = agents
@@ -85,9 +96,10 @@ pub async fn switch_zeroclaw(
     let r = auth(http.patch(format!("{base}/api/config")))
         .header("Content-Type", "application/json-patch+json")
         .body(serde_json::Value::from(ops).to_string())
+        .timeout(ZEROCLAW_TIMEOUT)
         .send()
         .await
-        .map_err(|e| e.without_url().to_string())?;
+        .map_err(net_err)?;
     if !r.status().is_success() {
         return Err(format!("HTTP {}", r.status().as_u16()));
     }
@@ -107,15 +119,17 @@ pub async fn zeroclaw_providers(
     token: Option<&str>,
     agents: &[String],
 ) -> Result<Vec<(String, String)>, String> {
-    let mut r = http.get(format!("{}/api/config", url.trim_end_matches('/')));
+    let mut r = http
+        .get(format!("{}/api/config", url.trim_end_matches('/')))
+        .timeout(ZEROCLAW_TIMEOUT);
     if let Some(t) = token {
         r = r.bearer_auth(t);
     }
-    let r = r.send().await.map_err(|e| e.without_url().to_string())?;
+    let r = r.send().await.map_err(net_err)?;
     if !r.status().is_success() {
         return Err(format!("HTTP {}", r.status().as_u16()));
     }
-    let v: serde_json::Value = r.json().await.map_err(|e| e.without_url().to_string())?;
+    let v: serde_json::Value = r.json().await.map_err(net_err)?;
     Ok(agents
         .iter()
         .filter_map(|a| {

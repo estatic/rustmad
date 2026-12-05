@@ -272,3 +272,29 @@ async fn services_show_zeroclaw_provider_mismatch() {
         "{d}"
     );
 }
+
+#[tokio::test]
+async fn zeroclaw_hang_times_out() {
+    let zc = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/config"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(zc_config("llamacpp.pc"))
+                .set_delay(std::time::Duration::from_secs(30)),
+        )
+        .mount(&zc)
+        .await;
+    let (st, llm, _) = state("zchang", &zc.uri());
+    let t = std::time::Instant::now();
+    let v = rustmad_core::ops::apply_setting(&st, "llm.active", "ollama")
+        .await
+        .unwrap();
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(15),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(v["zeroclaw"], "not switched: timeout", "{v}");
+    assert_eq!(llm.active(), "ollama");
+}

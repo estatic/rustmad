@@ -321,3 +321,99 @@ async fn review_rejects_bad_input() {
     }
     assert!(zc.seen().is_empty());
 }
+
+// --- Final review fixes ---
+
+#[tokio::test]
+async fn loosened_settings_are_invalid() {
+    let m = maps(vec![(json!(OLD), analysis(3, 9.0))]).await;
+    let zc = FakeZeroclaw::start(agent(
+        "```json\n{\"points\": null, \"settings\": {\"people\": \"allow\"}, \"why\": [\"x\"]}\n```",
+    ))
+    .await;
+    let a = app("loose", Some(&zc), &m.uri()).await;
+    let (s, v) = review(&a, Some(OPS), body()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        v["verdict"], "invalid",
+        "a proposal may not loosen the user's settings"
+    );
+    assert!(v["new"].is_null());
+}
+
+/// The new route is measured with the proposed settings but judged by the user's.
+async fn maps_judged(new: Value, judge: Value) -> MockServer {
+    let s = maps(vec![(json!(OLD), analysis(2, 9.0))]).await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(body_partial_json(json!({"method": "tools/call",
+            "params": {"name": "route_report", "arguments": {"points": new, "judge_settings": judge}}})))
+        .respond_with(rpc(analysis(0, 1.0)))
+        .mount(&s)
+        .await;
+    s
+}
+
+#[tokio::test]
+async fn new_route_is_judged_by_user_settings() {
+    let new = json!([[15.0, 45.0], [15.015, 45.03], [15.03, 45.0]]);
+    let m = maps_judged(new.clone(), json!({"people": "strong"})).await;
+    let zc = FakeZeroclaw::start(agent(&format!(
+        "```json\n{}\n```",
+        json!({"points": new, "settings": {"motorway": "strong"}, "why": ["x"]})
+    )))
+    .await;
+    let a = app("judged", Some(&zc), &m.uri()).await;
+    let (s, v) = review(&a, Some(OPS), body()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["verdict"], "better", "{v}");
+}
+
+#[tokio::test]
+async fn dropped_via_point_is_invalid() {
+    let old = json!([[15.0, 45.0], [15.01, 45.02], [15.03, 45.0]]);
+    let m = maps(vec![(old.clone(), analysis(2, 9.0))]).await;
+    let zc = FakeZeroclaw::start(agent(
+        "```json\n{\"points\": [[15.0, 45.0], [15.02, 44.98], [15.03, 45.0]], \"settings\": null, \"why\": [\"x\"]}\n```",
+    ))
+    .await;
+    let a = app("dropped", Some(&zc), &m.uri()).await;
+    let (s, v) = review(
+        &a,
+        Some(OPS),
+        json!({"points": old, "settings": {"people": "strong"}}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        v["verdict"], "invalid",
+        "the user's via point must stay, in order"
+    );
+}
+
+#[tokio::test]
+async fn far_via_point_is_invalid() {
+    let m = maps(vec![(json!(OLD), analysis(2, 9.0))]).await;
+    // A [lat, lon] swap in the middle lands far away.
+    let zc = FakeZeroclaw::start(agent(
+        "```json\n{\"points\": [[15.0, 45.0], [45.0, 15.015], [15.03, 45.0]], \"settings\": null, \"why\": [\"x\"]}\n```",
+    ))
+    .await;
+    let a = app("far", Some(&zc), &m.uri()).await;
+    let (s, v) = review(&a, Some(OPS), body()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["verdict"], "invalid");
+}
+
+#[tokio::test]
+async fn null_points_with_violations_is_no_better_found() {
+    let m = maps(vec![(json!(OLD), analysis(4, 9.0))]).await;
+    let zc = FakeZeroclaw::start(agent(
+        "```json\n{\"points\": null, \"settings\": null, \"why\": [\"none\"]}\n```",
+    ))
+    .await;
+    let a = app("nobetter", Some(&zc), &m.uri()).await;
+    let (s, v) = review(&a, Some(OPS), body()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["verdict"], "no_better_found");
+}

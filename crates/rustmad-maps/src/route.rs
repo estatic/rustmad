@@ -867,7 +867,19 @@ impl Router {
         points: &[[f64; 2]],
         s: &Settings,
     ) -> Result<(Report, Analysis), RouteError> {
+        self.report_and_analysis_judged(points, s, s)
+    }
+
+    /// Routed with `s`, violations counted against `judge` (the user's settings when a
+    /// proposal routes with other ones).
+    pub fn report_and_analysis_judged(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+        judge: &Settings,
+    ) -> Result<(Report, Analysis), RouteError> {
         let (report, arcs) = self.report_arcs(points, s)?;
+        let s = judge;
         let g = &self.g;
         let point = |i: usize| [g.geom_lon[i] as f64, g.geom_lat[i] as f64];
         // Raw runs of one class: (class, length km, people-km, closeness·len, start, end).

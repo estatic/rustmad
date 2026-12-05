@@ -254,6 +254,7 @@ async fn api_sheet(
         .sheet(crate::RouteRequest {
             points: req.points,
             settings: req.settings,
+            judge_settings: None,
         })
         .await
     {

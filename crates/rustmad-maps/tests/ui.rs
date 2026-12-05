@@ -239,3 +239,12 @@ async fn route_panel_has_review_controls() {
     let ru = s.get("/ui/").await.text().await.unwrap();
     assert!(ru.contains("Разобрать с ИИ"), "ru button");
 }
+
+#[tokio::test]
+async fn review_texts_for_settings_notes_and_no_better() {
+    let s = serve(false).await;
+    let html = s.get("/ui/").await.text().await.unwrap();
+    for key in ["review_settings", "review_notes", "review_no_better_found"] {
+        assert!(html.contains(key), "no text {key}");
+    }
+}

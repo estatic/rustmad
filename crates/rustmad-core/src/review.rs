@@ -34,6 +34,8 @@ pub enum Verdict {
     Better,
     NotBetter,
     Unchanged,
+    /// The route breaks settings, but the reviewer found nothing better.
+    NoBetterFound,
     Invalid,
 }
 
@@ -235,8 +237,11 @@ use std::time::Duration;
 
 /// Whole review, agent turns and route measurements together.
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(120);
-/// A proposal whose start or finish moved more than this is not the same trip.
-const MAX_END_SHIFT_KM: f64 = 2.0;
+/// Every point of the user's route must stay in the proposal, in order, within this.
+const KEEP_POINT_KM: f64 = 0.5;
+/// A new point farther than this from the old route's box is not a detour but a mistake
+/// (a `[lat, lon]` swap, a wrong place).
+const MAX_DETOUR_KM: f64 = 15.0;
 const RETRY: &str = "Answer only the JSON block.";
 
 #[derive(Debug, Deserialize)]
@@ -309,24 +314,23 @@ async fn measure(
     state: &AppState,
     points: &[[f64; 2]],
     settings: &Map<String, Value>,
+    judge: Option<&Map<String, Value>>,
 ) -> Result<Value, (StatusCode, String)> {
+    let mut args = json!({"points": points, "settings": settings, "json": true});
+    if let Some(j) = judge {
+        args["judge_settings"] = Value::Object(j.clone());
+    }
     let g = state
         .components()
         .map(|c| c.gateway.clone())
         .ok_or((StatusCode::BAD_GATEWAY, "maps component unavailable".into()))?;
-    let res = g
-        .call(
-            "maps_route_report",
-            &json!({"points": points, "settings": settings, "json": true}),
+    let res = g.call("maps_route_report", &args).await.map_err(|e| {
+        eprintln!("rustmad-core: review: maps: {e}");
+        (
+            StatusCode::BAD_GATEWAY,
+            "maps component unavailable".to_string(),
         )
-        .await
-        .map_err(|e| {
-            eprintln!("rustmad-core: review: maps: {e}");
-            (
-                StatusCode::BAD_GATEWAY,
-                "maps component unavailable".to_string(),
-            )
-        })?;
+    })?;
     let text = res["content"][0]["text"].as_str().unwrap_or("");
     if res["isError"].as_bool().unwrap_or(false) {
         return Err((StatusCode::UNPROCESSABLE_ENTITY, text.to_string()));
@@ -396,7 +400,7 @@ pub async fn http_review(
 }
 
 async fn run(state: &AppState, chat: &crate::chat::ChatClient, b: ReviewBody) -> Response {
-    let old = match measure(state, &b.points, &b.settings).await {
+    let old = match measure(state, &b.points, &b.settings, None).await {
         Ok(v) => v,
         Err((s, m)) => return err(s, &m),
     };
@@ -438,7 +442,12 @@ async fn run(state: &AppState, chat: &crate::chat::ChatClient, b: ReviewBody) ->
         .into_response()
     };
     if proposal.points.is_none() && proposal.settings.is_none() {
-        return answer(Verdict::Unchanged, Value::Null, Value::Null);
+        let v = if old["totals"]["violations"].as_u64().unwrap_or(0) == 0 {
+            Verdict::Unchanged
+        } else {
+            Verdict::NoBetterFound
+        };
+        return answer(v, Value::Null, Value::Null);
     }
     let points = proposal.points.clone().unwrap_or_else(|| b.points.clone());
     let mut settings = b.settings.clone();
@@ -446,14 +455,75 @@ async fn run(state: &AppState, chat: &crate::chat::ChatClient, b: ReviewBody) ->
         settings.extend(s.clone());
     }
     let prop = json!({"points": points, "settings": settings});
-    let (o0, o1) = (b.points[0], b.points[b.points.len() - 1]);
-    let (n0, n1) = (points[0], points[points.len() - 1]);
-    if km(o0, n0) > MAX_END_SHIFT_KM || km(o1, n1) > MAX_END_SHIFT_KM {
+    if proposal
+        .settings
+        .as_ref()
+        .is_some_and(|p| loosens(&b.settings, p))
+        || !keeps_points(&b.points, &points)
+        || !near_route(&old, &b.points, &points)
+    {
         return answer(Verdict::Invalid, Value::Null, prop);
     }
-    match measure(state, &points, &settings).await {
+    // Routed with the proposed settings, judged by the user's.
+    match measure(state, &points, &settings, Some(&b.settings)).await {
         Ok(new) => answer(compare(&old, &new), new, prop),
         Err((StatusCode::BAD_GATEWAY, m)) => err(StatusCode::BAD_GATEWAY, &m),
         Err(_) => answer(Verdict::Invalid, Value::Null, prop),
     }
+}
+
+fn level_rank(v: Option<&Value>) -> usize {
+    let l = v.and_then(Value::as_str).unwrap_or("allow");
+    LEVELS.iter().position(|x| *x == l).unwrap_or(0)
+}
+
+/// Does the proposal set any level below the user's (`allow` < `little` < `strong` <
+/// `forbid`; a missing key is `allow`)?
+pub fn loosens(user: &Map<String, Value>, proposed: &Map<String, Value>) -> bool {
+    proposed
+        .iter()
+        .any(|(k, v)| level_rank(Some(v)) < level_rank(user.get(k)))
+}
+
+/// Every user point is in the proposal, in order, within `KEEP_POINT_KM`; the proposal
+/// starts and ends with the user's start and finish.
+pub fn keeps_points(old: &[[f64; 2]], new: &[[f64; 2]]) -> bool {
+    let (Some(o0), Some(o1), Some(n0), Some(n1)) =
+        (old.first(), old.last(), new.first(), new.last())
+    else {
+        return false;
+    };
+    if km(*o0, *n0) > KEEP_POINT_KM || km(*o1, *n1) > KEEP_POINT_KM {
+        return false;
+    }
+    let mut j = 0;
+    for o in old {
+        match new[j..].iter().position(|n| km(*o, *n) <= KEEP_POINT_KM) {
+            Some(k) => j += k + 1,
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Every proposal point lies within `MAX_DETOUR_KM` of the box of the old route (its
+/// points and the ends of its stretches).
+fn near_route(old: &Value, old_points: &[[f64; 2]], new: &[[f64; 2]]) -> bool {
+    let mut pts: Vec<[f64; 2]> = old_points.to_vec();
+    for st in old["stretches"].as_array().into_iter().flatten() {
+        for k in ["start", "end"] {
+            if let Ok(p) = serde_json::from_value::<[f64; 2]>(st[k].clone()) {
+                pts.push(p);
+            }
+        }
+    }
+    let (mut w, mut s, mut e, mut n) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for [lon, lat] in &pts {
+        w = w.min(*lon);
+        e = e.max(*lon);
+        s = s.min(*lat);
+        n = n.max(*lat);
+    }
+    new.iter()
+        .all(|p| km(*p, [p[0].clamp(w, e), p[1].clamp(s, n)]) <= MAX_DETOUR_KM)
 }

@@ -166,6 +166,9 @@ pub struct RouteRequest {
     pub points: Vec<PointArg>,
     #[serde(default)]
     pub settings: route::Settings,
+    /// Settings to count violations against (analysis only); default: `settings`.
+    #[serde(default)]
+    pub judge_settings: Option<route::Settings>,
 }
 
 /// Size estimate of a selection.
@@ -297,7 +300,8 @@ impl AppState {
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let pts = resolve(&r, &req.points)?;
-            r.report_and_analysis(&pts, &req.settings)
+            let judge = req.judge_settings.as_ref().unwrap_or(&req.settings);
+            r.report_and_analysis_judged(&pts, &req.settings, judge)
         })
         .await
         .unwrap_or(Err(route::RouteError::NoRoute))
