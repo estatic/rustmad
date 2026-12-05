@@ -255,7 +255,8 @@ pub struct Totals {
     pub chokepoints: std::collections::BTreeMap<String, u32>,
     /// Stretches with a non-empty `violates`.
     pub violations: u32,
-    /// Kilometres of those stretches (stable when a via point splits a stretch).
+    /// Kilometres that break the settings (`Stretch::violating_km`; stable when a via
+    /// point splits a stretch).
     pub violation_km: f64,
 }
 
@@ -275,10 +276,26 @@ pub struct Stretch {
     pub to_km: f64,
     pub class: String,
     pub people_km: f64,
+    /// Kilometres through people (arcs with closeness ≥ 0.3).
+    pub hot_km: f64,
     pub start: [f64; 2],
     pub end: [f64; 2],
     /// Settings this stretch breaks or strains: `"motorway strong"`, `"people strong"`.
     pub violates: Vec<String>,
+}
+
+impl Stretch {
+    /// Kilometres of this stretch that break the settings: all of it for a road class
+    /// the user avoids, only the km through people for the people setting.
+    pub fn violating_km(&self) -> f64 {
+        if self.violates.iter().any(|v| !v.starts_with("people")) {
+            self.to_km - self.from_km
+        } else if self.violates.is_empty() {
+            0.0
+        } else {
+            self.hot_km
+        }
+    }
 }
 
 /// Stretches shorter than this merge into a neighbour.
@@ -347,16 +364,16 @@ const ALT_STRETCHES: usize = 2;
 /// At most this many candidates.
 pub const ALT_MAX: usize = 8;
 
-/// The violating stretches that get detour candidates: longest first ("better" is decided
-/// by km breaking the settings), then more people-km.
+/// The violating stretches that get detour candidates: most km breaking the settings
+/// first ("better" is decided by them), then more people-km.
 pub fn worst_stretches(stretches: &[Stretch], n: usize) -> Vec<&Stretch> {
     let mut bad: Vec<&Stretch> = stretches
         .iter()
         .filter(|x| !x.violates.is_empty())
         .collect();
     bad.sort_by(|a, b| {
-        (b.to_km - b.from_km)
-            .total_cmp(&(a.to_km - a.from_km))
+        b.violating_km()
+            .total_cmp(&a.violating_km())
             .then(b.people_km.total_cmp(&a.people_km))
     });
     bad.truncate(n);
@@ -1041,6 +1058,7 @@ impl Router {
                     to_km: from + r.km,
                     class,
                     people_km: r.pkm,
+                    hot_km: r.hot,
                     start: r.start,
                     end: r.end,
                     violates,
@@ -1060,11 +1078,7 @@ impl Router {
             km_by_class,
             chokepoints,
             violations: stretches.iter().filter(|s| !s.violates.is_empty()).count() as u32,
-            violation_km: stretches
-                .iter()
-                .filter(|s| !s.violates.is_empty())
-                .map(|s| s.to_km - s.from_km)
-                .sum(),
+            violation_km: stretches.iter().map(Stretch::violating_km).sum(),
         };
         let analysis = Analysis {
             totals,

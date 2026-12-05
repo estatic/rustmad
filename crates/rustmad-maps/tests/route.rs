@@ -1096,10 +1096,44 @@ mod analyze {
         assert!(c.is_empty());
     }
 
+    /// A 7.9 km road through a town of 2 000 with junctions at the town's edges: only the
+    /// middle arc is near people.
+    fn long_road_through_town() -> Router {
+        let nodes = [
+            n(1, 45.0, 14.95),
+            n(11, 45.0, 15.005),
+            n(12, 45.0, 15.025),
+            n(2, 45.0, 15.05),
+            n(21, 45.01, 15.005),
+            n(22, 45.01, 15.025),
+            Elem::Node {
+                id: 60,
+                lat: 45.0,
+                lon: 15.015,
+                tags: vec![
+                    ("place".into(), "town".into()),
+                    ("name".into(), "Town".into()),
+                    ("population".into(), "2000".into()),
+                ],
+            },
+        ];
+        let ways = [
+            way(1, &[1, 11, 12, 2], &[("highway", "residential")]),
+            way(2, &[11, 21], &[("highway", "residential")]),
+            way(3, &[12, 22], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
     #[test]
     fn analyze_counts_violation_km() {
-        let a = people::town("2000")
-            .analyze(&[A, B], &strong_people())
+        let a = long_road_through_town()
+            .analyze(&[[14.95, 45.0], [15.05, 45.0]], &strong_people())
             .unwrap();
         let km: f64 = a
             .stretches
@@ -1108,7 +1142,30 @@ mod analyze {
             .map(|s| s.to_km - s.from_km)
             .sum();
         assert!(a.totals.violation_km > 0.0);
-        assert!((a.totals.violation_km - km).abs() < 1e-9);
+        // People: only the km actually near people count, not the whole stretch.
+        let hot: f64 = a.stretches.iter().map(|s| s.hot_km).sum();
+        assert!((a.totals.violation_km - hot).abs() < 1e-9, "{:?}", a.totals);
+        assert!(
+            a.totals.violation_km < km,
+            "hot {} < stretch {km}",
+            a.totals.violation_km
+        );
+    }
+
+    #[test]
+    fn class_violation_counts_the_whole_stretch() {
+        let s = Settings {
+            motorway: Level::Strong,
+            ..Settings::default()
+        };
+        let a = router().analyze(&[A, B], &s).unwrap();
+        let km: f64 = a
+            .stretches
+            .iter()
+            .filter(|x| x.violates.iter().any(|v| v.starts_with("motorway")))
+            .map(|x| x.to_km - x.from_km)
+            .sum();
+        assert!((a.totals.violation_km - km).abs() < 1e-9, "{:?}", a.totals);
     }
 
     fn st(from: f64, to: f64, people_km: f64) -> rustmad_maps::route::Stretch {
@@ -1117,6 +1174,7 @@ mod analyze {
             to_km: to,
             class: "minor".into(),
             people_km,
+            hot_km: 0.0,
             start: [15.0, 45.0],
             end: [15.1, 45.0],
             violates: vec!["motorway strong".into()],
