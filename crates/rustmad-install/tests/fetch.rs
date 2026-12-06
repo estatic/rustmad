@@ -3,6 +3,17 @@
 use rustmad_install::answers::{Answers, Mode, MqttAnswer};
 use rustmad_install::components::{fetch_token, needs_fetch, render_fetch_toml, render_registry};
 
+/// A path under the sample install dir, with the host separator (as the installer writes it).
+fn home(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .fold(std::path::PathBuf::from("/home/u/rustmad"), |p, s| {
+            p.join(s)
+        })
+        .display()
+        .to_string()
+}
+
 fn sample(mode: Mode, components: &[&str]) -> Answers {
     Answers {
         lang: "en".into(),
@@ -82,8 +93,11 @@ fn fetch_toml_for_docker_and_local() {
     .unwrap();
     assert_eq!(l["listen"].as_str(), Some("127.0.0.1:8097"));
     assert_eq!(l["base_url"].as_str(), Some("http://127.0.0.1:8097"));
-    assert_eq!(l["root"].as_str(), Some("/home/u/rustmad/data"));
-    assert_eq!(l["state_dir"].as_str(), Some("/home/u/rustmad/data/.fetch"));
+    assert_eq!(l["root"].as_str(), Some(home(&["data"]).as_str()));
+    assert_eq!(
+        l["state_dir"].as_str(),
+        Some(home(&["data", ".fetch"]).as_str())
+    );
     assert_eq!(l["curl"].as_str(), Some("curl"));
     assert_eq!(
         l["requesters"].as_array().unwrap(),

@@ -6,6 +6,17 @@ use rustmad_install::compose::{build_services, render_compose};
 use rustmad_install::config::{render_config, render_config_with};
 use rustmad_install::local::{specs, Os};
 
+/// A path under the sample install dir, with the host separator (as the installer writes it).
+fn home(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .fold(std::path::PathBuf::from("/home/u/rustmad"), |p, s| {
+            p.join(s)
+        })
+        .display()
+        .to_string()
+}
+
 fn sample(mode: Mode) -> Answers {
     Answers {
         lang: "en".into(),
@@ -116,10 +127,10 @@ fn maps_toml_for_docker_and_local() {
     ))
     .unwrap();
     assert_eq!(l["listen"].as_str(), Some("127.0.0.1:8096"));
-    assert_eq!(l["dir"].as_str(), Some("/home/u/rustmad/data/maps"));
+    assert_eq!(l["dir"].as_str(), Some(home(&["data", "maps"]).as_str()));
     assert_eq!(
         l["versatiles"].as_str(),
-        Some("/home/u/rustmad/bin/versatiles")
+        Some(home(&["bin", "versatiles"]).as_str())
     );
     assert_eq!(l["mqtt"]["host"].as_str(), Some("localhost"));
 }
@@ -133,7 +144,7 @@ fn core_config_has_mqtt_and_keeps_password() {
     assert_eq!(doc["mqtt"]["host"].as_str(), Some("localhost"));
     assert_eq!(
         doc["components_file"].as_str(),
-        Some("/home/u/rustmad/components.toml")
+        Some(home(&["components.toml"]).as_str())
     );
     let again: toml::Value = toml::from_str(&render_config_with(&a, Some(&first), None)).unwrap();
     assert_eq!(again["mqtt"]["password"].as_str(), Some("secret"));
