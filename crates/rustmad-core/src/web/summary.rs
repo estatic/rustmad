@@ -18,18 +18,19 @@ pub enum SummaryError {
 }
 
 pub struct Summarizer {
-    url: String,
-    model: String,
-    api_key: Option<String>,
+    llm: std::sync::Arc<crate::llm::Llm>,
     http: reqwest::Client,
 }
 
 impl Summarizer {
     pub fn new(provider: &ProviderCfg) -> Self {
+        Self::from_llm(crate::llm::Llm::new("default", provider.clone()))
+    }
+
+    /// With the live chat provider (switchable in Operations).
+    pub fn from_llm(llm: std::sync::Arc<crate::llm::Llm>) -> Self {
         Self {
-            url: crate::config::llm_url(&provider.base_url),
-            model: provider.model.clone(),
-            api_key: provider.api_key.clone(),
+            llm,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(60))
                 .build()
@@ -40,8 +41,9 @@ impl Summarizer {
     pub async fn summarize(&self, title: &str, text: &str) -> Result<String, SummaryError> {
         let text: String = text.chars().take(SUMMARY_INPUT_CHARS).collect();
         let user = format!("Заголовок: {title}\n<page>\n{text}\n</page>");
+        let p = self.llm.current();
         let body = json!({
-            "model": self.model,
+            "model": p.model,
             "messages": [
                 {"role": "system", "content": SYSTEM},
                 {"role": "user", "content": user},
@@ -49,8 +51,11 @@ impl Summarizer {
             "temperature": 0.2,
             "stream": false,
         });
-        let mut r = self.http.post(&self.url).json(&body);
-        if let Some(k) = &self.api_key {
+        let mut r = self
+            .http
+            .post(crate::config::llm_url(&p.base_url))
+            .json(&body);
+        if let Some(k) = &p.api_key {
             r = r.bearer_auth(k);
         }
         let err = |e: reqwest::Error| SummaryError::Llm(e.without_url().to_string());

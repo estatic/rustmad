@@ -49,7 +49,7 @@ async fn selection_roundtrip_and_validation() {
     let v: Value = s.get("/api/selection").await.json().await.unwrap();
     assert_eq!(
         v,
-        json!({"regions": ["monaco"], "max_zoom": 12, "routing": false})
+        json!({"regions": ["monaco"], "max_zoom": 12, "routing": false, "sea": false})
     );
 }
 

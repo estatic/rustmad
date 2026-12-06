@@ -42,9 +42,7 @@ pub enum TranslateError {
 }
 
 pub struct Translator {
-    llm_url: String,
-    model: String,
-    api_key: Option<String>,
+    llm: std::sync::Arc<crate::llm::Llm>,
     dir: PathBuf,
     http: reqwest::Client,
 }
@@ -69,18 +67,16 @@ pub fn cache_key(source: &str) -> String {
 
 impl Translator {
     pub fn new(provider: &ProviderCfg, dir: PathBuf) -> Self {
-        let llm_url = crate::config::llm_url(&provider.base_url);
+        Self::from_llm(crate::llm::Llm::new("default", provider.clone()), dir)
+    }
+
+    /// With the live chat provider (switchable in Operations).
+    pub fn from_llm(llm: std::sync::Arc<crate::llm::Llm>, dir: PathBuf) -> Self {
         let http = reqwest::Client::builder()
             .timeout(LLM_TIMEOUT)
             .build()
             .expect("reqwest client with static config");
-        Self {
-            llm_url,
-            model: provider.model.clone(),
-            api_key: provider.api_key.clone(),
-            dir,
-            http,
-        }
+        Self { llm, dir, http }
     }
 
     fn path(&self, lang: &str, key: &str) -> Option<PathBuf> {
@@ -150,14 +146,15 @@ impl Translator {
         }
         // Заголовок — первой строкой `# …` вместе с первой частью: отдельно короткий
         // заголовок модель принимает за вопрос и отвечает на него.
+        let p = self.llm.current();
         let mut title_tr = title.to_string();
         let mut parts = Vec::new();
         for (i, piece) in pieces(text, PIECE_CHARS).into_iter().enumerate() {
             if i > 0 {
-                parts.push(self.ask(&piece, lang).await?);
+                parts.push(self.ask(&p, &piece, lang).await?);
                 continue;
             }
-            let reply = self.ask(&format!("# {title}\n\n{piece}"), lang).await?;
+            let reply = self.ask(&p, &format!("# {title}\n\n{piece}"), lang).await?;
             let (heading, body) = split_heading(&reply);
             if let Some(h) = heading {
                 title_tr = h;
@@ -173,7 +170,7 @@ impl Translator {
             lang: lang.to_string(),
             title: title_tr,
             text: parts.join("\n\n"),
-            model: self.model.clone(),
+            model: p.model.clone(),
             source_hash,
         };
         self.store(&t)?;
@@ -195,7 +192,7 @@ impl Translator {
         std::fs::rename(&tmp, &path).map_err(err)
     }
 
-    async fn ask(&self, text: &str, lang: &str) -> Result<String, TranslateError> {
+    async fn ask(&self, p: &ProviderCfg, text: &str, lang: &str) -> Result<String, TranslateError> {
         let system = format!(
             "Ты переводчик. Переведи текст пользователя на язык с кодом «{lang}». \
              Сохрани смысл, термины, числа и деление на абзацы. \
@@ -204,7 +201,7 @@ impl Translator {
              Выведи только перевод, без пояснений и без кавычек. /no_think"
         );
         let body = json!({
-            "model": self.model,
+            "model": p.model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": text},
@@ -212,8 +209,11 @@ impl Translator {
             "temperature": 0.2,
             "stream": false,
         });
-        let mut r = self.http.post(&self.llm_url).json(&body);
-        if let Some(k) = &self.api_key {
+        let mut r = self
+            .http
+            .post(crate::config::llm_url(&p.base_url))
+            .json(&body);
+        if let Some(k) = &p.api_key {
             r = r.bearer_auth(k);
         }
         let resp = r

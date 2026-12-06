@@ -237,6 +237,154 @@ pub struct Sheet {
 /// Places within this distance of the route go on the sheet.
 pub const SHEET_PLACE_M: f64 = 2_000.0;
 
+/// Per-stretch facts of a route for a reviewer (people, road classes, settings broken).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Analysis {
+    pub totals: Totals,
+    pub towns: Vec<TownHit>,
+    pub stretches: Vec<Stretch>,
+    pub chokepoints: Vec<Chokepoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Totals {
+    pub time_min: f64,
+    pub length_km: f64,
+    pub people_km: f64,
+    pub km_by_class: std::collections::BTreeMap<String, f64>,
+    pub chokepoints: std::collections::BTreeMap<String, u32>,
+    /// Stretches with a non-empty `violates`.
+    pub violations: u32,
+    /// Kilometres that break the settings (`Stretch::violating_km`; stable when a via
+    /// point splits a stretch).
+    pub violation_km: f64,
+}
+
+/// A town (2 000+) whose inner half-zone the route enters.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TownHit {
+    pub name: String,
+    pub population: u64,
+    pub km_inside: f64,
+    pub entry: [f64; 2],
+}
+
+/// A run of arcs of one road class.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Stretch {
+    pub from_km: f64,
+    pub to_km: f64,
+    pub class: String,
+    pub people_km: f64,
+    /// Kilometres through people (arcs with closeness ≥ 0.3).
+    pub hot_km: f64,
+    pub start: [f64; 2],
+    pub end: [f64; 2],
+    /// Settings this stretch breaks or strains: `"motorway strong"`, `"people strong"`.
+    pub violates: Vec<String>,
+}
+
+impl Stretch {
+    /// Kilometres of this stretch that break the settings: all of it for a road class
+    /// the user avoids, only the km through people for the people setting.
+    pub fn violating_km(&self) -> f64 {
+        if self.violates.iter().any(|v| !v.starts_with("people")) {
+            self.to_km - self.from_km
+        } else if self.violates.is_empty() {
+            0.0
+        } else {
+            self.hot_km
+        }
+    }
+}
+
+/// Stretches shorter than this merge into a neighbour.
+const MIN_STRETCH_KM: f64 = 0.5;
+/// At most this many stretches in an analysis.
+const MAX_STRETCHES: usize = 200;
+/// Towns from this population are listed.
+const TOWN_MIN_POP: u64 = 2_000;
+/// Arc closeness (0…1, already weighted by place size) from which an arc counts as
+/// "through people": about the inner zone of a village of 300 and more.
+const PEOPLE_VIOLATION: f64 = 0.3;
+/// A stretch strains the people setting with at least this much such arcs (km): a mean
+/// over a long stretch would hide a short pass through a centre.
+const PEOPLE_HOT_KM: f64 = 0.2;
+
+/// Name of a road class (`CLASS_*`).
+pub fn class_name(c: u8) -> &'static str {
+    [
+        "motorway",
+        "trunk",
+        "primary",
+        "secondary",
+        "tertiary",
+        "minor",
+        "service",
+        "track",
+        "ferry",
+    ]
+    .get(c as usize)
+    .copied()
+    .unwrap_or("other")
+}
+
+fn class_level(s: &Settings, class: &str) -> Option<Level> {
+    Some(match class {
+        "motorway" => s.motorway,
+        "trunk" => s.trunk,
+        "primary" => s.primary,
+        "ferry" => s.ferry,
+        "track" => s.track,
+        _ => return None,
+    })
+}
+
+fn level_name(l: Level) -> &'static str {
+    match l {
+        Level::Allow => "allow",
+        Level::Little => "little",
+        Level::Strong => "strong",
+        Level::Forbid => "forbid",
+    }
+}
+
+/// A detour candidate: the user's points plus one via point beside a violating stretch.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Candidate {
+    pub label: String,
+    pub points: Vec<[f64; 2]>,
+    pub analysis: Analysis,
+}
+
+/// Via points this far to each side of a violating stretch.
+const ALT_OFFSETS_KM: [f64; 2] = [5.0, 10.0];
+/// Candidates around this many violating stretches (most people-km first).
+const ALT_STRETCHES: usize = 2;
+/// At most this many candidates.
+pub const ALT_MAX: usize = 8;
+
+/// The violating stretches that get detour candidates: most km breaking the settings
+/// first ("better" is decided by them), then more people-km.
+pub fn worst_stretches(stretches: &[Stretch], n: usize) -> Vec<&Stretch> {
+    let mut bad: Vec<&Stretch> = stretches
+        .iter()
+        .filter(|x| !x.violates.is_empty())
+        .collect();
+    bad.sort_by(|a, b| {
+        b.violating_km()
+            .total_cmp(&a.violating_km())
+            .then(b.people_km.total_cmp(&a.people_km))
+    });
+    bad.truncate(n);
+    bad
+}
+
+fn flat_km(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let k = ((a[1] + b[1]) / 2.0).to_radians().cos();
+    ((b[0] - a[0]) * k).hypot(b[1] - a[1]) * 111.32
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     pub route: Route,
@@ -259,6 +407,8 @@ pub enum RouteError {
     TooFewPoints,
     #[error("at most 25 points")]
     TooManyPoints,
+    #[error("at most 24 points for detours")]
+    TooManyForDetours,
     #[error("a route point is inside the blockage \"{0}\"")]
     Blocked(String),
     #[error("unknown place: {0}")]
@@ -653,6 +803,17 @@ impl Router {
 
     /// The route plus its chokepoints in order; fallbacks for the biggest ones.
     pub fn report(&self, points: &[[f64; 2]], s: &Settings) -> Result<Report, RouteError> {
+        self.report_arcs(points, s, true).map(|(r, _)| r)
+    }
+
+    /// `report` plus the arcs of the route, in order.
+    /// `fallbacks`: check ways around the biggest chokepoints (one CCH customization each).
+    fn report_arcs(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+        fallbacks: bool,
+    ) -> Result<(Report, Vec<usize>), RouteError> {
         let ids = self.prepare(points)?;
         let m = self.metric(s);
         let (route, arcs) = self
@@ -724,7 +885,7 @@ impl Router {
         };
         let mut order: Vec<usize> = (0..found.len()).collect();
         order.sort_by_key(|&i| rank(&found[i].1));
-        for &i in order.iter().take(MAX_FALLBACKS) {
+        for &i in order.iter().take(if fallbacks { MAX_FALLBACKS } else { 0 }) {
             let mut w = m.0.clone();
             let run = &found[i].2;
             for &a in run {
@@ -744,10 +905,327 @@ impl Router {
                 extra_s: alt.time_s as i64 - route.time_s as i64,
             });
         }
-        Ok(Report {
-            route,
-            chokepoints: found.into_iter().map(|(_, c, _)| c).collect(),
-        })
+        Ok((
+            Report {
+                route,
+                chokepoints: found.into_iter().map(|(_, c, _)| c).collect(),
+            },
+            arcs,
+        ))
+    }
+
+    /// The route with per-stretch facts: people-km, road classes, towns entered and the
+    /// settings each stretch breaks or strains.
+    pub fn analyze(&self, points: &[[f64; 2]], s: &Settings) -> Result<Analysis, RouteError> {
+        self.report_and_analysis(points, s).map(|(_, a)| a)
+    }
+
+    /// `report` and `analyze` from one routing.
+    pub fn report_and_analysis(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+    ) -> Result<(Report, Analysis), RouteError> {
+        self.report_and_analysis_judged(points, s, s)
+    }
+
+    /// Routed with `s`, violations counted against `judge` (the user's settings when a
+    /// proposal routes with other ones).
+    pub fn report_and_analysis_judged(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+        judge: &Settings,
+    ) -> Result<(Report, Analysis), RouteError> {
+        self.analysis_inner(points, s, judge, true)
+    }
+
+    fn analysis_inner(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+        judge: &Settings,
+        fallbacks: bool,
+    ) -> Result<(Report, Analysis), RouteError> {
+        let (report, arcs) = self.report_arcs(points, s, fallbacks)?;
+        let s = judge;
+        let g = &self.g;
+        let point = |i: usize| [g.geom_lon[i] as f64, g.geom_lat[i] as f64];
+        // Raw runs of one class: (class, length km, people-km, closeness·len, start, end).
+        struct Run {
+            class: u8,
+            km: f64,
+            pkm: f64,
+            hot: f64,
+            start: [f64; 2],
+            end: [f64; 2],
+        }
+        let mut runs: Vec<Run> = Vec::new();
+        let (mut km_total, mut time_ds) = (0.0, 0u64);
+        for &a in &arcs {
+            let km = g.arc_len_m[a] as f64 / 1000.0;
+            let pkm = km * self.people[a] as f64 / 255.0;
+            km_total += km;
+            time_ds += self.time_ds[a] as u64;
+            let (gs, ge) = (
+                g.arc_geom_first[a] as usize,
+                g.arc_geom_first[a + 1] as usize,
+            );
+            let hot = if self.people[a] as f64 / 255.0 >= PEOPLE_VIOLATION {
+                km
+            } else {
+                0.0
+            };
+            let c = g.arc_class[a];
+            match runs.last_mut() {
+                Some(r) if r.class == c => {
+                    r.km += km;
+                    r.pkm += pkm;
+                    r.hot += hot;
+                    r.end = point(ge - 1);
+                }
+                _ => runs.push(Run {
+                    class: c,
+                    km,
+                    pkm,
+                    hot,
+                    start: point(gs),
+                    end: point(ge - 1),
+                }),
+            }
+        }
+        // Merge short runs (and then the shortest while too many) into the longer neighbour.
+        let merge = |runs: &mut Vec<Run>, i: usize| {
+            let j = if i == 0 {
+                1
+            } else if i + 1 == runs.len() || runs[i - 1].km >= runs[i + 1].km {
+                i - 1
+            } else {
+                i + 1
+            };
+            let r = runs.remove(i);
+            let j = if j > i { j - 1 } else { j };
+            let t = &mut runs[j];
+            t.km += r.km;
+            t.pkm += r.pkm;
+            t.hot += r.hot;
+            if j < i {
+                t.end = r.end;
+            } else {
+                t.start = r.start;
+            }
+        };
+        while runs.len() > 1 {
+            let short = runs
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.km < MIN_STRETCH_KM)
+                .min_by(|a, b| a.1.km.total_cmp(&b.1.km))
+                .map(|(i, _)| i);
+            match short {
+                Some(i) => merge(&mut runs, i),
+                None => break,
+            }
+        }
+        while runs.len() > MAX_STRETCHES {
+            let i = runs
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.km.total_cmp(&b.1.km))
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            merge(&mut runs, i);
+        }
+        let people_level = matches!(s.people, Level::Strong | Level::Forbid);
+        let mut from = 0.0;
+        let mut km_by_class = std::collections::BTreeMap::new();
+        let stretches: Vec<Stretch> = runs
+            .into_iter()
+            .map(|r| {
+                let class = class_name(r.class).to_string();
+                *km_by_class.entry(class.clone()).or_insert(0.0) += r.km;
+                let mut violates = Vec::new();
+                if let Some(l) =
+                    class_level(s, &class).filter(|l| matches!(l, Level::Strong | Level::Forbid))
+                {
+                    violates.push(format!("{class} {}", level_name(l)));
+                }
+                if people_level && r.hot >= PEOPLE_HOT_KM {
+                    violates.push(format!("people {}", level_name(s.people)));
+                }
+                let st = Stretch {
+                    from_km: from,
+                    to_km: from + r.km,
+                    class,
+                    people_km: r.pkm,
+                    hot_km: r.hot,
+                    start: r.start,
+                    end: r.end,
+                    violates,
+                };
+                from += r.km;
+                st
+            })
+            .collect();
+        let mut chokepoints = std::collections::BTreeMap::new();
+        for c in &report.chokepoints {
+            *chokepoints.entry(c.kind.clone()).or_insert(0) += 1;
+        }
+        let totals = Totals {
+            time_min: (time_ds / 10) as f64 / 60.0,
+            length_km: km_total,
+            people_km: stretches.iter().map(|s| s.people_km).sum(),
+            km_by_class,
+            chokepoints,
+            violations: stretches.iter().filter(|s| !s.violates.is_empty()).count() as u32,
+            violation_km: stretches.iter().map(Stretch::violating_km).sum(),
+        };
+        let analysis = Analysis {
+            totals,
+            towns: self.towns_on(&report.route.geometry),
+            stretches,
+            chokepoints: report.chokepoints.clone(),
+        };
+        Ok((report, analysis))
+    }
+
+    /// Towns (2 000+) whose inner half-zone the line enters, in order of entry.
+    fn towns_on(&self, line: &[[f64; 2]]) -> Vec<TownHit> {
+        use rstar::AABB;
+        type Zone = GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, usize>;
+        let g = &self.g;
+        let zones: Vec<Zone> = g
+            .places
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let pop = effective_population(&p.kind, p.population);
+                (pop >= TOWN_MIN_POP).then(|| {
+                    let r = zone_radius_m(pop) / 2.0;
+                    let dlat = r / 111_320.0;
+                    let dlon = dlat / p.lat.to_radians().cos().max(0.01);
+                    GeomWithData::new(
+                        rstar::primitives::Rectangle::from_corners(
+                            [p.lon - dlon, p.lat - dlat],
+                            [p.lon + dlon, p.lat + dlat],
+                        ),
+                        i,
+                    )
+                })
+            })
+            .collect();
+        if zones.is_empty() {
+            return Vec::new();
+        }
+        let tree = RTree::bulk_load(zones);
+        let mut hits: Vec<TownHit> = Vec::new();
+        let mut index: std::collections::HashMap<usize, usize> = Default::default();
+        for w in line.windows(2) {
+            let d = haversine(w[0][1], w[0][0], w[1][1], w[1][0]);
+            let n = (d / 100.0).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let t = (k as f64 + 0.5) / n as f64;
+                let p = [
+                    w[0][0] + (w[1][0] - w[0][0]) * t,
+                    w[0][1] + (w[1][1] - w[0][1]) * t,
+                ];
+                for z in tree.locate_in_envelope_intersecting(&AABB::from_point(p)) {
+                    let pl = &g.places[z.data];
+                    let pop = effective_population(&pl.kind, pl.population);
+                    if haversine(pl.lat, pl.lon, p[1], p[0]) > zone_radius_m(pop) / 2.0 {
+                        continue;
+                    }
+                    let h = *index.entry(z.data).or_insert_with(|| {
+                        hits.push(TownHit {
+                            name: pl.name.clone(),
+                            population: pop,
+                            km_inside: 0.0,
+                            entry: p,
+                        });
+                        hits.len() - 1
+                    });
+                    hits[h].km_inside += d / n as f64 / 1000.0;
+                }
+            }
+        }
+        hits
+    }
+
+    /// Detour candidates: for the longest violating stretches, one via
+    /// point 5 and 10 km to each side of the stretch middle, inserted where it adds the
+    /// least straight-line detour. Each is routed with `s` and judged by `judge`;
+    /// candidates that do not route are dropped. Empty when nothing is violated.
+    pub fn alternatives(
+        &self,
+        points: &[[f64; 2]],
+        s: &Settings,
+        judge: &Settings,
+        max: usize,
+    ) -> Result<Vec<Candidate>, RouteError> {
+        if points.len() >= MAX_POINTS {
+            return Err(RouteError::TooManyForDetours);
+        }
+        let (_, base) = self.analysis_inner(points, s, judge, false)?;
+        let mut out = Vec::new();
+        for st in worst_stretches(&base.stretches, ALT_STRETCHES) {
+            let mid = [
+                (st.start[0] + st.end[0]) / 2.0,
+                (st.start[1] + st.end[1]) / 2.0,
+            ];
+            let k = mid[1].to_radians().cos().max(0.01);
+            let (dx, dy) = ((st.end[0] - st.start[0]) * k, st.end[1] - st.start[1]);
+            let len = dx.hypot(dy);
+            // Unit vector across the stretch (in "km-like" plane units); a point stretch → north.
+            let (px, py) = if len > 0.0 {
+                (-dy / len, dx / len)
+            } else {
+                (0.0, 1.0)
+            };
+            for km in ALT_OFFSETS_KM {
+                for side in [1.0, -1.0] {
+                    let d = km / 111.32;
+                    let via = [mid[0] + side * px * d / k, mid[1] + side * py * d];
+                    let at = (0..points.len() - 1)
+                        .min_by(|&i, &j| {
+                            let cost = |i: usize| {
+                                flat_km(points[i], via) + flat_km(via, points[i + 1])
+                                    - flat_km(points[i], points[i + 1])
+                            };
+                            cost(i).total_cmp(&cost(j))
+                        })
+                        .unwrap_or(0);
+                    let mut pts = points.to_vec();
+                    pts.insert(at + 1, via);
+                    if let Ok((_, analysis)) = self.analysis_inner(&pts, s, judge, false) {
+                        let dir = if (side * py).abs() >= (side * px).abs() {
+                            if side * py > 0.0 {
+                                "north"
+                            } else {
+                                "south"
+                            }
+                        } else if side * px > 0.0 {
+                            "east"
+                        } else {
+                            "west"
+                        };
+                        out.push(Candidate {
+                            label: format!(
+                                "{km:.0} km {dir} of km {:.0}–{:.0} ({})",
+                                st.from_km,
+                                st.to_km,
+                                st.violates.join(", ")
+                            ),
+                            points: pts,
+                            analysis,
+                        });
+                        if out.len() >= max {
+                            return Ok(out);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Printable route sheet: legs by road, places along the route, chokepoints.

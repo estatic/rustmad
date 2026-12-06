@@ -70,13 +70,14 @@ pub fn targets_from_config(cfg: &Config) -> Vec<ServiceTarget> {
         ServiceTarget::new("provider", provider, provider_probe),
     ];
     // A separate chat server (curation, translation, summaries).
-    if cfg
-        .provider
-        .chat_base_url
-        .as_deref()
-        .is_some_and(|u| !u.trim().is_empty())
+    if cfg.llm.is_some()
+        || cfg
+            .provider
+            .chat_base_url
+            .as_deref()
+            .is_some_and(|u| !u.trim().is_empty())
     {
-        let chat = cfg.provider.chat();
+        let chat = cfg.chat_provider();
         let url = chat.base_url.trim_end_matches('/');
         out.push(ServiceTarget::new("llm", url, models_probe(url)));
     }

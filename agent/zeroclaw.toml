@@ -33,6 +33,9 @@ servers = ["rustmad"]
 
 [skill_bundles.ops]
 
+# Route review skill (agent/skills/reviewer.md): copy → <bundle>/rustmad-reviewer/SKILL.md.
+[skill_bundles.review]
+
 # --- Assistant agent ---
 [agents.assistant]
 model_provider = "ollama.home"
@@ -112,6 +115,45 @@ allowed_tools = [
   "rustmad__maps_job",
   "rustmad__fetch_queue",
 ]
+
+# --- Route reviewer agent (maps) ---
+# Called only by rustmad `POST /maps/review` (config `zeroclaw_review_agent`). The maps
+# component builds and measures detour candidates; the reviewer chooses one in a single
+# turn and says why in words. No tools at all: every /mcp tool is excluded (a visible
+# tool without auto-approve would stop the turn with an approval request).
+[agents.reviewer]
+model_provider = "ollama.home"
+risk_profile = "reviewer"
+runtime_profile = "reviewer"
+mcp_bundles = ["library"]
+skill_bundles = ["review"]
+
+[runtime_profiles.reviewer]
+max_tool_iterations = 1
+
+[risk_profiles.reviewer]
+excluded_tools = [
+  "rustmad__maps_route",
+  "rustmad__maps_route_report",
+  "rustmad__maps_route_alternatives",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  "rustmad__maps_block_add",
+  "rustmad__maps_block_remove",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
+  "rustmad__maps_sea_check",
+  "rustmad__maps_sea_places",
+  "rustmad__library_search",
+  "rustmad__library_get",
+  "rustmad__library_near",
+  "rustmad__library_along",
+  "rustmad__library_list",
+  "rustmad__library_ingest",
+  "rustmad__fetch_queue",
+]
+auto_approve = []
+allowed_tools = []
 
 # --- Operations agent ---
 # Called only through rustmad `POST /ops/chat` (operations access) → `/webhook?agent=operator`.

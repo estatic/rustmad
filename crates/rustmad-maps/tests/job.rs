@@ -87,6 +87,7 @@ fn sel(ids: &[&str]) -> Selection {
         regions: ids.iter().map(|s| s.to_string()).collect(),
         max_zoom: 12,
         routing: false,
+        sea: false,
     }
 }
 
@@ -615,4 +616,63 @@ async fn region_added_during_graph_rebuilds() {
             e.dir.join("pbf/monaco.osm.pbf")
         ]
     );
+}
+
+#[tokio::test]
+async fn sea_without_routing_takes_pbf_and_builds_sea_data() {
+    use rustmad_maps::sea::{CoastSeg, SeaKind, SeaObject};
+    let mut e = env("");
+    serve_pbf(&mut e, true);
+    let (j, built) = with_seam(jobs(&e));
+    let read: Built = Default::default();
+    let r2 = read.clone();
+    let j = j.with_sea_build(Arc::new(move |p: &[PathBuf]| {
+        r2.lock().unwrap().push(p.to_vec());
+        let o = SeaObject {
+            kind: SeaKind::Light,
+            lat: 43.7,
+            lon: 7.42,
+            name: Some("Monaco light".into()),
+            light: Some("Fl G 4s".into()),
+            osm: 1,
+        };
+        Ok((
+            vec![o],
+            vec![CoastSeg {
+                a: [7.4, 43.7],
+                b: [7.5, 43.75],
+            }],
+        ))
+    }));
+    let mut s = sel(&["monaco"]);
+    s.sea = true;
+    j.start(s, &e.catalog, true).unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert!(e.dir.join("pbf/monaco.osm.pbf").exists(), "PBF downloaded");
+    assert!(built.lock().unwrap().is_empty(), "no graph without routing");
+    assert_eq!(
+        *read.lock().unwrap(),
+        [vec![e.dir.join("pbf/monaco.osm.pbf")]]
+    );
+    assert!(e.dir.join("sea/objects.json").exists());
+    let slot = j.sea();
+    let data = slot.read().unwrap().clone().expect("sea data loaded");
+    assert_eq!(data.objects.len(), 1);
+    assert!(j.snapshot().sea);
+}
+
+#[tokio::test]
+async fn sea_failure_does_not_stop_the_graph() {
+    let mut e = env("");
+    serve_pbf(&mut e, true);
+    let (j, built) = with_seam(jobs(&e));
+    let j = j.with_sea_build(Arc::new(|_: &[PathBuf]| Err("sea broke".to_string())));
+    let mut s = routing(&["monaco"]);
+    s.sea = true;
+    j.start(s, &e.catalog, true).unwrap();
+    match wait_idle(&j).await {
+        JobState::Failed(r) => assert!(r.contains("sea broke"), "{r}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(built.lock().unwrap().len(), 1, "the graph is built anyway");
 }

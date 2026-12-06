@@ -115,6 +115,42 @@ pub fn read_pbf(paths: &[PathBuf], progress: &dyn Fn(f32)) -> Result<RoadGraph, 
     }
 }
 
+/// Sea objects and the coastline from PBF files. `progress` gets 0…1 (two passes).
+pub fn read_sea(
+    paths: &[PathBuf],
+    progress: &dyn Fn(f32),
+) -> Result<(Vec<crate::sea::SeaObject>, Vec<crate::sea::CoastSeg>), String> {
+    let total: u64 = paths
+        .iter()
+        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum::<u64>()
+        .max(1);
+    let read = Arc::new(AtomicU64::new(0));
+    let err: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let pass = |f: &mut dyn FnMut(Elem)| {
+        let mut last = 0.0;
+        let mut tick = |e: Elem| {
+            let p = (read.load(Ordering::Relaxed) as f64 / (2 * total) as f64) as f32;
+            if p - last > 0.01 {
+                last = p;
+                progress(p);
+            }
+            f(e)
+        };
+        if let Err(e) = each(paths, &read, &mut tick) {
+            err.borrow_mut().get_or_insert(e);
+        }
+    };
+    let out = crate::sea::objects::extract(pass, pass);
+    match err.into_inner() {
+        Some(e) => Err(e),
+        None => {
+            progress(1.0);
+            Ok(out)
+        }
+    }
+}
+
 /// MD5 of a file, lowercase hex.
 pub fn md5_file(p: &std::path::Path) -> Result<String, String> {
     use md5::{Digest, Md5};
