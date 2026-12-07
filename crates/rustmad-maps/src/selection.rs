@@ -16,6 +16,9 @@ pub struct Selection {
     /// Also download the PBF and build the road graph.
     #[serde(default)]
     pub routing: bool,
+    /// Also download the PBF and extract sea objects and the coastline.
+    #[serde(default)]
+    pub sea: bool,
 }
 
 impl Default for Selection {
@@ -24,6 +27,7 @@ impl Default for Selection {
             regions: Vec::new(),
             max_zoom: MAX_ZOOM,
             routing: false,
+            sea: false,
         }
     }
 }

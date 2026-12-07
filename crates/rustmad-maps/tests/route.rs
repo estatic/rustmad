@@ -450,7 +450,7 @@ mod people {
     use super::*;
     use rustmad_maps::route::zone_radius_m;
 
-    fn town(pop: &str) -> Router {
+    pub(super) fn town(pop: &str) -> Router {
         let nodes = [
             n(1, 45.0, 15.0),
             n(2, 45.0, 15.03),
@@ -949,5 +949,262 @@ fn real_places() {
                 .collect::<Vec<_>>(),
             t.elapsed().as_secs_f64() * 1e3
         );
+    }
+}
+
+mod analyze {
+    use super::*;
+
+    /// The people::town fixture with a side road at the north loop's middle: a junction
+    /// (graph node) the detour via point can snap to.
+    fn town_with_loop_junction() -> Router {
+        let nodes = [
+            n(1, 45.0, 15.0),
+            n(2, 45.0, 15.03),
+            n(3, 45.0, 15.015),
+            n(7, 45.03, 15.0),
+            n(9, 45.03, 15.015),
+            n(8, 45.03, 15.03),
+            n(10, 45.04, 15.015),
+            Elem::Node {
+                id: 60,
+                lat: 45.0,
+                lon: 15.015,
+                tags: vec![
+                    ("place".into(), "town".into()),
+                    ("name".into(), "Town".into()),
+                    ("population".into(), "2000".into()),
+                ],
+            },
+        ];
+        let ways = [
+            way(1, &[1, 3, 2], &[("highway", "residential")]),
+            way(2, &[1, 7, 9, 8, 2], &[("highway", "residential")]),
+            way(3, &[9, 10], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
+    fn strong_people() -> Settings {
+        Settings {
+            people: Level::Strong,
+            ..Settings::default()
+        }
+    }
+
+    fn km_by_class_sum(a: &rustmad_maps::route::Analysis) -> f64 {
+        a.totals.km_by_class.values().sum()
+    }
+
+    #[test]
+    fn analyze_counts_people_km_and_town_through_centre() {
+        let a = people::town("2000")
+            .analyze(&[A, B], &strong_people())
+            .unwrap();
+        assert!(a.totals.people_km > 0.0, "{:?}", a.totals);
+        assert_eq!(a.towns.len(), 1, "{:?}", a.towns);
+        assert_eq!(a.towns[0].name, "Town");
+        assert!(a.towns[0].km_inside > 0.0);
+        assert!(
+            a.stretches
+                .iter()
+                .any(|s| s.violates.contains(&"people strong".to_string())),
+            "{:?}",
+            a.stretches
+        );
+        assert_eq!(
+            a.totals.violations as usize,
+            a.stretches
+                .iter()
+                .filter(|s| !s.violates.is_empty())
+                .count()
+        );
+    }
+
+    #[test]
+    fn analyze_flags_strong_class_and_totals_match_route() {
+        let s = Settings {
+            motorway: Level::Strong,
+            ..Settings::default()
+        };
+        let r = router();
+        let a = r.analyze(&[A, B], &s).unwrap();
+        let rt = r.route(&[A, B], &s).unwrap();
+        assert!((a.totals.length_km - rt.length_m as f64 / 1000.0).abs() < 0.01);
+        assert!((a.totals.time_min - rt.time_s as f64 / 60.0).abs() < 0.1);
+        assert!((km_by_class_sum(&a) - a.totals.length_km).abs() < 0.01);
+        if a.totals.km_by_class.contains_key("motorway") {
+            assert!(a
+                .stretches
+                .iter()
+                .any(|s| s.violates.contains(&"motorway strong".to_string())));
+        }
+    }
+
+    #[test]
+    fn analyze_merges_short_stretches() {
+        let a = router().analyze(&[A, B], &Settings::default()).unwrap();
+        assert!(
+            a.stretches.len() == 1 || a.stretches.iter().all(|s| s.to_km - s.from_km >= 0.5),
+            "{:?}",
+            a.stretches
+        );
+        assert_eq!(a.stretches.first().unwrap().from_km, 0.0);
+        assert!((a.stretches.last().unwrap().to_km - a.totals.length_km).abs() < 0.01);
+    }
+
+    #[test]
+    fn analysis_judged_by_other_settings() {
+        // Routed with people allowed, judged by the user's "people strong".
+        let (_, a) = people::town("2000")
+            .report_and_analysis_judged(&[A, B], &Settings::default(), &strong_people())
+            .unwrap();
+        assert!(a.totals.violations > 0, "{:?}", a.stretches);
+    }
+
+    #[test]
+    fn alternatives_detour_around_town() {
+        let rt = town_with_loop_junction();
+        let s = strong_people();
+        let (_, base) = rt.report_and_analysis(&[A, B], &s).unwrap();
+        let c = rt.alternatives(&[A, B], &s, &s, 8).unwrap();
+        assert!(!c.is_empty(), "candidates expected");
+        assert!(c.len() <= 8);
+        for k in &c {
+            assert_eq!(k.points.len(), 3, "{k:?}");
+            assert_eq!(k.points[0], A);
+            assert_eq!(k.points[2], B);
+            assert!(!k.label.is_empty());
+        }
+        assert!(
+            c.iter()
+                .any(|k| k.analysis.totals.people_km < base.totals.people_km),
+            "one candidate goes round the town"
+        );
+    }
+
+    #[test]
+    fn alternatives_empty_without_violations() {
+        let c = people::town("2000")
+            .alternatives(&[A, B], &Settings::default(), &Settings::default(), 8)
+            .unwrap();
+        assert!(c.is_empty());
+    }
+
+    /// A 7.9 km road through a town of 2 000 with junctions at the town's edges: only the
+    /// middle arc is near people.
+    fn long_road_through_town() -> Router {
+        let nodes = [
+            n(1, 45.0, 14.95),
+            n(11, 45.0, 15.005),
+            n(12, 45.0, 15.025),
+            n(2, 45.0, 15.05),
+            n(21, 45.01, 15.005),
+            n(22, 45.01, 15.025),
+            Elem::Node {
+                id: 60,
+                lat: 45.0,
+                lon: 15.015,
+                tags: vec![
+                    ("place".into(), "town".into()),
+                    ("name".into(), "Town".into()),
+                    ("population".into(), "2000".into()),
+                ],
+            },
+        ];
+        let ways = [
+            way(1, &[1, 11, 12, 2], &[("highway", "residential")]),
+            way(2, &[11, 21], &[("highway", "residential")]),
+            way(3, &[12, 22], &[("highway", "residential")]),
+        ];
+        let g = build(
+            |f| ways.iter().cloned().for_each(&mut *f),
+            |f| nodes.iter().cloned().for_each(&mut *f),
+            &|_| {},
+        );
+        Router::new(g, None).0
+    }
+
+    #[test]
+    fn analyze_counts_violation_km() {
+        let a = long_road_through_town()
+            .analyze(&[[14.95, 45.0], [15.05, 45.0]], &strong_people())
+            .unwrap();
+        let km: f64 = a
+            .stretches
+            .iter()
+            .filter(|s| !s.violates.is_empty())
+            .map(|s| s.to_km - s.from_km)
+            .sum();
+        assert!(a.totals.violation_km > 0.0);
+        // People: only the km actually near people count, not the whole stretch.
+        let hot: f64 = a.stretches.iter().map(|s| s.hot_km).sum();
+        assert!((a.totals.violation_km - hot).abs() < 1e-9, "{:?}", a.totals);
+        assert!(
+            a.totals.violation_km < km,
+            "hot {} < stretch {km}",
+            a.totals.violation_km
+        );
+    }
+
+    #[test]
+    fn class_violation_counts_the_whole_stretch() {
+        let s = Settings {
+            motorway: Level::Strong,
+            ..Settings::default()
+        };
+        let a = router().analyze(&[A, B], &s).unwrap();
+        let km: f64 = a
+            .stretches
+            .iter()
+            .filter(|x| x.violates.iter().any(|v| v.starts_with("motorway")))
+            .map(|x| x.to_km - x.from_km)
+            .sum();
+        assert!((a.totals.violation_km - km).abs() < 1e-9, "{:?}", a.totals);
+    }
+
+    fn st(from: f64, to: f64, people_km: f64) -> rustmad_maps::route::Stretch {
+        rustmad_maps::route::Stretch {
+            from_km: from,
+            to_km: to,
+            class: "minor".into(),
+            people_km,
+            hot_km: 0.0,
+            start: [15.0, 45.0],
+            end: [15.1, 45.0],
+            violates: vec!["motorway strong".into()],
+        }
+    }
+
+    /// "Better" is decided by km first: the longest violating stretches get the detours.
+    #[test]
+    fn worst_stretches_longest_first() {
+        let s = [st(0.0, 2.0, 1.5), st(2.0, 62.0, 0.1), st(62.0, 70.0, 0.9)];
+        let w = rustmad_maps::route::worst_stretches(&s, 2);
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].from_km, 2.0);
+        assert_eq!(w[1].from_km, 62.0);
+    }
+
+    #[test]
+    fn alternatives_refuse_full_point_list() {
+        let pts: Vec<[f64; 2]> = (0..25).map(|i| [15.0 + i as f64 * 0.001, 45.0]).collect();
+        let e = town_with_loop_junction()
+            .alternatives(&pts, &strong_people(), &strong_people(), 8)
+            .unwrap_err();
+        assert_eq!(e.to_string(), "at most 24 points for detours");
+    }
+
+    #[test]
+    fn analyze_without_people_setting_has_no_violations() {
+        let a = people::town("2000")
+            .analyze(&[A, B], &Settings::default())
+            .unwrap();
+        assert_eq!(a.totals.violations, 0);
     }
 }

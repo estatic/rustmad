@@ -27,6 +27,8 @@ pub enum Reply {
     Http(u16, Value),
     /// Соединение закрывается без `done`.
     Close,
+    /// Сообщение принято, ответа нет (зависший шлюз).
+    Hang,
 }
 
 /// Один принятый запрос.
@@ -147,6 +149,10 @@ async fn run(mut ws: WebSocket, fake: Fake, idx: usize, session: Option<String>)
                         continue;
                     }
                     Reply::Close => return,
+                    Reply::Hang => {
+                        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                        return;
+                    }
                     Reply::Http(..) => unreachable!(),
                 };
                 send(&mut ws, json!({"type": "thinking", "content": "…"})).await;

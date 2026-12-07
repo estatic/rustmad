@@ -132,8 +132,13 @@ fn change_keeps_the_old_backend_and_gives_steps() {
     assert!(back.contains("--to-qdrant"), "{back}");
     let local = answers(Mode::Local, IndexChoice::Disk, None);
     let l = index_steps(&local, IndexChoice::Qdrant, IndexChoice::Disk).join("\n");
+    // The installer writes the config path with the host separator.
+    let cfg_path = std::path::Path::new("/tmp/rm").join("rustmad.toml");
     assert!(
-        l.contains("rustmad-core migrate-index --from-qdrant --switch /tmp/rm/rustmad.toml"),
+        l.contains(&format!(
+            "rustmad-core migrate-index --from-qdrant --switch {}",
+            cfg_path.display()
+        )),
         "{l}"
     );
 }

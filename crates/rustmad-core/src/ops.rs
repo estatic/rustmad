@@ -90,6 +90,7 @@ enum Kind {
 }
 
 const SETTINGS: &[(&str, Kind)] = &[
+    ("llm.active", Kind::Name),
     ("ui.theme", Kind::Theme),
     ("ui.lang", Kind::Lang),
     ("provider.model", Kind::Name),
@@ -215,6 +216,64 @@ pub fn set_setting(state: &AppState, key: &str, value: &str) -> Result<Value, Op
     }
     std::fs::write(path, doc.to_string()).map_err(|e| fail("write", &e))?;
     Ok(json!({"key": key, "value": value.trim(), "restart_required": true}))
+}
+
+/// The live chat provider key: switched at once, no restart.
+pub const LLM_ACTIVE: &str = "llm.active";
+
+/// `set_setting` plus the live effects: `llm.active` switches the chat provider of core
+/// at once and moves the ZeroClaw agents to the entry's `zeroclaw_provider`.
+pub async fn apply_setting(state: &AppState, key: &str, value: &str) -> Result<Value, OpsError> {
+    if key != LLM_ACTIVE {
+        return set_setting(state, key, value);
+    }
+    let path = state
+        .config_path()
+        .ok_or_else(|| OpsError::unavailable("settings are not configured"))?;
+    let cfg = crate::config::Config::load(path).map_err(|e| {
+        eprintln!("rustmad-core: ops llm.active: {e}");
+        OpsError {
+            status: 500,
+            message: "cannot read config file".into(),
+        }
+    })?;
+    let llm_cfg = cfg
+        .llm
+        .as_ref()
+        .ok_or_else(|| OpsError::bad("no [llm] providers in the config"))?;
+    let name = value.trim();
+    let Some(entry) = llm_cfg.providers.get(name) else {
+        let names: Vec<&str> = llm_cfg.providers.keys().map(String::as_str).collect();
+        return Err(OpsError::bad(format!(
+            "llm.active must be one of: {}",
+            names.join(", ")
+        )));
+    };
+    let mut out = set_setting(state, key, name)?;
+    if let Some(llm) = state.llm() {
+        llm.set(name, entry.to_provider());
+    }
+    out["restart_required"] = json!(false);
+    out["zeroclaw"] = json!(match (&entry.zeroclaw_provider, cfg.zeroclaw_url.trim()) {
+        (None, _) => format!("no zeroclaw_provider for {name}"),
+        (_, "") => "not switched: zeroclaw is not configured".to_string(),
+        (Some(zp), url) => match crate::llm::switch_zeroclaw(
+            &state.http,
+            url,
+            cfg.zeroclaw_token.as_deref(),
+            &cfg.zeroclaw_agents,
+            zp,
+        )
+        .await
+        {
+            Ok(_) => "switched".to_string(),
+            Err(e) => {
+                eprintln!("rustmad-core: ops llm.active: zeroclaw: {e}");
+                format!("not switched: {e}")
+            }
+        },
+    });
+    Ok(out)
 }
 
 // --- Подтверждение человеком (C.3) ---
@@ -476,7 +535,7 @@ pub async fn confirm(state: &AppState, id: &str) -> Result<Value, OpsError> {
     let result = match pending.action.clone() {
         Action::Index(req) => index(state, &req),
         Action::Reindex(c) => reindex(state, c.as_deref()),
-        Action::Set { key, value } => set_setting(state, &key, &value),
+        Action::Set { key, value } => apply_setting(state, &key, &value).await,
         Action::Curate(req) => curate(state, req),
         Action::Translate(req) => translate(state, req),
         Action::Component {

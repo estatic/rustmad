@@ -97,3 +97,7 @@
 .maps-marker {
   cursor: grab;
 }
+
+.maps-review-ask input { width: 100%; box-sizing: border-box; }
+.maps-review-table { border-collapse: collapse; margin: 0.3em 0; }
+.maps-review-table th, .maps-review-table td { padding: 0.1em 0.5em; text-align: left; }

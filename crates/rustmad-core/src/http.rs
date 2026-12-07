@@ -29,6 +29,12 @@ pub struct AppState {
     ops_chat: Option<Arc<ChatClient>>,
     /// Navigator agent (maps 3c): `POST /chat` with `agent: "navigator"`.
     nav_chat: Option<Arc<ChatClient>>,
+    /// Route reviewer agent (maps AI review): `POST /maps/review`.
+    review_chat: Option<Arc<ChatClient>>,
+    /// Whole route review (maps candidates + the model's choice).
+    review_timeout: std::time::Duration,
+    /// The live chat LLM provider (`[llm]`, switch `llm.active`).
+    llm: Option<Arc<crate::llm::Llm>>,
     /// Действия агента операций, ждущие подтверждения человека (C.3).
     pending: Arc<crate::ops::PendingStore>,
     /// Курирование тем (D.1). `None` — не настроено.
@@ -60,7 +66,7 @@ pub struct AppState {
     index_dir: Option<Arc<std::path::PathBuf>>,
     /// Coordinates of library articles.
     geo: Option<Arc<crate::geoindex::SharedGeo>>,
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
 }
 
 impl AppState {
@@ -75,6 +81,9 @@ impl AppState {
             chat: None,
             ops_chat: None,
             nav_chat: None,
+            review_chat: None,
+            review_timeout: std::time::Duration::from_secs(120),
+            llm: None,
             pending: Arc::default(),
             curator: None,
             translator: None,
@@ -161,6 +170,35 @@ impl AppState {
     pub fn with_nav_chat(mut self, chat: Arc<ChatClient>) -> Self {
         self.nav_chat = Some(chat);
         self
+    }
+
+    /// Route reviewer agent of ZeroClaw (`POST /maps/review`).
+    pub fn with_review_chat(mut self, chat: Arc<ChatClient>) -> Self {
+        self.review_chat = Some(chat);
+        self
+    }
+
+    pub fn with_llm(mut self, llm: Arc<crate::llm::Llm>) -> Self {
+        self.llm = Some(llm);
+        self
+    }
+
+    pub fn llm(&self) -> Option<&Arc<crate::llm::Llm>> {
+        self.llm.as_ref()
+    }
+
+    /// Time limit of `POST /maps/review` (default 120 s).
+    pub fn with_review_timeout(mut self, t: std::time::Duration) -> Self {
+        self.review_timeout = t;
+        self
+    }
+
+    pub(crate) fn review_timeout(&self) -> std::time::Duration {
+        self.review_timeout
+    }
+
+    pub(crate) fn review_chat(&self) -> Option<&Arc<ChatClient>> {
+        self.review_chat.as_ref()
     }
 
     pub fn with_open_ops(mut self, open: bool) -> Self {
@@ -392,6 +430,7 @@ pub fn router(state: AppState) -> Router {
         .route("/geo/along", post(geo_along))
         .route("/ops/jobs/{id}", get(ingest_status))
         .route("/chat", post(chat))
+        .route("/maps/review", post(crate::review::http_review))
         .route("/web/summary", get(web_summary))
         .route("/ops/web/import", post(ops_web_import))
         .route("/ops/web/import/{id}", get(ops_web_import_status))
@@ -609,7 +648,10 @@ async fn require_token(State(state): State<AppState>, req: Request, next: Next) 
 
 /// Маршруты операций C.1 и `api`/`events` компонентов (спека компонентов §8.1).
 fn is_ops_path(path: &str) -> bool {
-    path == "/mcp/ops" || path.starts_with("/ops/") || is_component_ops(path)
+    path == "/mcp/ops"
+        || path.starts_with("/ops/")
+        || path == "/maps/review"
+        || is_component_ops(path)
 }
 
 /// Страница компонента (не static/public): выдаёт cookie сеанса, как страницы UI.
@@ -736,7 +778,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 async fn services(State(state): State<AppState>) -> Response {
-    let statuses = check_all(&state.http, &state.services).await;
+    let mut statuses = check_all(&state.http, &state.services).await;
+    if let Some(z) = crate::llm::zeroclaw_status(&state).await {
+        statuses.push(z);
+    }
     Json(json!({ "services": statuses })).into_response()
 }
 
@@ -1026,7 +1071,7 @@ async fn ops_settings(
         return error(StatusCode::BAD_REQUEST, "body must be JSON {key, value}");
     };
     ops_response(
-        crate::ops::set_setting(&state, &req.key, &req.value),
+        crate::ops::apply_setting(&state, &req.key, &req.value).await,
         StatusCode::OK,
     )
 }

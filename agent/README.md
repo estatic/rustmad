@@ -11,7 +11,7 @@ Russian version: [docs/ru/agent/README.md](../docs/ru/agent/README.md).
 - ZeroClaw → MCP `https://rustmad.home/mcp` (rustmad-core; needs `Authorization: Bearer <api_token>`).
 - ZeroClaw → LLM `http://10.10.0.143:11434` (Ollama, provider `ollama.home`).
 - Tools: `rustmad__library_search/get/list/ingest` (see `skills/library.md`).
-- Agents: `assistant` (public chat), `navigator` (chat switch "Navigator": routes and places, read only; `skills/navigator.md`), `operator` (`/ui/ops`; `skills/ops.md`).
+- Agents: `assistant` (public chat), `navigator` (chat switch "Navigator": routes and places, read only; `skills/navigator.md`), `operator` (`/ui/ops`; `skills/ops.md`), `reviewer` (the map's "Review with AI" button through `POST /maps/review`; no tools: it chooses one of the detour candidates that maps measured; `skills/reviewer.md`; one turn by `runtime_profiles.reviewer`).
 
 ## Steps (in a FreeBSD jail)
 
@@ -26,7 +26,7 @@ Russian version: [docs/ru/agent/README.md](../docs/ru/agent/README.md).
    (The rustmad-core api_token is in the core jail: `/usr/local/etc/rustmad/rustmad.toml`, key `api_token`.)
 8. `rc.d` (from `docs/book/src/setup/freebsd.md`, better `dist/freebsd/zeroclaw-hardened.rc`), `daemon --host 0.0.0.0` for LAN access. `sysrc zeroclaw_enable=YES zeroclaw_runas=zeroclaw`, `service zeroclaw start`.
 
-9. Skills (by hand, in every mode): `zeroclaw skills bundle add ops` and `zeroclaw skills bundle add nav`; copy `skills/ops.md` → `<ops bundle>/rustmad-ops/SKILL.md` and `skills/navigator.md` → `<nav bundle>/rustmad-navigator/SKILL.md`. Without the skill the navigator works from the tool descriptions only.
+9. Skills (by hand, in every mode): `zeroclaw skills bundle add ops`, `zeroclaw skills bundle add nav` and `zeroclaw skills bundle add review`; copy `skills/ops.md` → `<ops bundle>/rustmad-ops/SKILL.md`, `skills/navigator.md` → `<nav bundle>/rustmad-navigator/SKILL.md` and `skills/reviewer.md` → `<review bundle>/rustmad-reviewer/SKILL.md`. Without the skill the navigator works from the tool descriptions only.
 
 ## Check
 

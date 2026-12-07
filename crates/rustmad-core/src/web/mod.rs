@@ -37,11 +37,16 @@ pub const MAX_PARALLEL_SUMMARIES: usize = 4;
 impl Web {
     /// `net` — `Net::Public` в службе; `Net::AnyForTests` только в тестах.
     pub fn new(cfg: WebCfg, provider: &ProviderCfg, net: fetch::Net) -> Self {
+        Self::from_llm(cfg, crate::llm::Llm::new("default", provider.clone()), net)
+    }
+
+    /// With the live chat provider (switchable in Operations).
+    pub fn from_llm(cfg: WebCfg, llm: std::sync::Arc<crate::llm::Llm>, net: fetch::Net) -> Self {
         Self {
             searx: searx::Searx::new(&cfg),
             fetcher: fetch::Fetcher::new(&cfg, net),
             sets: sets::SetStore::new(std::time::Duration::from_secs(cfg.set_ttl_secs)),
-            summarizer: summary::Summarizer::new(provider),
+            summarizer: summary::Summarizer::from_llm(llm),
             imports: import::ImportStore::default(),
             inflight: std::sync::Mutex::new(std::collections::HashMap::new()),
             work: tokio::sync::Semaphore::new(MAX_PARALLEL_SUMMARIES),

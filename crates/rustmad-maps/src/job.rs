@@ -92,7 +92,9 @@ pub struct Snapshot {
     pub progress: Progress,
     #[serde(default)]
     pub routing: bool,
-    /// `tiles`, `pbf`, `graph` while running.
+    #[serde(default)]
+    pub sea: bool,
+    /// `tiles`, `pbf`, `sea`, `graph` while running.
     #[serde(default)]
     pub phase: String,
     /// Job generation: part of every download queue ref; up on every start and resume,
@@ -106,6 +108,16 @@ pub struct Snapshot {
 
 /// The current router, swapped after a graph build.
 pub type SharedRouter = Arc<std::sync::RwLock<Option<Arc<crate::route::Router>>>>;
+
+/// The current sea data, swapped after the sea phase.
+pub type SharedSea = Arc<std::sync::RwLock<Option<Arc<crate::sea::SeaData>>>>;
+
+/// Test seam for the sea phase: PBF paths → objects and coastline.
+pub type SeaBuild = Arc<
+    dyn Fn(&[PathBuf]) -> Result<(Vec<crate::sea::SeaObject>, Vec<crate::sea::CoastSeg>), String>
+        + Send
+        + Sync,
+>;
 
 /// Test seam for the graph phase: gets the PBF paths.
 pub type GraphBuild = Arc<dyn Fn(&[PathBuf]) -> Result<(), String> + Send + Sync>;
@@ -131,6 +143,8 @@ pub struct Jobs {
     finished: Arc<Mutex<BTreeSet<String>>>,
     watcher: std::sync::Once,
     graph_build: Option<GraphBuild>,
+    sea: SharedSea,
+    sea_build: Option<SeaBuild>,
     /// Memory limit of the graph build child (`buildproc::limit_bytes`).
     graph_mem: Option<u64>,
     snap: Mutex<Snapshot>,
@@ -158,6 +172,8 @@ impl Jobs {
             finished: Default::default(),
             watcher: std::sync::Once::new(),
             graph_build: None,
+            sea: Default::default(),
+            sea_build: None,
             graph_mem: crate::buildproc::limit_bytes(cfg.graph_memory_gb),
             snap: Mutex::new(Snapshot::default()),
             task: Mutex::new(None),
@@ -177,6 +193,19 @@ impl Jobs {
         let mut j = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("with_graph_build before use"));
         j.graph_build = Some(f);
         Arc::new(j)
+    }
+
+    /// Test seam: the sea phase calls `f(paths)` in place of reading the PBFs.
+    #[doc(hidden)]
+    pub fn with_sea_build(self: Arc<Self>, f: SeaBuild) -> Arc<Self> {
+        let mut j = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("with_sea_build before use"));
+        j.sea_build = Some(f);
+        Arc::new(j)
+    }
+
+    /// The sea data slot (shared with the HTTP and MCP handlers).
+    pub fn sea(&self) -> SharedSea {
+        self.sea.clone()
     }
 
     /// The router slot (shared with the HTTP and MCP handlers).
@@ -288,6 +317,7 @@ impl Jobs {
                 regions,
                 progress: Progress::default(),
                 routing: sel.routing,
+                sea: sel.sea,
                 phase: "tiles".into(),
             };
         }
@@ -363,6 +393,7 @@ impl Jobs {
             }
             s.regions.extend(added);
             s.routing = sel.routing;
+            s.sea = sel.sea;
         }
         sel.save(&self.dir)?;
         self.save();
@@ -439,7 +470,8 @@ impl Jobs {
                     return;
                 }
             }
-            if self.snapshot().routing {
+            let snap = self.snapshot();
+            if snap.routing || snap.sea {
                 if let Err((region, reason)) = self.routing_phases().await {
                     self.fail(&region, reason);
                     return;
@@ -598,7 +630,8 @@ impl Jobs {
         Ok(())
     }
 
-    /// PBF downloads, then the graph build and the router swap. Error: (region, reason).
+    /// PBF downloads, then the sea data (when `sea`), then the graph build and the router
+    /// swap (when `routing`). Error: (region, reason).
     async fn routing_phases(self: &Arc<Self>) -> Result<(), (String, String)> {
         self.set_phase("pbf");
         let gen = self.snapshot().gen;
@@ -624,7 +657,6 @@ impl Jobs {
             }
             self.save();
         }
-        self.set_phase("graph");
         let paths: Vec<PathBuf> = self
             .snapshot()
             .regions
@@ -632,6 +664,86 @@ impl Jobs {
             .filter(|r| !r.removed)
             .map(|r| self.pbf_path(&r.id))
             .collect();
+        // A sea failure does not cost the user the router: the graph is built anyway and
+        // the job reports the sea failure after it.
+        let sea = if self.snapshot().sea {
+            self.sea_phase(&paths)
+                .await
+                .map_err(|e| ("sea".to_string(), e))
+        } else {
+            Ok(())
+        };
+        if self.snapshot().routing {
+            self.graph_phase(&paths).await?;
+        }
+        sea
+    }
+
+    /// Run `rustmad-maps <sub> --mem-limit … --out <dir> <pbf>...` and report its progress
+    /// lines in the current phase. Over the memory limit only the child dies; a stopped
+    /// job drops the child (kill_on_drop).
+    async fn build_child(
+        &self,
+        sub: &str,
+        paths: &[PathBuf],
+    ) -> Result<(), crate::buildproc::BuildError> {
+        use crate::buildproc::BuildError;
+        let exe = std::env::current_exe().map_err(|e| BuildError::Failed(e.to_string()))?;
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.arg(sub);
+        if let Some(l) = self.graph_mem {
+            cmd.arg("--mem-limit").arg(l.to_string());
+        }
+        cmd.arg("--out")
+            .arg(&self.dir)
+            .args(paths)
+            // RLIMIT_AS counts address space, not resident memory. glibc: one 64 MB arena
+            // per thread; FreeBSD jemalloc: freed space is retained. Both off for the child
+            // (Slovakia: 1000 → 700 MB address space for a 520 MB resident peak).
+            .env("MALLOC_ARENA_MAX", "2")
+            .env("MALLOC_CONF", "retain:false")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| BuildError::Failed(format!("{sub}: {e}")))?;
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let err_text = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let mut s = String::new();
+            let _ = tokio::io::BufReader::new(stderr)
+                .read_to_string(&mut s)
+                .await;
+            s
+        });
+        let started = Instant::now();
+        let phase = self.snapshot().phase;
+        {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(stdout).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                if let Some(f) = l
+                    .strip_prefix("progress ")
+                    .and_then(|v| v.parse::<f32>().ok())
+                {
+                    self.report_phase(&phase, (f * 1000.0) as u64, 1000, started);
+                }
+            }
+        }
+        let status = child
+            .wait()
+            .await
+            .map_err(|e| BuildError::Failed(e.to_string()))?;
+        let err_text = err_text.await.unwrap_or_default();
+        crate::buildproc::classify(status, &err_text)
+    }
+
+    /// The graph build in a child and the router swap.
+    async fn graph_phase(self: &Arc<Self>, paths: &[PathBuf]) -> Result<(), (String, String)> {
+        self.set_phase("graph");
         let pbf_bytes: u64 = paths
             .iter()
             .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
@@ -648,60 +760,14 @@ impl Jobs {
             return Err(("graph".to_string(), memory(self.graph_mem)));
         }
         if let Some(f) = self.graph_build.clone() {
-            let p = paths.clone();
+            let p = paths.to_vec();
             return tokio::task::spawn_blocking(move || f(&p))
                 .await
                 .map_err(|e| ("graph".to_string(), e.to_string()))?
                 .map_err(|e| ("graph".to_string(), e));
         }
         let fail = |e: String| ("graph".to_string(), e);
-        // The build runs in a child with a hard memory limit: over the limit only the
-        // child dies; a stopped job drops the child (kill_on_drop).
-        let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
-        let mut cmd = tokio::process::Command::new(exe);
-        cmd.arg("build-graph");
-        if let Some(l) = self.graph_mem {
-            cmd.arg("--mem-limit").arg(l.to_string());
-        }
-        cmd.arg("--out")
-            .arg(&self.dir)
-            .args(&paths)
-            // RLIMIT_AS counts address space, not resident memory. glibc: one 64 MB arena
-            // per thread; FreeBSD jemalloc: freed space is retained. Both off for the child
-            // (Slovakia: 1000 → 700 MB address space for a 520 MB resident peak).
-            .env("MALLOC_ARENA_MAX", "2")
-            .env("MALLOC_CONF", "retain:false")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let mut child = cmd.spawn().map_err(|e| fail(format!("build-graph: {e}")))?;
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
-        let err_text = tokio::spawn(async move {
-            use tokio::io::AsyncReadExt;
-            let mut s = String::new();
-            let _ = tokio::io::BufReader::new(stderr)
-                .read_to_string(&mut s)
-                .await;
-            s
-        });
-        let started = Instant::now();
-        {
-            use tokio::io::AsyncBufReadExt;
-            let mut lines = tokio::io::BufReader::new(stdout).lines();
-            while let Ok(Some(l)) = lines.next_line().await {
-                if let Some(f) = l
-                    .strip_prefix("progress ")
-                    .and_then(|v| v.parse::<f32>().ok())
-                {
-                    self.report_phase("graph", (f * 1000.0) as u64, 1000, started);
-                }
-            }
-        }
-        let status = child.wait().await.map_err(|e| fail(e.to_string()))?;
-        let err_text = err_text.await.unwrap_or_default();
-        match crate::buildproc::classify(status, &err_text) {
+        match self.build_child("build-graph", paths).await {
             Ok(()) => {}
             Err(crate::buildproc::BuildError::Memory) => return Err(fail(memory(self.graph_mem))),
             Err(crate::buildproc::BuildError::Failed(m)) => return Err(fail(m)),
@@ -720,6 +786,42 @@ impl Jobs {
         .map_err(|e| fail(e.to_string()))?
         .map_err(fail)?;
         *self.router.write().unwrap() = Some(Arc::new(built));
+        Ok(())
+    }
+
+    /// Sea objects and the coastline from the PBFs, in a child with the build memory
+    /// limit: saved under `<dir>/sea`, then loaded into the sea slot.
+    async fn sea_phase(self: &Arc<Self>, paths: &[PathBuf]) -> Result<(), String> {
+        self.set_phase("sea");
+        if let Some(f) = self.sea_build.clone() {
+            let (dir, p) = (self.dir.clone(), paths.to_vec());
+            tokio::task::spawn_blocking(move || {
+                let (objects, coast) = f(&p)?;
+                crate::sea::store::save(&dir, &objects, &coast).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+        } else {
+            match self.build_child("build-sea", paths).await {
+                Ok(()) => {}
+                Err(crate::buildproc::BuildError::Memory) => {
+                    return Err(match self.graph_mem {
+                        Some(l) => format!(
+                            "not enough memory for the sea data (limit {:.1} GB)",
+                            l as f64 / (1u64 << 30) as f64
+                        ),
+                        None => "not enough memory for the sea data".to_string(),
+                    })
+                }
+                Err(crate::buildproc::BuildError::Failed(m)) => return Err(m),
+            }
+        }
+        let dir = self.dir.clone();
+        let data = tokio::task::spawn_blocking(move || crate::sea::store::load(&dir))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("load the sea data: {e}"))?;
+        *self.sea.write().unwrap() = Some(Arc::new(data));
         Ok(())
     }
 

@@ -19,7 +19,7 @@ chmod 600 "$cfg.new"
 mv -f "$cfg.new" "$cfg"
 # Skills of the rustmad agents (bundles are declared in the template).
 agent=${AGENT_DIR:-/usr/local/share/rustmad/agent}
-for s in nav:rustmad-navigator:navigator.md ops:rustmad-ops:ops.md; do
+for s in nav:rustmad-navigator:navigator.md ops:rustmad-ops:ops.md review:rustmad-reviewer:reviewer.md; do
     b=${s%%:*}; rest=${s#*:}; name=${rest%%:*}; src=${rest#*:}
     d=$HOME/.zeroclaw/shared/skills/$b/$name
     mkdir -p "$d"

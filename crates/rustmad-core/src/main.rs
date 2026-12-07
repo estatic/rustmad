@@ -116,12 +116,21 @@ async fn main() -> ExitCode {
         },
     )
     .with_transcribe(cfg.transcribe.clone());
-    let translator = Arc::new(rustmad_core::translate::Translator::new(
-        &cfg.provider.chat(),
+    // One live chat provider for the translator, the curator and web summaries.
+    let llm = rustmad_core::llm::Llm::new(
+        cfg.llm
+            .as_ref()
+            .map(|l| l.active.as_str())
+            .unwrap_or("default"),
+        cfg.chat_provider(),
+    );
+    let translator = Arc::new(rustmad_core::translate::Translator::from_llm(
+        llm.clone(),
         cfg.translations_dir.clone(),
     ));
     let ingest = ingest.with_translator(translator.clone());
     let mut state = AppState::new(Arc::new(search))
+        .with_llm(llm.clone())
         .with_ingest(Arc::new(ingest))
         .with_api_token(Some(api_token.clone()))
         .with_ops_token(Some(ops_token))
@@ -139,8 +148,8 @@ async fn main() -> ExitCode {
         state = state
             .with_wiki(Arc::new(WikiProxy::new(&cfg.wiki_url)))
             .with_wiki_reader(Arc::new(WikiReader::new(&cfg.wiki_url)))
-            .with_curator(Arc::new(rustmad_core::curate::Curator::new(
-                &cfg.provider.chat(),
+            .with_curator(Arc::new(rustmad_core::curate::Curator::from_llm(
+                llm.clone(),
                 &cfg.wiki_url,
                 cfg.curate_manifest.clone(),
             )));
@@ -168,9 +177,9 @@ async fn main() -> ExitCode {
     }
     state = state.with_files(Arc::new(files));
     if rustmad_core::web::enabled(&cfg.web) {
-        state = state.with_web(Arc::new(rustmad_core::web::Web::new(
+        state = state.with_web(Arc::new(rustmad_core::web::Web::from_llm(
             cfg.web.clone(),
-            &cfg.provider.chat(),
+            llm.clone(),
             rustmad_core::web::fetch::Net::Public,
         )));
     }
@@ -218,6 +227,11 @@ async fn main() -> ExitCode {
             &cfg.zeroclaw_url,
             cfg.zeroclaw_token.clone(),
             &cfg.zeroclaw_nav_agent,
+        )));
+        state = state.with_review_chat(Arc::new(rustmad_core::chat::ChatClient::new(
+            &cfg.zeroclaw_url,
+            cfg.zeroclaw_token.clone(),
+            &cfg.zeroclaw_review_agent,
         )));
     }
     state = state.with_ui(cfg.ui.themes_dir.clone(), cfg.ui.theme.clone());

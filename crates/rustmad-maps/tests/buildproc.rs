@@ -138,3 +138,33 @@ fn serve_need_from_graph_files() {
         "routing graph too large for the memory limit (limit 10.0 GB, needs ~14.0 GB): routing is off"
     );
 }
+
+#[test]
+fn build_sea_bad_arguments_fail() {
+    let out = Command::new(env!("CARGO_BIN_EXE_rustmad-maps"))
+        .args(["build-sea", "--out"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.starts_with("build-sea:"), "{stderr}");
+}
+
+#[test]
+#[ignore]
+fn sea_child_writes_loadable_sea_data() {
+    let dir = std::env::temp_dir().join(format!("buildproc-sea-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rustmad-maps"))
+        .args(["build-sea", "--mem-limit", "4294967296", "--out"])
+        .arg(&dir)
+        .arg(pbf())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(classify(out.status, &stderr), Ok(()), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.lines().any(|l| l == "progress 1.000"), "{stdout}");
+    rustmad_maps::sea::store::load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

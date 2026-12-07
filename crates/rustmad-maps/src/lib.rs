@@ -19,6 +19,7 @@ pub mod pbf;
 pub mod print;
 pub mod progress;
 pub mod route;
+pub mod sea;
 pub mod selection;
 pub mod tiles;
 pub mod ui;
@@ -54,6 +55,8 @@ pub struct AppState {
     route_slots: Arc<tokio::sync::Semaphore>,
     /// Serializes blockage list changes (read-modify-write of the file).
     blockage_lock: std::sync::Mutex<()>,
+    /// Depth grids for the sea check (empty until the depth download exists).
+    depths: Arc<sea::depth::Depths>,
 }
 
 /// A route point: `[lon, lat]` or a place name (the best search hit is used).
@@ -79,12 +82,93 @@ fn resolve(r: &route::Router, points: &[PointArg]) -> Result<Vec<[f64; 2]>, rout
         .collect()
 }
 
+/// Radius of a sea places search around a point.
+pub const SEA_NEAR_M: f64 = 10_000.0;
+
+/// A sea check request: points and the boat; a profile gives the defaults.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SeaCheckRequest {
+    pub points: Vec<PointArg>,
+    #[serde(default)]
+    pub profile: Option<sea::check::Profile>,
+    pub draft_m: f64,
+    pub speed_kn: Option<f64>,
+    pub margin_m: Option<f64>,
+    pub hazard_m: Option<f64>,
+}
+
+impl SeaCheckRequest {
+    /// The boat: profile defaults with the given values on top.
+    pub fn boat(&self) -> Result<sea::check::Boat, SeaError> {
+        let mut b = sea::check::Boat::profile(
+            self.profile.unwrap_or(sea::check::Profile::Beginner),
+            self.draft_m,
+        );
+        if let Some(v) = self.speed_kn {
+            b.speed_kn = v;
+        }
+        if let Some(v) = self.margin_m {
+            b.margin_m = v;
+        }
+        if let Some(v) = self.hazard_m {
+            b.hazard_m = v;
+        }
+        let ok = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
+        if !ok(b.draft_m, 0.0, 30.0)
+            || !ok(b.speed_kn, 0.1, 60.0)
+            || !ok(b.margin_m, 0.0, 20.0)
+            || !ok(b.hazard_m, 0.0, 5000.0)
+        {
+            return Err(SeaError::Invalid(
+                "boat: draft 0–30 m, speed 0.1–60 kn, margin 0–20 m, hazard distance 0–5000 m"
+                    .into(),
+            ));
+        }
+        Ok(b)
+    }
+}
+
+/// The answer of a sea check.
+#[derive(Debug, Clone, Serialize)]
+pub struct SeaCheck {
+    pub legs: Vec<sea::check::LegReport>,
+    pub boat: sea::check::Boat,
+    /// Data sources and their notes, for the attribution line.
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeaError {
+    NotReady,
+    Invalid(String),
+}
+
+impl std::fmt::Display for SeaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SeaError::NotReady => f.write_str("sea data not downloaded (tick Sea in Regions)"),
+            SeaError::Invalid(m) => f.write_str(m),
+        }
+    }
+}
+
+/// The current year with its fraction (for the magnetic model).
+fn decimal_year() -> f64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    1970.0 + secs / 31_556_952.0
+}
+
 /// A route request: `[lon, lat]` points in order and the settings.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct RouteRequest {
     pub points: Vec<PointArg>,
     #[serde(default)]
     pub settings: route::Settings,
+    /// Settings to count violations against (analysis only); default: `settings`.
+    #[serde(default)]
+    pub judge_settings: Option<route::Settings>,
 }
 
 /// Size estimate of a selection.
@@ -109,6 +193,10 @@ impl AppState {
         let tiles = Arc::new(TileStore::default());
         let jobs = Jobs::new(&cfg, tiles.clone(), sink, fetch);
         jobs.recover();
+        // Stored sea data: small, loaded at once.
+        if let Ok(d) = sea::store::load(&cfg.dir) {
+            *jobs.sea().write().unwrap() = Some(Arc::new(d));
+        }
         // A stored graph: build the CCH in the background (about a second per country).
         let slot = jobs.router();
         let dir = cfg.dir.clone();
@@ -138,6 +226,7 @@ impl AppState {
             lang: RwLock::new("en".into()),
             route_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             blockage_lock: std::sync::Mutex::new(()),
+            depths: Arc::new(sea::depth::Depths(Vec::new())),
         }
     }
 
@@ -188,6 +277,56 @@ impl AppState {
             let _permit = permit;
             let pts = resolve(&r, &req.points)?;
             r.report(&pts, &req.settings)
+        })
+        .await
+        .unwrap_or(Err(route::RouteError::NoRoute))
+    }
+
+    /// The route report and its per-stretch analysis.
+    pub async fn report_and_analysis(
+        &self,
+        req: RouteRequest,
+    ) -> Result<(route::Report, route::Analysis), route::RouteError> {
+        let r = self.router().ok_or(route::RouteError::NotReady)?;
+        if req.points.len() > route::MAX_POINTS {
+            return Err(route::RouteError::TooManyPoints);
+        }
+        let permit = self
+            .route_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| route::RouteError::NotReady)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let pts = resolve(&r, &req.points)?;
+            let judge = req.judge_settings.as_ref().unwrap_or(&req.settings);
+            r.report_and_analysis_judged(&pts, &req.settings, judge)
+        })
+        .await
+        .unwrap_or(Err(route::RouteError::NoRoute))
+    }
+
+    /// Detour candidates around the violating stretches (judged by `judge_settings`).
+    pub async fn alternatives(
+        &self,
+        req: RouteRequest,
+    ) -> Result<Vec<route::Candidate>, route::RouteError> {
+        let r = self.router().ok_or(route::RouteError::NotReady)?;
+        if req.points.len() > route::MAX_POINTS {
+            return Err(route::RouteError::TooManyPoints);
+        }
+        let permit = self
+            .route_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| route::RouteError::NotReady)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let pts = resolve(&r, &req.points)?;
+            let judge = req.judge_settings.as_ref().unwrap_or(&req.settings);
+            r.alternatives(&pts, &req.settings, judge, route::ALT_MAX)
         })
         .await
         .unwrap_or(Err(route::RouteError::NoRoute))
@@ -258,6 +397,121 @@ impl AppState {
     ) -> Result<Vec<route::PlaceHit>, route::RouteError> {
         let r = self.router().ok_or(route::RouteError::NotReady)?;
         Ok(r.find_place(q, limit.clamp(1, 50)))
+    }
+
+    /// The sea data, once extracted or loaded.
+    pub fn sea(&self) -> Option<Arc<sea::SeaData>> {
+        self.jobs.sea().read().unwrap().clone()
+    }
+
+    /// Check a hand-made sea route leg by leg.
+    pub async fn sea_check(&self, req: SeaCheckRequest) -> Result<SeaCheck, SeaError> {
+        let sea = self.sea().ok_or(SeaError::NotReady)?;
+        if req.points.len() < 2 {
+            return Err(SeaError::Invalid("give at least two points".into()));
+        }
+        if req.points.len() > route::MAX_POINTS {
+            return Err(SeaError::Invalid(format!(
+                "at most {} points",
+                route::MAX_POINTS
+            )));
+        }
+        let boat = req.boat()?;
+        let router = self.router();
+        let points = req
+            .points
+            .iter()
+            .map(|p| match p {
+                PointArg::Coord(c) => Ok(*c),
+                PointArg::Name(n) => sea
+                    .find(n, None, 1)
+                    .first()
+                    .map(|o| [o.lon, o.lat])
+                    .or_else(|| {
+                        let r = router.as_ref()?;
+                        r.find_place(n, 1).first().map(|h| [h.lon, h.lat])
+                    })
+                    .ok_or_else(|| {
+                        SeaError::Invalid(format!(
+                            "unknown place: {}",
+                            n.chars().take(80).collect::<String>()
+                        ))
+                    }),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (i, p) in points.iter().enumerate() {
+            if !(p[0].is_finite()
+                && p[1].is_finite()
+                && (-180.0..=180.0).contains(&p[0])
+                && (-90.0..=90.0).contains(&p[1]))
+            {
+                return Err(SeaError::Invalid(format!(
+                    "point {}: give [lon, lat] with lon −180…180, lat −90…90",
+                    i + 1
+                )));
+            }
+        }
+        for (i, w) in points.windows(2).enumerate() {
+            let nm = sea::check::leg_nm(w[0], w[1]);
+            if nm > sea::check::MAX_LEG_NM {
+                return Err(SeaError::Invalid(format!(
+                    "leg {}→{} is {nm:.0} NM: split it into legs of at most {:.0} NM",
+                    i + 1,
+                    i + 2,
+                    sea::check::MAX_LEG_NM
+                )));
+            }
+        }
+        let depths = self.depths.clone();
+        let b = boat.clone();
+        // Shares the CPU slots with routes; the permit lives inside the blocking task.
+        let permit = self
+            .route_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| SeaError::Invalid("service is stopping".into()))?;
+        let legs = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            sea::check::check(&points, &b, &depths, &sea, decimal_year())
+        })
+        .await
+        .map_err(|e| SeaError::Invalid(e.to_string()))?;
+        let mut sources = vec![
+            "Sea objects and coastline: OpenStreetMap / OpenSeaMap contributors (ODbL)".to_string(),
+            "Magnetic variation: WMM2025 (NOAA NCEI / BGS)".to_string(),
+        ];
+        if self.depths.0.is_empty() {
+            sources.push("Depth: no depth data downloaded".into());
+        }
+        Ok(SeaCheck {
+            legs,
+            boat,
+            sources,
+        })
+    }
+
+    /// Sea places by name (`q`) or near a `[lon, lat]` point, optionally of one kind.
+    pub fn sea_places(
+        &self,
+        q: Option<&str>,
+        near: Option<[f64; 2]>,
+        kind: Option<sea::SeaKind>,
+        limit: usize,
+    ) -> Result<Vec<sea::SeaObject>, SeaError> {
+        let sea = self.sea().ok_or(SeaError::NotReady)?;
+        let limit = limit.clamp(1, 50);
+        let hits: Vec<&sea::SeaObject> = match (q, near) {
+            (Some(q), _) => sea.find(q, kind, limit),
+            (None, Some([lon, lat])) => sea
+                .near(lat, lon, SEA_NEAR_M)
+                .into_iter()
+                .filter(|o| kind.is_none_or(|k| o.kind == k))
+                .take(limit)
+                .collect(),
+            (None, None) => return Err(SeaError::Invalid("give q or near".into())),
+        };
+        Ok(hits.into_iter().cloned().collect())
     }
 
     /// The router, once a graph is built or loaded.
