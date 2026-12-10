@@ -437,6 +437,7 @@ pub fn router(state: AppState) -> Router {
         .route("/search", get(search))
         .route("/mcp", post(crate::mcp::handle))
         .route("/mcp/ops", post(crate::mcp::handle_ops))
+        .route("/mcp/public", post(crate::mcp::handle_public))
         .route("/ops/index", post(ops_index))
         .route("/ops/reindex", post(ops_reindex))
         .route("/ops/settings", get(ops_settings_get).post(ops_settings))
