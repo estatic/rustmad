@@ -4,6 +4,8 @@
 pub mod command;
 pub mod config;
 pub mod i18n;
+pub mod proto;
 pub mod session;
 pub mod settings;
 pub mod text;
+pub mod transport;
