@@ -36,4 +36,5 @@ pub mod translate;
 pub mod ui;
 pub mod web;
 pub mod wiki;
+pub mod zim_catalog;
 pub mod zim_reader;
