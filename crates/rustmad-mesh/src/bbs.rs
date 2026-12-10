@@ -195,10 +195,11 @@ impl Bbs {
             Command::Empty => self.one("empty", Outcome::Empty),
             Command::Question(q) => {
                 let lang = (self.lang)();
-                let answer = self
-                    .answers
-                    .answer(&q, scope, &from.to_string(), &lang)
-                    .await;
+                // One LLM session per node and scope, so a public-scope request never
+                // continues a conversation held under the whole base. The core accepts
+                // only [A-Za-z0-9._-] in a session id.
+                let session_id = format!("{:08x}-{}", from.0, scope.as_str());
+                let answer = self.answers.answer(&q, scope, &session_id, &lang).await;
                 let p = split_packets(answer.text(), s.packet_bytes, s.max_packets);
                 let (hits, outcome) = match answer {
                     Answer::Llm { .. } => (Vec::new(), Outcome::Llm),

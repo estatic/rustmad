@@ -62,13 +62,15 @@ impl Transport for FakeNode {
 struct FakeAnswers {
     hang: AtomicBool,
     calls: Mutex<Vec<(String, Scope)>>,
+    sessions: Mutex<Vec<String>>,
     reply: Mutex<Option<Answer>>,
 }
 
 #[async_trait::async_trait]
 impl Answers for FakeAnswers {
-    async fn answer(&self, q: &str, scope: Scope, _s: &str, _l: &str) -> Answer {
+    async fn answer(&self, q: &str, scope: Scope, s: &str, _l: &str) -> Answer {
         self.calls.lock().unwrap().push((q.to_string(), scope));
+        self.sessions.lock().unwrap().push(s.to_string());
         if self.hang.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
@@ -378,4 +380,41 @@ async fn at_most_four_answers_at_once() {
         .tail(10)
         .iter()
         .any(|e| e.outcome == Outcome::RateLimited));
+}
+
+#[tokio::test(start_paused = true)]
+async fn llm_sessions_are_split_by_scope() {
+    let r = rig(Settings {
+        mode: Mode::Open,
+        ..on()
+    });
+    say(&r, A, "q").await;
+    settle(40).await;
+    // Same `from`, no PKI: a spoofer gets public scope and must not share the LLM session.
+    let m = InboundText {
+        id: 10,
+        from: A,
+        to: ME,
+        channel: 0,
+        text: "q2".into(),
+        pki: false,
+        public_key: vec![],
+    };
+    r.tx.send(Inbound::Text(m)).await.unwrap();
+    settle(40).await;
+    let calls = r.answers.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls.iter().map(|c| c.1).collect::<Vec<_>>(),
+        [Scope::All, Scope::Public]
+    );
+    let sessions = r.answers.sessions.lock().unwrap().clone();
+    assert_ne!(sessions[0], sessions[1]);
+    // The core accepts only [A-Za-z0-9._-] in a session id.
+    for id in &sessions {
+        assert!(
+            id.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+            "bad session id {id}"
+        );
+    }
 }
