@@ -37,5 +37,6 @@ pub mod ui;
 pub mod web;
 pub mod wiki;
 pub mod zim_catalog;
+pub mod zim_download;
 pub mod zim_reader;
 pub mod zim_sources;

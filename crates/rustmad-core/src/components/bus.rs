@@ -30,8 +30,31 @@ const MAX_PACKET_IN: usize = 268_435_455;
 /// Событие компонента: `(id, name, {"ts","data"})`.
 pub type ComponentEvent = (String, String, Value);
 
+/// Requests of the core to the download queue go through the bus client once it is up.
+#[derive(Default)]
+struct BusOutbox(std::sync::Mutex<Option<AsyncClient>>);
+
+impl rustmad_component::fetch::Outbox for BusOutbox {
+    fn send(&self, body: Value) -> Result<(), String> {
+        let b = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+        match self.0.lock().unwrap().as_ref() {
+            Some(c) => c
+                .try_publish(FETCH_REQUESTS, QoS::AtLeastOnce, false, b)
+                .map_err(|e| e.to_string()),
+            None => Err("no broker".into()),
+        }
+    }
+}
+
+/// The core as a requester of the download queue.
+pub const FETCH_REQUESTER: &str = "core";
+const FETCH_REQUESTS: &str = "rustmad/fetch/requests/core";
+const FETCH_TASKS: &str = "rustmad/fetch/tasks/core/";
+
 pub struct Components {
     pub registry: Registry,
+    fetch: Arc<rustmad_component::fetch::FetchClient>,
+    outbox: Arc<BusOutbox>,
     /// Кэш MCP компонентов (инструменты, инструкции).
     pub gateway: Arc<Gateway>,
     events: broadcast::Sender<ComponentEvent>,
@@ -42,7 +65,10 @@ pub struct Components {
 impl Components {
     pub fn new(registry: Registry) -> Self {
         let (events, _) = broadcast::channel(EVENTS_CAPACITY);
+        let outbox = Arc::new(BusOutbox::default());
         Self {
+            fetch: rustmad_component::fetch::FetchClient::new(FETCH_REQUESTER, outbox.clone()),
+            outbox,
             registry,
             gateway: Arc::new(Gateway::default()),
             events,
@@ -83,6 +109,11 @@ impl Components {
             .collect()
     }
 
+    /// The client of the download queue (requester `core`).
+    pub fn fetch(&self) -> Arc<rustmad_component::fetch::FetchClient> {
+        self.fetch.clone()
+    }
+
     pub fn subscribe_events(&self) -> broadcast::Receiver<ComponentEvent> {
         self.events.subscribe()
     }
@@ -96,6 +127,12 @@ fn save(c: &Components) {
 
 /// Разбирает одно сообщение MQTT. Чужие темы и мусор — пропуск (с записью в журнал).
 pub fn handle_publish(c: &Components, topic: &str, payload: &[u8]) {
+    if let Some(r) = topic.strip_prefix(FETCH_TASKS) {
+        if !r.is_empty() && !r.contains('/') {
+            c.fetch.on_task(r, payload);
+        }
+        return;
+    }
     match parse_topic(topic) {
         Some(Topic::Manifest(id)) => {
             if payload.is_empty() {
@@ -117,37 +154,52 @@ pub fn handle_publish(c: &Components, topic: &str, payload: &[u8]) {
         }
         Some(Topic::Status(id)) => match payload {
             b"online" => {
+                if id == "fetch" {
+                    c.fetch.set_online(true);
+                }
                 c.registry.set_status(&id, Status::Online);
                 c.spawn_refresh(&id);
             }
-            b"offline" => c.registry.set_status(&id, Status::Offline),
+            b"offline" => {
+                if id == "fetch" {
+                    c.fetch.set_online(false);
+                }
+                c.registry.set_status(&id, Status::Offline)
+            }
             _ => {}
         },
-        Some(Topic::Event { id, name }) => {
-            // Имя идёт в SSE `event:`: управляющие символы (`\n`, `\r`) ломают поток.
-            if payload.len() > MAX_EVENT_BYTES
-                || name.chars().any(char::is_control)
-                || c.registry.get(&id).is_none()
-            {
-                return;
-            }
-            if let Ok(v) = serde_json::from_slice::<Value>(payload) {
-                if matches!(name.as_str(), "progress" | "done" | "failed") && v["data"].is_object()
-                {
-                    c.last_task.lock().unwrap().insert(
-                        id.clone(),
-                        (name.clone(), v["data"].clone(), crate::jobs::unix_now()),
-                    );
-                }
-                // Нет получателей — не ошибка.
-                let _ = c.events.send((id, name, v));
-            }
+        Some(Topic::Event { id, name }) if id == "fetch" && name == "progress" => {
+            c.fetch.on_progress(payload);
+            // Also an event of a registered component (Downloads page, SSE).
+            forward_event(c, id, name, payload);
         }
+        Some(Topic::Event { id, name }) => forward_event(c, id, name, payload),
         None => {}
     }
 }
 
-const FILTERS: [&str; 3] = [
+fn forward_event(c: &Components, id: String, name: String, payload: &[u8]) {
+    // Имя идёт в SSE `event:`: управляющие символы (`\n`, `\r`) ломают поток.
+    if payload.len() > MAX_EVENT_BYTES
+        || name.chars().any(char::is_control)
+        || c.registry.get(&id).is_none()
+    {
+        return;
+    }
+    if let Ok(v) = serde_json::from_slice::<Value>(payload) {
+        if matches!(name.as_str(), "progress" | "done" | "failed") && v["data"].is_object() {
+            c.last_task.lock().unwrap().insert(
+                id.clone(),
+                (name.clone(), v["data"].clone(), crate::jobs::unix_now()),
+            );
+        }
+        // Нет получателей — не ошибка.
+        let _ = c.events.send((id, name, v));
+    }
+}
+
+const FILTERS: [&str; 4] = [
+    "rustmad/fetch/tasks/core/+",
     "rustmad/components/+/manifest",
     "rustmad/components/+/status",
     "rustmad/+/events/#",
@@ -186,6 +238,7 @@ fn spawn_inner(
         opts.set_keep_alive(Duration::from_secs(30));
         opts.set_max_packet_size(MAX_PACKET_IN, MAX_PACKET_OUT);
         let (client, mut el) = AsyncClient::new(opts, 16);
+        *c.outbox.0.lock().unwrap() = Some(client.clone());
         let mut last_log: Option<Instant> = None;
         let mut sent: Option<crate::i18n::Lang> = None;
         let mut tick =

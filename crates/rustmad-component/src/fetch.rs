@@ -162,6 +162,16 @@ impl FetchClient {
             .map(|(s, _)| s.clone())
     }
 
+    /// The reason of a failed task, if fetch gave one.
+    pub fn reason(&self, r#ref: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .tasks
+            .get(r#ref)
+            .and_then(|(_, r)| r.clone())
+    }
+
     pub fn progress(&self, r#ref: &str) -> Option<(u64, Option<u64>)> {
         self.inner.lock().unwrap().progress.get(r#ref).copied()
     }
