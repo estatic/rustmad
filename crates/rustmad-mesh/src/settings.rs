@@ -117,12 +117,22 @@ impl Store {
             .clone()
     }
 
-    /// Writes the file atomically (temp file + rename), then switches the settings.
+    /// Replaces the settings (see [`Store::update`]).
     pub fn set(&self, s: Settings) -> std::io::Result<()> {
+        self.update(|cur| *cur = s).map(|_| ())
+    }
+
+    /// Reads, changes and saves the settings under one write lock, so two writers
+    /// (the page and a key pin) never lose each other's change. The file is written
+    /// atomically (temp file + rename) before the new settings switch on.
+    pub fn update(&self, f: impl FnOnce(&mut Settings)) -> std::io::Result<Settings> {
+        let mut cur = self.current.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = cur.clone();
+        f(&mut next);
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&s)?)?;
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&next)?)?;
         std::fs::rename(&tmp, &self.path)?;
-        *self.current.write().unwrap_or_else(|e| e.into_inner()) = s;
-        Ok(())
+        *cur = next.clone();
+        Ok(next)
     }
 }

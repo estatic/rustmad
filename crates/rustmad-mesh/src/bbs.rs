@@ -168,9 +168,15 @@ impl Bbs {
 
     /// Pins the key of an allowed node on its first PKI message.
     fn pin(&self, node: NodeId, key: &[u8]) {
-        let mut s = self.settings.get();
-        s.pins.insert(node, crate::gate::hex(key));
-        if let Err(e) = self.settings.set(s) {
+        let key = crate::gate::hex(key);
+        // The list may have changed since the decision: pin only a node still allowed
+        // and still without a pin.
+        let r = self.settings.update(|s| {
+            if s.allow.contains(&node) && !s.pins.contains_key(&node) {
+                s.pins.insert(node, key);
+            }
+        });
+        if let Err(e) = r {
             eprintln!("rustmad-mesh: pin {node}: {e}");
         }
     }

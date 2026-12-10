@@ -61,3 +61,28 @@ fn broken_file_gives_defaults() {
     std::fs::write(dir.path().join("settings.json"), "{not json").unwrap();
     assert_eq!(Store::open(dir.path()).get(), Settings::default());
 }
+
+#[test]
+fn concurrent_updates_lose_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(Store::open(dir.path()));
+    let threads: Vec<_> = (0..8u32)
+        .map(|t| {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                for i in 0..25u32 {
+                    store
+                        .update(|s| {
+                            s.pins.insert(NodeId(t * 100 + i), "aa".into());
+                        })
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(store.get().pins.len(), 200);
+    assert_eq!(Store::open(dir.path()).get().pins.len(), 200);
+}

@@ -66,13 +66,15 @@ async fn settings_put(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": e })));
     }
     // Pins are learned from the air, not set by the page: keep them for nodes still allowed.
-    let mut new = new;
-    new.pins = s.settings.get().pins;
-    new.pins.retain(|n, _| new.allow.contains(n));
-    match s.settings.set(new.clone()) {
-        Ok(()) => (
+    let saved = s.settings.update(|cur| {
+        let mut pins = std::mem::take(&mut cur.pins);
+        pins.retain(|n, _| new.allow.contains(n));
+        *cur = Settings { pins, ..new };
+    });
+    match saved {
+        Ok(saved) => (
             StatusCode::OK,
-            Json(serde_json::to_value(new).unwrap_or_default()),
+            Json(serde_json::to_value(saved).unwrap_or_default()),
         ),
         Err(e) => {
             eprintln!("rustmad-mesh: settings: {e}");
