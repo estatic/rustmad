@@ -8,6 +8,8 @@ const ME: NodeId = NodeId(1);
 const FRIEND: NodeId = NodeId(2);
 const STRANGER: NodeId = NodeId(3);
 
+const KEY: [u8; 4] = [1, 2, 3, 4];
+
 fn msg(from: NodeId, to: NodeId) -> InboundText {
     InboundText {
         id: 1,
@@ -15,6 +17,16 @@ fn msg(from: NodeId, to: NodeId) -> InboundText {
         to,
         channel: 0,
         text: "q".into(),
+        pki: true,
+        public_key: KEY.to_vec(),
+    }
+}
+
+fn plain(from: NodeId) -> InboundText {
+    InboundText {
+        pki: false,
+        public_key: vec![],
+        ..msg(from, ME)
     }
 }
 
@@ -122,6 +134,88 @@ fn per_node_rate_limit() {
             &s,
             &mut l,
             t0 + Duration::from_secs(31)
+        ),
+        Decision::Reply { .. }
+    ));
+}
+
+#[test]
+fn allowed_node_without_pki_is_a_stranger() {
+    let mut l = Limits::default();
+    let now = Instant::now();
+    assert_eq!(
+        decide(&plain(FRIEND), ME, &on(Mode::Allowlist), &mut l, now),
+        Decision::Ignore(Reason::NoPki)
+    );
+    assert_eq!(
+        decide(
+            &plain(FRIEND),
+            ME,
+            &on(Mode::Open),
+            &mut l,
+            now + Duration::from_secs(60)
+        ),
+        Decision::Reply {
+            scope: Scope::Public
+        }
+    );
+}
+
+#[test]
+fn pinned_key_must_match() {
+    let mut l = Limits::default();
+    let now = Instant::now();
+    let mut s = on(Mode::Allowlist);
+    s.pins.insert(FRIEND, "01020304".into());
+    assert_eq!(
+        decide(&msg(FRIEND, ME), ME, &s, &mut l, now),
+        Decision::Reply { scope: Scope::All }
+    );
+    s.pins.insert(FRIEND, "ffffffff".into());
+    assert_eq!(
+        decide(
+            &msg(FRIEND, ME),
+            ME,
+            &s,
+            &mut l,
+            now + Duration::from_secs(60)
+        ),
+        Decision::Ignore(Reason::KeyMismatch)
+    );
+}
+
+#[test]
+fn global_request_limit() {
+    let mut l = Limits::default();
+    let t0 = Instant::now();
+    let s = on(Mode::Open);
+    for i in 0..12 {
+        let d = decide(
+            &msg(NodeId(100 + i), ME),
+            ME,
+            &s,
+            &mut l,
+            t0 + Duration::from_secs(u64::from(i)),
+        );
+        assert!(matches!(d, Decision::Reply { .. }), "{i}: {d:?}");
+    }
+    assert_eq!(
+        decide(
+            &msg(NodeId(500), ME),
+            ME,
+            &s,
+            &mut l,
+            t0 + Duration::from_secs(20)
+        ),
+        Decision::Ignore(Reason::GlobalRate)
+    );
+    assert!(matches!(
+        decide(
+            &msg(NodeId(501), ME),
+            ME,
+            &s,
+            &mut l,
+            t0 + Duration::from_secs(61)
         ),
         Decision::Reply { .. }
     ));

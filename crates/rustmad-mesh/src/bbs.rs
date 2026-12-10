@@ -16,6 +16,9 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+/// Answers worked out at once; more requests are dropped (journaled).
+pub const MAX_ANSWERING: usize = 4;
+
 /// How long a packet waits for its ack before the one resend.
 const ACK_WAIT: Duration = Duration::from_secs(30);
 /// Window of the air budget (`packets_per_min`).
@@ -40,6 +43,7 @@ pub struct Bbs {
     link: watch::Receiver<LinkStatus>,
     sessions: Arc<Sessions>,
     limits: Mutex<Limits>,
+    answering: Arc<tokio::sync::Semaphore>,
 }
 
 /// What one command produced.
@@ -67,6 +71,7 @@ impl Bbs {
             link,
             sessions: Arc::new(Sessions::new(ttl)),
             limits: Mutex::new(Limits::default()),
+            answering: Arc::new(tokio::sync::Semaphore::new(MAX_ANSWERING)),
         }
     }
 
@@ -136,7 +141,15 @@ impl Bbs {
             }
             Decision::Reply { scope } => scope,
         };
+        if scope == Scope::All && !s.pins.contains_key(&m.from) {
+            self.pin(m.from, &m.public_key);
+        }
+        let Ok(permit) = self.answering.clone().try_acquire_owned() else {
+            self.journal.append(&entry(Outcome::RateLimited, 0, 0));
+            return;
+        };
         tokio::spawn(async move {
+            let _permit = permit;
             let t0 = Instant::now();
             let reply = self.reply(parse(&m.text), m.from, scope, &s).await;
             let ms = t0.elapsed().as_millis() as u64;
@@ -151,6 +164,15 @@ impl Bbs {
                     .await;
             }
         });
+    }
+
+    /// Pins the key of an allowed node on its first PKI message.
+    fn pin(&self, node: NodeId, key: &[u8]) {
+        let mut s = self.settings.get();
+        s.pins.insert(node, crate::gate::hex(key));
+        if let Err(e) = self.settings.set(s) {
+            eprintln!("rustmad-mesh: pin {node}: {e}");
+        }
     }
 
     fn one(&self, key: &str, outcome: Outcome) -> Reply {
@@ -179,6 +201,7 @@ impl Bbs {
                     Answer::CoreDown { .. } => (Vec::new(), Outcome::CoreDown),
                 };
                 let session = Session {
+                    scope,
                     hits,
                     hit_pos: [0; 3],
                     rest: p.rest,
@@ -191,7 +214,10 @@ impl Bbs {
             }
             Command::More(n) => {
                 let i = usize::from(n.max(1)) - 1;
-                let Some(mut sess) = self.sessions.get(&from, now()).filter(|x| i < x.hits.len())
+                let Some(mut sess) = self
+                    .sessions
+                    .get(&from, now())
+                    .filter(|x| i < x.hits.len() && readable(x.scope, scope))
                 else {
                     return self.one("no_session", Outcome::NoSession);
                 };
@@ -209,7 +235,10 @@ impl Bbs {
                 }
             }
             Command::Continue => {
-                let Some(mut sess) = self.sessions.get(&from, now()).filter(|x| x.rest.is_some())
+                let Some(mut sess) = self
+                    .sessions
+                    .get(&from, now())
+                    .filter(|x| x.rest.is_some() && readable(x.scope, scope))
                 else {
                     return self.one("no_session", Outcome::NoSession);
                 };
@@ -224,6 +253,11 @@ impl Bbs {
             }
         }
     }
+}
+
+/// A session made under `made` may be read under `now`: never wider than today's scope.
+fn readable(made: Scope, now: Scope) -> bool {
+    !(made == Scope::All && now == Scope::Public)
 }
 
 /// Sends whole answers one after another: a gap between packets, at most

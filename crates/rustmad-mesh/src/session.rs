@@ -1,5 +1,6 @@
 //! Per-node memory between messages: the last found items and the unsent rest.
 
+use crate::answer::Scope;
 use crate::settings::NodeId;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -14,12 +15,17 @@ pub struct Hit {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
+    /// Scope of the question that made the session; a narrower scope cannot read it.
+    pub scope: Scope,
     pub hits: Vec<Hit>,
     /// Bytes of `hits[i].text` already sent.
     pub hit_pos: [usize; 3],
     /// Text of the last answer that did not fit (`+`).
     pub rest: Option<String>,
 }
+
+/// Most sessions kept; the least recently touched go first.
+pub const MAX_SESSIONS: usize = 256;
 
 pub struct Sessions {
     ttl: Duration,
@@ -44,5 +50,19 @@ impl Sessions {
     pub fn put(&self, node: NodeId, session: Session, now: Instant) {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         map.insert(node, (session, now));
+        while map.len() > MAX_SESSIONS {
+            let Some(oldest) = map.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| *k) else {
+                break;
+            };
+            map.remove(&oldest);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }

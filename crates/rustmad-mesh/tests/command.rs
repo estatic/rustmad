@@ -1,3 +1,4 @@
+use rustmad_mesh::answer::Scope;
 use rustmad_mesh::command::{parse, Command};
 use rustmad_mesh::i18n::tr;
 use rustmad_mesh::session::{Hit, Session, Sessions};
@@ -24,6 +25,7 @@ fn parses_commands() {
 
 fn session() -> Session {
     Session {
+        scope: Scope::All,
         hits: vec![Hit {
             title: "Ток".into(),
             text: "Ток — движение зарядов.".into(),
@@ -64,4 +66,21 @@ fn strings_fit_one_packet() {
     }
     assert_eq!(tr("de", "help"), tr("en", "help"));
     assert_ne!(tr("ru", "help"), tr("en", "help"));
+}
+
+#[test]
+fn sessions_are_capped() {
+    let s = Sessions::new(Duration::from_secs(1800));
+    let t0 = Instant::now();
+    for i in 0..300u32 {
+        s.put(
+            NodeId(i),
+            session(),
+            t0 + Duration::from_millis(u64::from(i)),
+        );
+    }
+    assert!(s.len() <= 256);
+    // The newest stays, the oldest went.
+    assert!(s.get(&NodeId(299), t0 + Duration::from_secs(1)).is_some());
+    assert!(s.get(&NodeId(0), t0 + Duration::from_secs(1)).is_none());
 }

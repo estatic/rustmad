@@ -115,6 +115,8 @@ fn text_packet(id: u32, from: u32, to: u32, text: &str) -> FromRadio {
                 payload: text.as_bytes().to_vec(),
                 request_id: 0,
             }),
+            public_key: vec![9, 9],
+            pki_encrypted: true,
         }),
         ..Default::default()
     }
@@ -166,6 +168,8 @@ async fn recv_decodes_text_ack_and_empty() {
                 (42, NodeId(PEER), NodeId(ME), 0)
             );
             assert_eq!(m.text, "что такое ток");
+            assert!(m.pki);
+            assert_eq!(m.public_key, [9, 9]);
         }
         other => panic!("{other:?}"),
     }

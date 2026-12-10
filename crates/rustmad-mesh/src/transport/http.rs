@@ -116,6 +116,8 @@ fn inbound(f: FromRadio) -> Inbound {
         channel,
         decoded: Some(d),
         id,
+        public_key,
+        pki_encrypted,
         ..
     }) = f.packet
     else {
@@ -128,6 +130,8 @@ fn inbound(f: FromRadio) -> Inbound {
             to: NodeId(to),
             channel,
             text: String::from_utf8_lossy(&d.payload).into_owned(),
+            pki: pki_encrypted,
+            public_key,
         }),
         proto::ROUTING_APP => match proto::Routing::decode(d.payload.as_slice()) {
             Ok(proto::Routing {

@@ -16,7 +16,7 @@ pub enum Mode {
 }
 
 /// Meshtastic node number, written `!0a1b2c3d`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u32);
 
 impl std::fmt::Display for NodeId {
@@ -58,6 +58,8 @@ pub struct Settings {
     pub enabled: bool,
     pub mode: Mode,
     pub allow: Vec<NodeId>,
+    /// Public key (hex) of each allowed node, pinned on its first PKI message.
+    pub pins: std::collections::BTreeMap<NodeId, String>,
     pub per_node_interval_secs: u64,
     pub packets_per_min: u32,
     pub max_packets: usize,
@@ -73,6 +75,7 @@ impl Default for Settings {
             enabled: false,
             mode: Mode::Allowlist,
             allow: Vec::new(),
+            pins: std::collections::BTreeMap::new(),
             per_node_interval_secs: 30,
             packets_per_min: 6,
             max_packets: 3,

@@ -65,6 +65,10 @@ async fn settings_put(
     if let Err(e) = validate(&new) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": e })));
     }
+    // Pins are learned from the air, not set by the page: keep them for nodes still allowed.
+    let mut new = new;
+    new.pins = s.settings.get().pins;
+    new.pins.retain(|n, _| new.allow.contains(n));
     match s.settings.set(new.clone()) {
         Ok(()) => (
             StatusCode::OK,

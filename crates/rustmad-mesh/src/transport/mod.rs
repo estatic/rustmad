@@ -26,13 +26,17 @@ pub struct NodeInfo {
     pub nodes: Vec<KnownNode>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InboundText {
     pub id: u32,
     pub from: NodeId,
     pub to: NodeId,
     pub channel: u32,
     pub text: String,
+    /// PKI direct message: `from` is proven by the sender's key (firmware 2.5+).
+    pub pki: bool,
+    /// The sender's public key (PKI messages only).
+    pub public_key: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

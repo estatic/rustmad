@@ -60,6 +60,7 @@ impl Transport for FakeNode {
 
 #[derive(Default)]
 struct FakeAnswers {
+    hang: AtomicBool,
     calls: Mutex<Vec<(String, Scope)>>,
     reply: Mutex<Option<Answer>>,
 }
@@ -68,6 +69,9 @@ struct FakeAnswers {
 impl Answers for FakeAnswers {
     async fn answer(&self, q: &str, scope: Scope, _s: &str, _l: &str) -> Answer {
         self.calls.lock().unwrap().push((q.to_string(), scope));
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         self.reply.lock().unwrap().clone().unwrap_or(Answer::Llm {
             text: format!("answer to {q}"),
         })
@@ -75,6 +79,7 @@ impl Answers for FakeAnswers {
 }
 
 struct Rig {
+    store: Arc<Store>,
     node: Arc<FakeNode>,
     answers: Arc<FakeAnswers>,
     journal: Arc<Journal>,
@@ -104,13 +109,14 @@ fn rig(settings: Settings) -> Rig {
     let bbs = Bbs::new(
         node.clone(),
         answers.clone(),
-        store,
+        store.clone(),
         lang,
         journal.clone(),
         link,
     );
     tokio::spawn(bbs.run(rx));
     Rig {
+        store,
         node,
         answers,
         journal,
@@ -135,6 +141,8 @@ async fn say(r: &Rig, from: NodeId, text: &str) {
         to: ME,
         channel: 0,
         text: text.into(),
+        pki: true,
+        public_key: vec![7, 7],
     };
     r.tx.send(Inbound::Text(m)).await.unwrap();
 }
@@ -305,9 +313,69 @@ async fn channel_messages_are_not_journaled() {
         to: NodeId(0xffffffff),
         channel: 0,
         text: "hi all".into(),
+        pki: false,
+        public_key: vec![],
     };
     r.tx.send(Inbound::Text(m)).await.unwrap();
     settle(10).await;
     assert!(sent(&r).is_empty());
     assert!(r.journal.tail(10).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_pki_request_pins_the_key() {
+    let r = rig(on());
+    say(&r, A, "q").await;
+    settle(40).await;
+    assert_eq!(r.store.get().pins.get(&A).map(String::as_str), Some("0707"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn narrowed_scope_cannot_read_old_results() {
+    let r = rig(on());
+    let hits = vec![Hit {
+        title: "Diary".into(),
+        text: "private text".into(),
+    }];
+    *r.answers.reply.lock().unwrap() = Some(Answer::Hits {
+        text: "found".into(),
+        hits,
+    });
+    say(&r, A, "q").await;
+    settle(40).await;
+    // A leaves the allow list; the BBS is open to everyone.
+    r.store
+        .set(Settings {
+            mode: Mode::Open,
+            allow: vec![B],
+            ..on()
+        })
+        .unwrap();
+    say(&r, A, "1").await;
+    settle(40).await;
+    let texts: Vec<String> = sent(&r).into_iter().map(|x| x.1).collect();
+    assert_eq!(
+        texts.last().unwrap(),
+        "Nothing to continue. Send a question first."
+    );
+    assert!(!texts.iter().any(|t| t.contains("private")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn at_most_four_answers_at_once() {
+    let r = rig(Settings {
+        mode: Mode::Open,
+        ..on()
+    });
+    r.answers.hang.store(true, Ordering::SeqCst);
+    for n in 10..15 {
+        say(&r, NodeId(n), "q").await;
+    }
+    settle(5).await;
+    assert_eq!(r.answers.calls.lock().unwrap().len(), 4);
+    assert!(r
+        .journal
+        .tail(10)
+        .iter()
+        .any(|e| e.outcome == Outcome::RateLimited));
 }

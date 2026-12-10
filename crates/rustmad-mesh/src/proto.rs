@@ -47,6 +47,12 @@ pub struct MeshPacket {
     pub id: u32,
     #[prost(bool, tag = "10")]
     pub want_ack: bool,
+    /// Sender's public key of a PKI direct message (set by the node on receive).
+    #[prost(bytes = "vec", tag = "16")]
+    pub public_key: Vec<u8>,
+    /// The packet came PKI-encrypted to this node: the sender holds the key of `from`.
+    #[prost(bool, tag = "17")]
+    pub pki_encrypted: bool,
 }
 
 #[derive(Clone, PartialEq, Message)]
