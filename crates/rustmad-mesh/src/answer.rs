@@ -60,6 +60,19 @@ fn first_sentence(s: &str) -> &str {
     truncate_bytes(sentence, FIRST_SENTENCE_BYTES)
 }
 
+/// Something that answers a question (the core, or a fake in tests).
+#[async_trait::async_trait]
+pub trait Answers: Send + Sync {
+    async fn answer(&self, question: &str, scope: Scope, session_id: &str, lang: &str) -> Answer;
+}
+
+#[async_trait::async_trait]
+impl Answers for Answerer {
+    async fn answer(&self, question: &str, scope: Scope, session_id: &str, lang: &str) -> Answer {
+        Answerer::answer(self, question, scope, session_id, lang).await
+    }
+}
+
 pub struct Answerer {
     core: CoreClient,
 }
