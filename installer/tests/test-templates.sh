@@ -9,7 +9,7 @@ CALLS=$TMP/calls
 PUT=$TMP/put
 export CALLS PUT
 for p in pkg install fetch tar git rm; do
-    fake "$p" "echo \"$p \$*\" >> \"\$CALLS\""
+    fake "$p" "echo \"$p \$*\" >> \"\$CALLS\"; [ -z \"\${JAIL+x}\" ] || echo \"JAIL in the environment\" >> \"\$CALLS\""
 done
 fake git 'echo "git $*" >> "$CALLS"; echo archive-stream'
 # jexec: services are not running, users do not exist. put (": put;") — stdin into $PUT/<path>.
@@ -17,6 +17,7 @@ fake git 'echo "git $*" >> "$CALLS"; echo archive-stream'
 # otherwise the tar line can overtake the git line (a race; the "core" test was flaky).
 fake jexec 'case "$*" in *" tar -xf - "*) cat > /dev/null ;; esac
 echo "jexec $*" >> "$CALLS"
+[ -z "${JAIL+x}" ] || echo "JAIL in the environment" >> "$CALLS"
 case "$*" in
     *": put;"*) shift 4; d=$2; mkdir -p "$PUT$(dirname "$d")"; cat > "$PUT$d" ;;
     *" service "*" status") exit 1 ;;
@@ -131,6 +132,9 @@ run rustmad-mesh MESH_TOML="$TMP/mesh.toml"
 check "mesh" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-mesh -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-mesh' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-mesh /usr/local/bin/rustmad-mesh' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-mesh' 'jexec J sysrc rustmad_mesh_enable=YES')" "yes"
 check "mesh_not_started_before_token" "$(grep -c 'service rustmad_mesh' "$CALLS")" "0"
 check "mesh_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/mesh.toml 640 root:rustmad$' "$CALLS")" "1"
+# service(8) of FreeBSD 15 reads JAIL from the environment and re-runs itself through
+# jexec: inside the jail that fails ('jail not found') — package scripts, ldconfig.
+check "jail_not_exported" "$(grep -c '^JAIL in the environment$' "$CALLS")" "0"
 check "mesh_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_mesh | grep -c '^rcvar=rustmad_mesh_enable$')" "1"
 
 finish
