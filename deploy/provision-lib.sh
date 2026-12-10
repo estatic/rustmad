@@ -17,17 +17,7 @@ need() {
     [ -n "$_v" ] || { echo "provision: variable $1 is required ($2)" >&2; exit 2; }
 }
 
-# in_jail <command…> — runs in the jail. Right after the first packages go into a fresh
-# Sylve jail, the host may not find the jail by name for a while (seen with pkg 2.9):
-# wait up to 2 minutes until jls sees it.
-in_jail() {
-    _w=0
-    until $AS_ROOT jls -j "$JAIL" jid >/dev/null 2>&1 || [ "$_w" -ge 60 ]; do
-        _w=$((_w + 1))
-        sleep 2
-    done
-    $AS_ROOT jexec "$JAIL" "$@"
-}
+in_jail() { $AS_ROOT jexec "$JAIL" "$@"; }
 as_user() {
     _u=$1
     shift

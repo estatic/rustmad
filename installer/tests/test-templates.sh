@@ -12,8 +12,6 @@ for p in pkg install fetch tar git rm; do
     fake "$p" "echo \"$p \$*\" >> \"\$CALLS\""
 done
 fake git 'echo "git $*" >> "$CALLS"; echo archive-stream'
-# jls: the jail is found at once; JLS_MISS=<file> — not found while the file holds lines.
-fake jls '[ -n "${JLS_MISS:-}" ] && [ -s "$JLS_MISS" ] && { sed -i.bak 1d "$JLS_MISS"; echo "jls miss" >> "$CALLS"; exit 1; }; exit 0'
 # jexec: services are not running, users do not exist. put (": put;") — stdin into $PUT/<path>.
 # tar from a pipe (git archive | tar): first read stdin to the end, then write the log —
 # otherwise the tar line can overtake the git line (a race; the "core" test was flaky).
@@ -135,10 +133,6 @@ check "mesh_not_started_before_token" "$(grep -c 'service rustmad_mesh' "$CALLS"
 check "mesh_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/mesh.toml 640 root:rustmad$' "$CALLS")" "1"
 # Package scripts may fail under `pkg -j` (newer pkg): the library cache is refreshed anyway.
 check "pkg_add_refreshes_ldconfig" "$(in_order 'pkg -j J install -y rust' 'jexec J service ldconfig restart' 'cargo build --release -p rustmad-mesh')" "yes"
-# A fresh jail may be missing by name for a moment: in_jail waits, then runs the command.
-printf 'x\n' > "$TMP/miss"
-JLS_MISS="$TMP/miss" run rustmad-mesh MESH_TOML="$TMP/mesh.toml"
-check "in_jail_waits_for_the_jail" "$(in_order 'jls miss' 'jexec J service ldconfig restart')" "yes"
 check "mesh_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_mesh | grep -c '^rcvar=rustmad_mesh_enable$')" "1"
 
 finish
