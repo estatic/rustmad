@@ -556,6 +556,290 @@
   refreshTasks();
   refreshPending();
   refreshFiles();
+  // --- ZIM catalog: "Add books" in the Library tab (spec 2026-12-10-zim-catalog).
+  (function () {
+    var panel = $("zim-panel");
+    if (!panel) return;
+    var srcSel = $("zim-source"), mirSel = $("zim-mirror"), list = $("zim-list");
+    var note = $("zim-note"), sum = $("zim-summary"), idx = $("zim-index");
+    var dl = $("zim-download"), queueEl = $("zim-queue"), form = $("zim-source-form");
+    var filter = $("zim-filter"), langSel = $("zim-lang"), catSel = $("zim-category");
+    var flavSel = $("zim-flavour");
+    var st = { online: false, free: 0, auto: false, entries: [], groups: [], sel: {}, loaded: false };
+    var speed = {};
+    var GiB = 1073741824;
+
+    var del = document.createElement("button");
+    del.type = "button";
+    del.id = "zim-del-source";
+    del.textContent = "@@js.t135@@";
+    del.hidden = true;
+    $("zim-add-source").insertAdjacentElement("afterend", del);
+
+    function gb(n) { return (n / GiB).toFixed(n < 10 * GiB ? 1 : 0) + " @@js.t129@@"; }
+    function srcName(s) {
+      if (s.id === "kiwix") return "@@js.t131@@";
+      if (s.id === "collections") return "@@js.t132@@";
+      return s.name;
+    }
+    function custom() { return /^custom-/.test(srcSel.value); }
+    function kiwixLike() { return srcSel.value === "kiwix" || srcSel.value === "collections"; }
+
+    function loadSources(select) {
+      return ops("GET", "/ops/zim/sources").then(function (r) {
+        if (!r.ok) { say(note, "@@js.t001@@ " + errText(r)); return; }
+        var b = r.body, keep = select || srcSel.value;
+        clear(srcSel);
+        (b.sources || []).forEach(function (s) { srcSel.appendChild(option(s.id, srcName(s))); });
+        if (keep) srcSel.value = keep;
+        if (!srcSel.value && srcSel.options.length) srcSel.selectedIndex = 0;
+        if (!mirSel.options.length) {
+          (b.mirrors || []).forEach(function (m) {
+            mirSel.appendChild(option(m, m.replace(/^https?:\/\//, "").replace(/\/$/, "")));
+          });
+        }
+        st.online = !!b.fetch_online;
+        st.free = b.free || 0;
+        st.auto = !!b.auto_index;
+        if (st.auto) { idx.checked = true; idx.disabled = true; idx.title = "@@js.t128@@"; }
+        else { idx.disabled = false; idx.title = ""; }
+        del.hidden = !custom();
+        mirSel.disabled = !kiwixLike();
+        summary();
+      });
+    }
+
+    function fill(sel, values) {
+      var keep = sel.value;
+      while (sel.options.length > 1) sel.remove(1);
+      values.sort().forEach(function (v) { if (v) sel.appendChild(option(v, v)); });
+      sel.value = values.indexOf(keep) >= 0 ? keep : "";
+    }
+
+    function loadCatalog(refresh) {
+      say(note, "@@js.t126@@");
+      clear(list);
+      st.sel = {};
+      summary();
+      var url = "/ops/zim/catalog?source=" + encodeURIComponent(srcSel.value) + (refresh ? "&refresh=1" : "");
+      ops("GET", url).then(function (r) {
+        if (!r.ok) { say(note, "@@js.t001@@ " + errText(r)); return; }
+        st.entries = Array.isArray(r.body.entries) ? r.body.entries : [];
+        st.groups = Array.isArray(r.body.groups) ? r.body.groups : [];
+        var langs = {}, cats = {}, flavs = {};
+        st.entries.forEach(function (e) {
+          String(e.language || "").split(",").forEach(function (l) { langs[l.trim()] = 1; });
+          cats[e.category || ""] = 1;
+          flavs[e.flavour || ""] = 1;
+        });
+        fill(langSel, Object.keys(langs));
+        fill(catSel, Object.keys(cats));
+        fill(flavSel, Object.keys(flavs));
+        var msg = [];
+        if (r.body.error) msg.push(st.entries.length ? "@@js.t001@@ " + r.body.error : "@@js.t122@@");
+        if (r.body.fetched_at) msg.push("@@js.t121@@ " + new Date(r.body.fetched_at * 1000).toLocaleString());
+        say(note, msg.join(" "));
+        render();
+      });
+    }
+
+    function visible(e) {
+      var q = filter.value.trim().toLowerCase();
+      if (q && (e.title + " " + e.name + " " + e.file).toLowerCase().indexOf(q) < 0) return false;
+      if (langSel.value && String(e.language || "").split(",").map(function (x) { return x.trim(); }).indexOf(langSel.value) < 0) return false;
+      if (catSel.value && e.category !== catSel.value) return false;
+      if (flavSel.value && e.flavour !== flavSel.value) return false;
+      return true;
+    }
+
+    function row(e) {
+      var x = document.createElement("label");
+      x.className = "zim-item";
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.dataset.file = e.file;
+      var can = e.size != null && e.url && e.mark !== "have";
+      box.disabled = !can;
+      box.checked = !!st.sel[e.file];
+      box.addEventListener("change", function () {
+        if (box.checked) st.sel[e.file] = e; else delete st.sel[e.file];
+        summary();
+      });
+      x.appendChild(box);
+      var t = document.createElement("span");
+      t.className = "zim-title";
+      t.textContent = e.title || e.name || e.file;
+      x.appendChild(t);
+      var meta = [e.language || "", e.flavour || "", e.date || ""].filter(Boolean).join(" · ");
+      var m = document.createElement("span");
+      m.className = "zim-meta";
+      m.textContent = meta;
+      x.appendChild(m);
+      var s = document.createElement("span");
+      s.className = "zim-size";
+      if (e.mark === "have") s.textContent = "✓ @@js.t111@@";
+      else if (e.size == null) s.textContent = "@@js.t113@@";
+      else s.textContent = (e.mark === "newer" ? "↑ @@js.t112@@ · " : "") + gb(e.size);
+      x.appendChild(s);
+      return x;
+    }
+
+    function render() {
+      clear(list);
+      var byFile = {};
+      st.entries.forEach(function (e) { byFile[e.file] = e; });
+      var shown = 0;
+      if (st.groups.length) {
+        st.groups.forEach(function (g) {
+          var box = document.createElement("fieldset");
+          var legend = document.createElement("legend");
+          var all = document.createElement("input");
+          all.type = "checkbox";
+          legend.appendChild(all);
+          legend.appendChild(document.createTextNode(" " + (document.documentElement.lang === "ru" ? g.title_ru : g.title_en) + " — @@js.t118@@"));
+          box.appendChild(legend);
+          var items = (g.files || []).map(function (f) { return byFile[f]; }).filter(function (e) { return e && visible(e); });
+          items.forEach(function (e) { box.appendChild(row(e)); shown++; });
+          all.addEventListener("change", function () {
+            items.forEach(function (e) {
+              if (e.size == null || !e.url || e.mark === "have") return;
+              if (all.checked) st.sel[e.file] = e; else delete st.sel[e.file];
+            });
+            render();
+          });
+          if (g.missing && g.missing.length) {
+            var p = document.createElement("p");
+            p.className = "ops-note";
+            p.textContent = "@@js.t119@@ " + g.missing.join(", ");
+            box.appendChild(p);
+          }
+          list.appendChild(box);
+        });
+      } else {
+        st.entries.forEach(function (e) { if (visible(e)) { list.appendChild(row(e)); shown++; } });
+      }
+      summary(shown);
+    }
+
+    function summary(shown) {
+      var files = Object.keys(st.sel), total = 0;
+      files.forEach(function (f) { total += st.sel[f].size || 0; });
+      var parts = [];
+      if (shown != null) parts.push("@@js.t134@@ " + shown + ".");
+      parts.push(files.length ? "@@js.t114@@ " + files.length + " @@js.t115@@ " + gb(total) + "." : "@@js.t133@@");
+      parts.push("@@js.t116@@ " + gb(st.free) + ".");
+      if (!st.online) parts.push("@@js.t117@@");
+      say(sum, parts.join(" "));
+      dl.disabled = !st.online || !files.length;
+    }
+
+    function fmtTime(sec) {
+      if (sec >= 3600) return Math.round(sec / 3600) + " @@js.t101@@";
+      if (sec >= 60) return Math.round(sec / 60) + " @@js.t102@@";
+      return Math.max(1, Math.round(sec)) + " @@js.t103@@";
+    }
+    var STATES = { queued: "@@js.t124@@", running: "@@js.t097@@", done: "@@js.t098@@", failed: "@@js.t099@@", cancelled: "@@js.t136@@" };
+
+    function loadQueue() {
+      var lib = $("library");
+      if (!authed() || (lib && lib.hidden)) return;
+      ops("GET", "/ops/zim/queue").then(function (r) {
+        if (!r.ok || !Array.isArray(r.body)) return;
+        clear(queueEl);
+        var now = Date.now() / 1000;
+        r.body.forEach(function (q) {
+          var p = document.createElement("p");
+          var text = (q.title || q.file) + " — " + (STATES[q.state] || q.state);
+          if (q.done != null && q.total) {
+            text += ", " + Math.floor(100 * q.done / q.total) + " %";
+            var last = speed[q.ref];
+            if (last && q.done > last.done && now > last.t) {
+              var bps = (q.done - last.done) / (now - last.t);
+              text += ", " + (bps / 1048576).toFixed(1) + " @@js.t137@@, @@js.t130@@ " + fmtTime((q.total - q.done) / bps);
+            }
+            speed[q.ref] = { done: q.done, t: now };
+          }
+          if (q.reason) text += " (" + q.reason + ")";
+          p.appendChild(document.createTextNode(text + " "));
+          if (q.state === "queued" || q.state === "running") {
+            var c = document.createElement("button");
+            c.type = "button";
+            c.textContent = "@@js.t123@@";
+            c.addEventListener("click", function () {
+              ops("POST", "/ops/zim/cancel", { ref: q.ref }).then(loadQueue);
+            });
+            p.appendChild(c);
+          }
+          queueEl.appendChild(p);
+        });
+      });
+    }
+
+    $("zim-add").addEventListener("click", function () {
+      panel.hidden = !panel.hidden;
+      $("zim-add").setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden && !st.loaded) {
+        st.loaded = true;
+        loadSources().then(function () { loadCatalog(false); });
+      }
+    });
+    $("zim-close").addEventListener("click", function () {
+      panel.hidden = true;
+      $("zim-add").setAttribute("aria-expanded", "false");
+    });
+    srcSel.addEventListener("change", function () {
+      del.hidden = !custom();
+      mirSel.disabled = !kiwixLike();
+      loadCatalog(false);
+    });
+    $("zim-refresh").addEventListener("click", function () { loadCatalog(true); });
+    [filter, langSel, catSel, flavSel].forEach(function (el) {
+      el.addEventListener(el === filter ? "input" : "change", render);
+    });
+    $("zim-add-source").addEventListener("click", function () { form.hidden = !form.hidden; });
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var body = { name: form.elements.name.value, kind: form.elements.kind.value, url: form.elements.url.value };
+      ops("POST", "/ops/zim/sources", body).then(function (r) {
+        if (!r.ok) { say(note, "@@js.t001@@ " + errText(r)); return; }
+        form.reset();
+        form.hidden = true;
+        loadSources(r.body.id).then(function () { loadCatalog(false); });
+      });
+    });
+    del.addEventListener("click", function () {
+      if (!custom() || !confirm("@@js.t127@@")) return;
+      ops("DELETE", "/ops/zim/sources/" + encodeURIComponent(srcSel.value)).then(function (r) {
+        if (!r.ok) { say(note, "@@js.t001@@ " + errText(r)); return; }
+        loadSources("kiwix").then(function () { loadCatalog(false); });
+      });
+    });
+    dl.addEventListener("click", function () {
+      var files = Object.keys(st.sel);
+      if (!files.length) return;
+      dl.disabled = true;
+      var body = {
+        source: srcSel.value,
+        mirror: kiwixLike() ? mirSel.value : "",
+        index_after: idx.checked,
+        files: files
+      };
+      ops("POST", "/ops/zim/download", body).then(function (r) {
+        if (r.status === 409 && r.body.short) say(note, "@@js.t120@@ " + gb(r.body.short) + ".");
+        else if (!r.ok) say(note, "@@js.t001@@ " + errText(r));
+        else {
+          say(note, "@@js.t125@@ " + (r.body.refs || []).length + ".");
+          st.sel = {};
+          render();
+          loadQueue();
+        }
+        summary();
+      });
+    });
+    loadQueue();
+    setInterval(loadQueue, 5000);
+  })();
+
   // Menu navigation: open and focus the section from the address.
   var h = location.hash.slice(1);
   if (h && $(h)) { var head = $("h-" + h); if (head) { head.tabIndex = -1; head.focus(); } }

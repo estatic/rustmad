@@ -297,3 +297,15 @@ progress { width: 100%; max-width: 40ch; }
 .wi-hint { margin: .5em 2ch 0; color: var(--dim); }
 .wi-actions { display: flex; gap: 2ch; justify-content: flex-end; padding: 1em 2ch; }
 @media (max-width: 40em) { .wi-cols { grid-template-columns: 1fr; } .wi-summary { border-left: 0; padding-left: 0; } }
+
+/* ZIM catalog: "Add books" panel in the Library tab. */
+.zim-panel { border: 1px solid var(--dim); padding: 0.5em 1ch; margin: 0.5em 0 1em; display: flex; flex-direction: column; max-height: 80vh; }
+.zim-head { display: flex; justify-content: space-between; align-items: center; }
+.zim-head h3 { margin: 0; }
+.zim-row { display: flex; flex-wrap: wrap; gap: 0.4em 2ch; align-items: center; margin: 0.3em 0; }
+.zim-list { overflow-y: auto; min-height: 6em; flex: 1 1 auto; border-top: 1px dashed var(--dim); border-bottom: 1px dashed var(--dim); }
+.zim-list fieldset { border: 0; border-top: 1px dashed var(--dim); margin: 0.3em 0; padding: 0.2em 0; }
+.zim-item { display: grid; grid-template-columns: auto 1fr auto auto; gap: 0 2ch; align-items: baseline; padding: 0.1em 0; }
+.zim-meta, .zim-size { color: var(--dim); white-space: nowrap; }
+.zim-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 0.4em 2ch; align-items: center; padding: 0.4em 0 0; background: var(--bg); }
+.zim-queue p { margin: 0.2em 0; }
