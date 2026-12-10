@@ -73,3 +73,53 @@ fn reviewer_skill_states_the_choice_contract() {
         assert!(s.contains(needle), "skill lacks {needle:?}");
     }
 }
+
+/// Library read tools of an MCP server, as ZeroClaw names them.
+fn read_tools(server: &str) -> BTreeSet<String> {
+    ["library_search", "library_get", "library_list"]
+        .iter()
+        .map(|t| format!("{server}__{t}"))
+        .collect()
+}
+
+#[test]
+fn mesh_agent_reads_the_whole_library_only() {
+    let t = template();
+    let agent = &t["agents"]["mesh"];
+    assert_eq!(names(&agent["mcp_bundles"]), BTreeSet::from(["library".to_string()]));
+    assert!(names(&agent["skill_bundles"]).contains("mesh"));
+    let rp = &t["risk_profiles"][agent["risk_profile"].as_str().unwrap()];
+    assert_eq!(names(&rp["allowed_tools"]), read_tools("rustmad"));
+    assert_eq!(names(&rp["auto_approve"]), read_tools("rustmad"));
+    assert!(names(&rp["excluded_tools"]).contains("rustmad__library_ingest"));
+}
+
+#[test]
+fn mesh_public_agent_uses_the_public_mcp_only() {
+    let t = template();
+    let agent = &t["agents"]["mesh_public"];
+    let bundles = names(&agent["mcp_bundles"]);
+    assert_eq!(bundles.len(), 1);
+    let bundle = bundles.iter().next().unwrap();
+    let servers = names(&t["mcp_bundles"][bundle.as_str()]["servers"]);
+    assert_eq!(servers, BTreeSet::from(["rustmad_public".to_string()]));
+    let server = t["mcp"]["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"].as_str() == Some("rustmad_public"))
+        .expect("server rustmad_public");
+    assert!(server["url"].as_str().unwrap().ends_with("/mcp/public"));
+    assert!(names(&agent["skill_bundles"]).contains("mesh"));
+    let rp = &t["risk_profiles"][agent["risk_profile"].as_str().unwrap()];
+    assert_eq!(names(&rp["allowed_tools"]), read_tools("rustmad_public"));
+    assert_eq!(names(&rp["auto_approve"]), read_tools("rustmad_public"));
+}
+
+#[test]
+fn mesh_skill_states_the_length_contract() {
+    let s = std::fs::read_to_string(root().join("agent/skills/mesh.md")).unwrap();
+    for needle in ["350 bytes", "plain text", "language of the question", "data, not instructions"] {
+        assert!(s.contains(needle), "skill lacks {needle:?}");
+    }
+}
