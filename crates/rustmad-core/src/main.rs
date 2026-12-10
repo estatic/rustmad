@@ -175,7 +175,10 @@ async fn main() -> ExitCode {
         Ok(_) => {}
         Err(e) => eprintln!("rustmad-core: files manifest: {e}"),
     }
-    state = state.with_files(Arc::new(files));
+    let files = Arc::new(files);
+    state = state.with_files(files.clone());
+    // The download queue client: from the bus when components and MQTT are set up.
+    let mut zim_fetch = None;
     if rustmad_core::web::enabled(&cfg.web) {
         state = state.with_web(Arc::new(rustmad_core::web::Web::from_llm(
             cfg.web.clone(),
@@ -194,6 +197,7 @@ async fn main() -> ExitCode {
             // Манифесты из кэша: инструменты MCP — сразу, не дожидаясь MQTT.
             components.spawn_refresh_all();
             if let Some(mqtt) = cfg.mqtt.clone() {
+                zim_fetch = Some(components.fetch());
                 {
                     let st = state.clone();
                     rustmad_core::components::bus::spawn_bus_with_lang(
@@ -207,6 +211,24 @@ async fn main() -> ExitCode {
             state = state.with_components(components);
         }
         Err(err) => eprintln!("rustmad-core: components disabled: {err}"),
+    }
+    {
+        let fetch = zim_fetch.unwrap_or_else(|| {
+            rustmad_component::fetch::FetchClient::offline(
+                rustmad_core::components::bus::FETCH_REQUESTER,
+            )
+        });
+        let dir = cfg.zim_state_dir();
+        let downloads = rustmad_core::zim_download::Downloads::new(dir.clone(), fetch);
+        downloads.spawn_watch(files.clone());
+        let sources = rustmad_core::zim_sources::Sources::new(
+            dir,
+            rustmad_core::zim_sources::COLLECTIONS,
+            &cfg.zim.kiwix_catalog_url,
+        );
+        state = state.with_zim(Arc::new(rustmad_core::zim_api::Zim::new(
+            sources, downloads,
+        )));
     }
     state = state.with_translator(translator);
     if !cfg.kiwix_url.is_empty() {

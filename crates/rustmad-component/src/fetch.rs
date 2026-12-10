@@ -1,18 +1,27 @@
-//! The maps side of the download queue (`rustmad-fetch`, spec fetch §7.3).
+//! The client side of the download queue (`rustmad-fetch`, spec fetch §7.3), for any
+//! requester (maps, core).
 //!
-//! Keeps the last state of every maps task (retained `rustmad/fetch/tasks/maps/<ref>`),
-//! the progress of downloads and whether the fetch service is online; sends requests to
-//! `rustmad/fetch/requests/maps`.
+//! Keeps the last state of every task of the requester (retained
+//! `rustmad/fetch/tasks/<requester>/<ref>`), the progress of its downloads and whether the
+//! fetch service is online; sends requests to `rustmad/fetch/requests/<requester>`.
 
-use rustmad_component::presence::Presence;
+use crate::presence::Presence;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 
-pub const REQUESTS: &str = "rustmad/fetch/requests/maps";
-pub const TASKS: &str = "rustmad/fetch/tasks/maps/+";
+/// The request topic of a requester.
+pub fn requests_topic(requester: &str) -> String {
+    format!("rustmad/fetch/requests/{requester}")
+}
+
+/// The filter of the task states of a requester.
+pub fn tasks_filter(requester: &str) -> String {
+    format!("rustmad/fetch/tasks/{requester}/+")
+}
+
 pub const PROGRESS: &str = "rustmad/fetch/events/progress";
 pub const STATUS: &str = "rustmad/components/fetch/status";
 
@@ -30,12 +39,12 @@ impl Outbox for NoOutbox {
     }
 }
 
-struct PresenceOutbox(Arc<Presence>);
+struct PresenceOutbox(Arc<Presence>, String);
 
 impl Outbox for PresenceOutbox {
     fn send(&self, body: Value) -> Result<(), String> {
         let b = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
-        self.0.publish_now(REQUESTS, b, 1, false)
+        self.0.publish_now(&self.1, b, 1, false)
     }
 }
 
@@ -63,6 +72,7 @@ struct Inner {
 }
 
 pub struct FetchClient {
+    requester: String,
     out: Arc<dyn Outbox>,
     inner: Mutex<Inner>,
     version: watch::Sender<u64>,
@@ -70,8 +80,9 @@ pub struct FetchClient {
 
 impl FetchClient {
     /// Starts offline.
-    pub fn new(out: Arc<dyn Outbox>) -> Arc<Self> {
+    pub fn new(requester: &str, out: Arc<dyn Outbox>) -> Arc<Self> {
         Arc::new(FetchClient {
+            requester: requester.to_string(),
             out,
             inner: Mutex::new(Inner::default()),
             version: watch::channel(0).0,
@@ -79,8 +90,12 @@ impl FetchClient {
     }
 
     /// No broker: never online.
-    pub fn offline() -> Arc<Self> {
-        Self::new(Arc::new(NoOutbox))
+    pub fn offline(requester: &str) -> Arc<Self> {
+        Self::new(requester, Arc::new(NoOutbox))
+    }
+
+    pub fn requester(&self) -> &str {
+        &self.requester
     }
 
     fn bump(&self) {
@@ -102,7 +117,7 @@ impl FetchClient {
         self.inner.lock().unwrap().online
     }
 
-    /// A message of `rustmad/fetch/tasks/maps/<ref>`; an empty body forgets the ref.
+    /// A message of `rustmad/fetch/tasks/<requester>/<ref>`; an empty body forgets the ref.
     pub fn on_task(&self, r#ref: &str, body: &[u8]) {
         {
             let mut i = self.inner.lock().unwrap();
@@ -124,7 +139,7 @@ impl FetchClient {
             return;
         };
         let d = &v["data"];
-        if d["requester"] != "maps" {
+        if d["requester"].as_str() != Some(self.requester.as_str()) {
             return;
         }
         let (Some(r), Some(done)) = (d["ref"].as_str(), d["done"].as_u64()) else {
@@ -145,6 +160,16 @@ impl FetchClient {
             .tasks
             .get(r#ref)
             .map(|(s, _)| s.clone())
+    }
+
+    /// The reason of a failed task, if fetch gave one.
+    pub fn reason(&self, r#ref: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .tasks
+            .get(r#ref)
+            .and_then(|(_, r)| r.clone())
     }
 
     pub fn progress(&self, r#ref: &str) -> Option<(u64, Option<u64>)> {
@@ -220,9 +245,12 @@ impl FetchClient {
 }
 
 /// Feed the client from MQTT.
-pub fn connect(p: Arc<Presence>) -> Result<Arc<FetchClient>, String> {
-    let c = FetchClient::new(Arc::new(PresenceOutbox(p.clone())));
-    let mut tasks = p.subscribe(TASKS)?;
+pub fn connect(requester: &str, p: Arc<Presence>) -> Result<Arc<FetchClient>, String> {
+    let c = FetchClient::new(
+        requester,
+        Arc::new(PresenceOutbox(p.clone(), requests_topic(requester))),
+    );
+    let mut tasks = p.subscribe(&tasks_filter(requester))?;
     let mut progress = p.subscribe(PROGRESS)?;
     let mut status = p.subscribe(STATUS)?;
     let c2 = c.clone();

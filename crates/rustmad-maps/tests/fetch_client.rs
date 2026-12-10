@@ -53,7 +53,7 @@ fn spawn_req(
 #[tokio::test]
 async fn request_waits_for_turn() {
     let rec = Arc::new(Rec::default());
-    let c = FetchClient::new(rec.clone());
+    let c = FetchClient::new("maps", rec.clone());
     c.set_online(true);
     let (h, seen) = spawn_req(&c, turn("maps:tiles:1:monaco"), Until::Turn);
     settle().await;
@@ -71,7 +71,7 @@ async fn request_waits_for_turn() {
 
 #[tokio::test]
 async fn failed_and_cancelled_are_errors() {
-    let c = FetchClient::new(Arc::new(Rec::default()));
+    let c = FetchClient::new("maps", Arc::new(Rec::default()));
     c.set_online(true);
     let (h, _) = spawn_req(&c, turn("a"), Until::Turn);
     settle().await;
@@ -86,7 +86,7 @@ async fn failed_and_cancelled_are_errors() {
 #[tokio::test]
 async fn offline_does_not_send_then_sends_on_online() {
     let rec = Arc::new(Rec::default());
-    let c = FetchClient::new(rec.clone());
+    let c = FetchClient::new("maps", rec.clone());
     let (h, seen) = spawn_req(&c, turn("a"), Until::Turn);
     settle().await;
     assert_eq!(rec.n(), 0);
@@ -101,7 +101,7 @@ async fn offline_does_not_send_then_sends_on_online() {
 #[tokio::test]
 async fn resend_on_online() {
     let rec = Arc::new(Rec::default());
-    let c = FetchClient::new(rec.clone());
+    let c = FetchClient::new("maps", rec.clone());
     c.set_online(true);
     let (h, _) = spawn_req(&c, turn("a"), Until::Turn);
     settle().await;
@@ -123,7 +123,7 @@ async fn resend_on_online() {
 
 #[tokio::test]
 async fn cleared_state_forgotten() {
-    let c = FetchClient::new(Arc::new(Rec::default()));
+    let c = FetchClient::new("maps", Arc::new(Rec::default()));
     st(&c, "a", "done");
     assert_eq!(c.state("a").as_deref(), Some("done"));
     c.on_task("a", b"");
@@ -132,7 +132,7 @@ async fn cleared_state_forgotten() {
 
 #[tokio::test]
 async fn progress_only_for_maps() {
-    let c = FetchClient::new(Arc::new(Rec::default()));
+    let c = FetchClient::new("maps", Arc::new(Rec::default()));
     let ev = |req: &str, done: u64| {
         json!({"ts": "x", "data": {"requester": req, "ref": "p", "done": done, "total": 100}})
             .to_string()
@@ -145,7 +145,7 @@ async fn progress_only_for_maps() {
 
 #[tokio::test]
 async fn offline_client_never_sends() {
-    let c = FetchClient::offline();
+    let c = FetchClient::offline("maps");
     assert!(!c.is_online());
     assert!(c.send(json!({})).is_err());
 }

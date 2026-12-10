@@ -37,6 +37,10 @@ pub struct Config {
     /// a requester name is a folder under `root`, which may hold other data. Empty — none.
     #[serde(default)]
     pub requesters: Vec<String>,
+    /// Folder of a requester other than `<root>/<requester>/` (the core library in the
+    /// local and Docker modes). Absolute paths.
+    #[serde(default)]
+    pub sections: std::collections::BTreeMap<String, PathBuf>,
 }
 
 /// Login for one host (ftp, sftp, scp, http basic). Secrets live in files (mode 600).
@@ -134,6 +138,14 @@ fn default_mqtt_user() -> String {
 }
 
 impl Config {
+    /// The storage folder of a requester.
+    pub fn section(&self, requester: &str) -> PathBuf {
+        self.sections
+            .get(requester)
+            .cloned()
+            .unwrap_or_else(|| self.root.join(requester))
+    }
+
     pub fn parse(raw: &str) -> Result<Config, String> {
         let mut c: Config = toml::from_str(raw).map_err(|e| format!("fetch.toml: {e}"))?;
         if c.base_url.is_empty() {

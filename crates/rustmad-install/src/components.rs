@@ -201,9 +201,17 @@ pub fn render_fetch_toml(a: &Answers, token: &str, mqtt_password: &str) -> Strin
     out.push_str(&format!("root = {}\n", q(&root)));
     out.push_str(&format!("state_dir = {}\n", q(&state)));
     out.push_str("curl = \"curl\"\n");
-    // Only the installed components may ask: a requester name is a folder under `root`.
-    let req: Vec<String> = a.components.iter().map(|c| q(c)).collect();
+    // Only the installed components and the core (ZIM downloads) may ask: a requester
+    // name is a folder under `root`.
+    let mut req: Vec<String> = a.components.iter().map(|c| q(c)).collect();
+    req.push(q("core"));
     out.push_str(&format!("requesters = [{}]\n", req.join(", ")));
+    // The core section is the folder that holds the core library (`library/<file>.zim`).
+    let core = match a.mode {
+        Mode::Docker => "/var/db/rustmad-fetch/core".to_string(),
+        _ => a.dir.join("data").display().to_string(),
+    };
+    out.push_str(&format!("\n[sections]\ncore = {}\n", q(&core)));
     out.push_str(&mqtt_section(a, mqtt_password));
     out
 }

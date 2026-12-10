@@ -100,6 +100,28 @@ pub struct Config {
     /// Mesh BBS component (`docs/mesh-bbs.md`). No `token_file` — `/mesh/*` is off.
     #[serde(default)]
     pub mesh: MeshCfg,
+    /// ZIM sources and downloads (Library tab, "Add books").
+    #[serde(default)]
+    pub zim: ZimCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ZimCfg {
+    /// The Kiwix OPDS catalog (all entries in one request).
+    pub kiwix_catalog_url: String,
+    /// Custom sources, the catalog cache and pending downloads. None — the folder of
+    /// `files_manifest`.
+    pub state_dir: Option<PathBuf>,
+}
+
+impl Default for ZimCfg {
+    fn default() -> Self {
+        Self {
+            kiwix_catalog_url: crate::zim_sources::KIWIX_CATALOG.to_string(),
+            state_dir: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -472,6 +494,16 @@ impl Config {
     }
 
     /// Читает TOML-файл и применяет оверрайды из окружения процесса.
+    /// The folder of the ZIM sources state (`[zim] state_dir`, else beside `files_manifest`).
+    pub fn zim_state_dir(&self) -> PathBuf {
+        self.zim.state_dir.clone().unwrap_or_else(|| {
+            self.files_manifest
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."))
+        })
+    }
+
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         Self::load_with_env(path, |key| std::env::var(key).ok())
     }

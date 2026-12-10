@@ -42,6 +42,8 @@ pub struct AppState {
     curator: Option<Arc<crate::curate::Curator>>,
     translator: Option<Arc<crate::translate::Translator>>,
     files: Option<Arc<crate::files::FileStore>>,
+    /// ZIM sources and downloads (Library tab, "Add books").
+    zim: Option<Arc<crate::zim_api::Zim>>,
     /// Операции UI без токена (`ui.open_ops`).
     open_ops: bool,
     /// Запасное значение cookie сеанса UI, если `ops_token` не задан (на время процесса).
@@ -90,6 +92,7 @@ impl AppState {
             curator: None,
             translator: None,
             files: None,
+            zim: None,
             open_ops: false,
             ui_session_fallback: Arc::from(uuid::Uuid::new_v4().simple().to_string()),
             api_token: None,
@@ -237,6 +240,15 @@ impl AppState {
     pub fn with_files(mut self, files: Arc<crate::files::FileStore>) -> Self {
         self.files = Some(files);
         self
+    }
+
+    pub fn with_zim(mut self, zim: Arc<crate::zim_api::Zim>) -> Self {
+        self.zim = Some(zim);
+        self
+    }
+
+    pub(crate) fn zim(&self) -> Option<&Arc<crate::zim_api::Zim>> {
+        self.zim.as_ref()
     }
 
     pub(crate) fn files(&self) -> Option<&Arc<crate::files::FileStore>> {
@@ -430,6 +442,18 @@ pub fn router(state: AppState) -> Router {
         .route("/ops/files/events", get(ops_files_events))
         .route("/ops/files/{name}/index", post(ops_file_index))
         .route("/ops/files/{name}", axum::routing::delete(ops_file_delete))
+        .route(
+            "/ops/zim/sources",
+            get(crate::zim_api::sources).post(crate::zim_api::add_source),
+        )
+        .route(
+            "/ops/zim/sources/{id}",
+            axum::routing::delete(crate::zim_api::remove_source),
+        )
+        .route("/ops/zim/catalog", get(crate::zim_api::catalog))
+        .route("/ops/zim/download", post(crate::zim_api::download))
+        .route("/ops/zim/queue", get(crate::zim_api::queue))
+        .route("/ops/zim/cancel", post(crate::zim_api::cancel))
         .route("/ops/services", get(services))
         .route("/ops/chat", post(ops_chat))
         .route("/ops/pending", get(ops_pending))

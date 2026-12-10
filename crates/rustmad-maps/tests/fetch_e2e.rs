@@ -124,7 +124,7 @@ async fn maps_job_through_fetch() {
         .await
         .unwrap(),
     );
-    let client = rustmad_maps::fetch::connect(p.clone()).unwrap();
+    let client = rustmad_maps::fetch::connect("maps", p.clone()).unwrap();
     let built: Arc<Mutex<Vec<Vec<PathBuf>>>> = Default::default();
     let b2 = built.clone();
     let j = Jobs::new(

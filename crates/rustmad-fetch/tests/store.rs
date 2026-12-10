@@ -22,3 +22,13 @@ fn symlink_out_of_section_refused() {
     std::os::unix::fs::symlink("/etc/passwd", d.path().join("maps/x/f")).unwrap();
     assert!(target(d.path(), "maps", "x/f").is_err());
 }
+
+#[test]
+fn target_in_a_given_section() {
+    let d = std::env::temp_dir().join(format!("rustmad-fetch-sec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let p = rustmad_fetch::store::target_in(&d, "library/a.zim").unwrap();
+    assert_eq!(p, d.canonicalize().unwrap().join("library/a.zim"));
+    assert!(rustmad_fetch::store::target_in(&d, "../x").is_err());
+}

@@ -556,3 +556,39 @@ async fn settings_show_the_index() {
         }
     }
 }
+
+/// ZIM catalog: the Library tab has the "Add books" panel; every text is localized.
+#[tokio::test]
+async fn library_tab_has_the_zim_panel() {
+    let app = spawn().await;
+    let (s, html) = get(&format!("{app}/ui/library"), None).await;
+    assert_eq!(s, 200);
+    for id in [
+        "zim-add",
+        "zim-panel",
+        "zim-close",
+        "zim-source",
+        "zim-mirror",
+        "zim-refresh",
+        "zim-filter",
+        "zim-lang",
+        "zim-category",
+        "zim-flavour",
+        "zim-note",
+        "zim-list",
+        "zim-summary",
+        "zim-index",
+        "zim-download",
+        "zim-queue",
+        "zim-add-source",
+        "zim-source-form",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
+    }
+    assert!(html.contains("id=\"zim-panel\" class=\"zim-panel\" hidden"));
+    assert!(!html.contains("@@"), "unlocalized marker left");
+    let (s, js) = get(&format!("{app}/static/ops.js"), None).await;
+    assert_eq!(s, 200);
+    assert!(js.contains("/ops/zim/catalog") && js.contains("/ops/zim/download"));
+    assert!(!js.contains("@@"), "unlocalized marker left in ops.js");
+}

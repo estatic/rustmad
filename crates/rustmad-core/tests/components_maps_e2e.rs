@@ -271,7 +271,7 @@ struct GrantTurns(std::sync::Mutex<Option<Arc<rustmad_maps::fetch::FetchClient>>
 impl GrantTurns {
     fn client() -> Arc<rustmad_maps::fetch::FetchClient> {
         let g = Arc::new(GrantTurns::default());
-        let c = rustmad_maps::fetch::FetchClient::new(g.clone());
+        let c = rustmad_maps::fetch::FetchClient::new("maps", g.clone());
         c.set_online(true);
         *g.0.lock().unwrap() = Some(c.clone());
         c

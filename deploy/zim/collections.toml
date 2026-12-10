@@ -1,0 +1,46 @@
+# Ready-made ZIM collections for the Library tab ("Add books" → source "Collections").
+# A book is a Kiwix catalog `name` and `flavour` ("" when the book has none); the core
+# takes the newest date of each book from the Kiwix catalog. The file is built into the
+# core binary.
+
+[[collection]]
+id = "medicine"
+title_en = "Medicine"
+title_ru = "Медицина"
+books = [
+  { name = "wikipedia_ru_medicine", flavour = "maxi" },
+  { name = "wikipedia_en_medicine", flavour = "maxi" },
+  { name = "zimgit-medicine_en", flavour = "" },
+]
+
+[[collection]]
+id = "survival"
+title_en = "Survival and household"
+title_ru = "Выживание и быт"
+books = [
+  { name = "zimgit-post-disaster_en", flavour = "" },
+  { name = "zimgit-water_en", flavour = "" },
+  { name = "zimgit-food-preparation_en", flavour = "" },
+  { name = "zimgit-knots_en", flavour = "" },
+  { name = "appropedia_en_all", flavour = "maxi" },
+]
+
+[[collection]]
+id = "repair"
+title_en = "Tools and repair"
+title_ru = "Техника и ремонт"
+books = [
+  { name = "ifixit_ru_all", flavour = "" },
+  { name = "ifixit_en_all", flavour = "" },
+  { name = "energypedia_en_all", flavour = "maxi" },
+]
+
+[[collection]]
+id = "wikipedia-ru-nopic"
+title_en = "Wikipedia RU (no pictures)"
+title_ru = "Википедия RU (без картинок)"
+books = [
+  { name = "wikipedia_ru_all", flavour = "nopic" },
+  { name = "wiktionary_ru_all", flavour = "nopic" },
+  { name = "wikivoyage_ru_all", flavour = "nopic" },
+]

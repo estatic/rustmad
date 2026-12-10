@@ -280,7 +280,7 @@ impl Service {
             t.started = Some(now());
         });
         self.queue_event();
-        let target = match crate::store::target(&self.cfg.root, &task.requester, dest) {
+        let target = match crate::store::target_in(&self.cfg.section(&task.requester), dest) {
             Ok(p) => p,
             Err(e) => return self.finish(id, State::Failed, Some(e)),
         };

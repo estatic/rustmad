@@ -24,6 +24,7 @@ uuid = { version = "1", features = ["v4", "v5"] }
 sha2 = "0.10"
 roxmltree = "0.20"
 percent-encoding = "2"
+fs4 = "0.13"
 axum = "0.8"
 rust-stemmers = "1.2"
 toml_edit = "0.22"

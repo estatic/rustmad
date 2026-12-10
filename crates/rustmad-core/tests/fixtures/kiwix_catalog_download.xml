@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/terms/">
+  <id>c8325bed-7ccc-10ab-fb74-5bef320d134e</id>
+  <title>Filtered Entries</title>
+  <entry>
+    <id>urn:uuid:a89af8b6-e619-526f-ce3a-2a80013c46a2</id>
+    <title>Stack Overflow на русском</title>
+    <updated>2026-10-19T00:00:00Z</updated>
+    <summary>Вопросы и ответы для программистов</summary>
+    <language>eng,rus</language>
+    <name>ru.stackoverflow.com_mul_all</name>
+    <flavour></flavour>
+    <category>stack_exchange</category>
+    <link type="text/html" href="https://browse.library.kiwix.org/content/ru.stackoverflow.com_mul_all_2026-10" />
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://lb.download.kiwix.org/zim/stack_exchange/ru.stackoverflow.com_mul_all_2026-10.zim.meta4" length="2691410944" />
+  </entry>
+  <entry>
+    <id>urn:uuid:669e92cb-1e99-2de7-b6f3-61394b57c427</id>
+    <title>Vikidia</title>
+    <updated>2026-09-11T00:00:00Z</updated>
+    <language>rus</language>
+    <name>vikidia_ru_all</name>
+    <flavour>maxi</flavour>
+    <category>vikidia</category>
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://lb.download.kiwix.org/zim/vikidia/vikidia_ru_all_maxi_2026-09.zim.meta4" />
+  </entry>
+  <entry>
+    <id>urn:uuid:11111111-2222-3333-4444-555555555555</id>
+    <title>Wikipedia RU (no pictures)</title>
+    <updated>2026-11-02T00:00:00Z</updated>
+    <language>rus</language>
+    <name>wikipedia_ru_all</name>
+    <flavour>nopic</flavour>
+    <category>wikipedia</category>
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://download.kiwix.org/zim/wikipedia/wikipedia_ru_all_nopic_2026-11.zim" length="21474836480" />
+  </entry>
+</feed>

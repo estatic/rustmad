@@ -623,6 +623,30 @@ _rustmad_uid() {
     case $_u in '' | *[!0-9]*) echo "$RUSTMAD_UID_DEFAULT" ;; *) echo "$_u" ;; esac
 }
 
+# share_core_library <core env> <fetch gid> — ZIM downloads of the core (Library tab, "Add
+# books"): fetch writes into the core library. The core and fetch users may have different
+# uids, so the library folder gets a group with the fetch gid (the core user is a member),
+# mode 2770, then the rw share. The core service is stopped around it: nothing in its jail
+# can swap the folder for a link between the check and the mount (it is restarted later).
+share_core_library() {
+    _scj=$(backend_jail "$1") || exit 1
+    _cjx "$_scj" service rustmad stop >/dev/null 2>&1 || true
+    # shellcheck disable=SC2016 # sh inside the jail expands $1
+    _cjx "$_scj" sh -c 'test -d "$1" && ! test -L "$1"' _ /var/db/rustmad/library ||
+        die 1 "fetch: /var/db/rustmad/library in the core jail is not a plain folder"
+    if ! _cjx "$_scj" pw groupshow rustmad-dl >/dev/null 2>&1; then
+        _cjx "$_scj" pw groupadd rustmad-dl -g "$2" ||
+            die 1 "fetch: group rustmad-dl (gid $2) in the core jail was not created"
+    fi
+    _cjx "$_scj" pw groupmod rustmad-dl -m rustmad ||
+        die 1 "fetch: the core user did not join group rustmad-dl"
+    if ! _cjx "$_scj" chgrp -h rustmad-dl /var/db/rustmad/library ||
+        ! _cjx "$_scj" chmod -h 2770 /var/db/rustmad/library; then
+        die 1 "fetch: the core library folder did not get group rustmad-dl"
+    fi
+    share_rw "$1" "$ENV_NAME" core /var/db/rustmad/library
+}
+
 # install_fetch — the download queue jail: fetch.toml (MQTT, token file, requesters), the
 # template with the shared uid, the core registry entry, start. An existing maps jail keeps
 # its uid (fetch takes it) and gets its share.
@@ -645,7 +669,7 @@ install_fetch() {
         echo 'root = "/var/db/rustmad-fetch/data"'
         echo 'state_dir = "/var/db/rustmad-fetch/state"'
         echo 'curl = "/usr/local/bin/curl"'
-        echo 'requesters = ["maps"]'
+        echo 'requesters = ["maps", "core"]'
         echo
         echo '[mqtt]'
         echo "host = $(_toml_q "$MQTT_HOST")"
@@ -669,6 +693,7 @@ install_fetch() {
         share_rw "$_mv" "$ENV_NAME" maps /var/db/rustmad-maps/pbf
         _cjx "$_mj" service rustmad_maps start || log "maps: start it by hand: service rustmad_maps start"
     fi
+    share_core_library "$_cv" "$_uid"
     CORE_JAIL=$(backend_jail "$_cv") || exit 1
     COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
     # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
