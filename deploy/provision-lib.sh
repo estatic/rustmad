@@ -23,9 +23,18 @@ as_user() {
     shift
     $AS_ROOT jexec -U "$_u" "$JAIL" "$@"
 }
-# Package scripts run through jexec and may fail under `pkg -j` (pkg 2.9 on the host):
-# refresh the library cache here, or programs linked to new libraries do not start.
-pkg_add() { $AS_ROOT pkg -j "$JAIL" install -y "$@" && in_jail service ldconfig restart >/dev/null; }
+# Package scripts may fail under `pkg -j` right after the jail starts (pkg 2.9 on the
+# host): refresh the library cache anyway, or programs linked to new libraries do not
+# start; the packages count when they are installed.
+pkg_add() {
+    _pr=0
+    $AS_ROOT pkg -j "$JAIL" install -y "$@" || _pr=1
+    in_jail service ldconfig restart >/dev/null
+    [ "$_pr" = 0 ] && return 0
+    for _p in "$@"; do
+        $AS_ROOT pkg -j "$JAIL" info -e "$_p" || return 1
+    done
+}
 
 # put <path in the jail> <mode> [owner[:group]] < file — a file from the host into the jail.
 # The jail's root writes it inside the jail: a temporary file, mode, owner, then mv.
