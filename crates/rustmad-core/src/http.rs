@@ -791,6 +791,8 @@ struct SearchParams {
     q: Option<String>,
     top_k: Option<String>,
     collection: Option<String>,
+    /// `all` (default) or `public`.
+    scope: Option<String>,
 }
 
 /// Ответ сериализуется напрямую (не через `json!`), чтобы `f32` не расширялся до `f64`.
@@ -807,8 +809,13 @@ async fn search(State(state): State<AppState>, Query(p): Query<SearchParams>) ->
     };
     let collection = p.collection.as_deref().unwrap_or(DEFAULT_COLLECTION);
     let q = p.q.unwrap_or_default();
+    let scope = match p.scope.as_deref().map(str::parse::<crate::search::Scope>) {
+        None => crate::search::Scope::All,
+        Some(Ok(s)) => s,
+        Some(Err(e)) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
 
-    match state.search.search(&q, top_k, collection).await {
+    match state.search.search_scoped(&q, top_k, collection, scope).await {
         Ok(hits) => Json(SearchResponse { hits }).into_response(),
         Err(e) => match &e {
             SearchError::InvalidParams(_) => error(StatusCode::BAD_REQUEST, &e.to_string()),

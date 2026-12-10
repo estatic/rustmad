@@ -12,6 +12,41 @@ use std::sync::Mutex;
 pub const DEFAULT_COLLECTION: &str = "library";
 pub const DEFAULT_TOP_K: u64 = 5;
 pub const MAX_TOP_K: u64 = 50;
+
+/// Which sources a search may return. `Public` — ZIM archives and the wiki only;
+/// uploaded files (documents, transcripts, web imports) are private.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    All,
+    Public,
+}
+
+impl std::str::FromStr for Scope {
+    type Err = SearchError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "all" => Ok(Scope::All),
+            "public" => Ok(Scope::Public),
+            _ => Err(SearchError::InvalidParams("scope must be all or public".into())),
+        }
+    }
+}
+
+/// Public scope asks the store for this many times more hits, then filters.
+const PUBLIC_OVERSAMPLE: u64 = 5;
+
+/// A source series is public: a ZIM archive (its name has no `:`, or `uuid:<id>`),
+/// the wiki, or a translation of one of them. Anything else (`file:…`) is private.
+pub fn is_public_source(series: &str) -> bool {
+    if series.is_empty() {
+        return false;
+    }
+    if let Some(rest) = series.strip_prefix("translation:") {
+        let key = rest.split_once(':').map_or("", |(_, k)| k);
+        return key.starts_with("zim:") || key.starts_with("wiki:");
+    }
+    series == "wiki" || series.starts_with("uuid:") || !series.contains(':')
+}
 pub const SNIPPET_CHARS: usize = 300;
 /// Кандидатов на каждый список гибридного поиска (не меньше).
 pub const MIN_PREFETCH: u64 = 20;
@@ -145,6 +180,33 @@ impl SearchService {
     }
 
     pub async fn search(
+        &self,
+        query: &str,
+        top_k: u64,
+        collection: &str,
+    ) -> Result<Vec<SearchHit>, SearchError> {
+        self.search_scoped(query, top_k, collection, Scope::All).await
+    }
+
+    /// Search limited to a scope. The filter runs here, not in the caller.
+    pub async fn search_scoped(
+        &self,
+        query: &str,
+        top_k: u64,
+        collection: &str,
+        scope: Scope,
+    ) -> Result<Vec<SearchHit>, SearchError> {
+        if scope == Scope::All || !(1..=MAX_TOP_K).contains(&top_k) {
+            return self.search_all(query, top_k, collection).await;
+        }
+        let wide = (top_k * PUBLIC_OVERSAMPLE).min(MAX_TOP_K);
+        let mut hits = self.search_all(query, wide, collection).await?;
+        hits.retain(|h| is_public_source(&h.source));
+        hits.truncate(top_k as usize);
+        Ok(hits)
+    }
+
+    async fn search_all(
         &self,
         query: &str,
         top_k: u64,
