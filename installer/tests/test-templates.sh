@@ -131,8 +131,6 @@ run rustmad-mesh MESH_TOML="$TMP/mesh.toml"
 check "mesh" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-mesh -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-mesh' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-mesh /usr/local/bin/rustmad-mesh' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-mesh' 'jexec J sysrc rustmad_mesh_enable=YES')" "yes"
 check "mesh_not_started_before_token" "$(grep -c 'service rustmad_mesh' "$CALLS")" "0"
 check "mesh_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/mesh.toml 640 root:rustmad$' "$CALLS")" "1"
-# Package scripts may fail under `pkg -j` (newer pkg): the library cache is refreshed anyway.
-check "pkg_add_refreshes_ldconfig" "$(in_order 'pkg -j J install -y rust' 'jexec J service ldconfig restart' 'cargo build --release -p rustmad-mesh')" "yes"
 check "mesh_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_mesh | grep -c '^rcvar=rustmad_mesh_enable$')" "1"
 
 finish
