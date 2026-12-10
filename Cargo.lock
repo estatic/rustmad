@@ -3418,6 +3418,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustmad-mesh"
+version = "0.1.0"
+dependencies = [
+ "axum 0.8.9",
+ "rustmad-component",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "rustmad-proc"
 version = "0.1.0"
 dependencies = [
