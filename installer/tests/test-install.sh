@@ -10,9 +10,9 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
     RUSTMAD_FSTAB="$TMP/fstab" PROV="$TMP/prov.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
-for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps; do
+for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
-    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" \
+    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
 done
 fake pkg 'exit 1'
@@ -196,6 +196,24 @@ check "maps_started_after_share" "$(grep -c 'service rustmad_maps start' "$TMP/j
 check "pbf_made_by_rustmad" "$(grep -c 'jexec -U rustmad .* mkdir -p -m 750 /var/db/rustmad-maps/pbf' "$TMP/jexec.log")" "1"
 check "fetch_state_dir" "$(grep -c 'state_dir' "$TMP/out")" "0"
 check "fetch_secret_not_printed" "$(grep -c mq-secret "$TMP/out")" "0"
+# The mesh BBS: no MQTT needed, no fetch; the core gets [mesh] and a token, the BBS jail trusts
+# the proxy certificate and reaches the core as rustmad.home.
+reset
+: > "$TMP/jexec.log"
+MESH_NODE_URL=http://10.0.0.5 $I --yes --backend=mock --services=core,mesh --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+check "mesh_install_exit" "$?" "0"
+check "mesh_create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-mesh "
+check "mesh_provisioned" "$(grep -c '^rustmad-mesh ' "$PROV")" "1"
+check "mesh_node_url" "$(grep -c '^http_url = "http://10.0.0.5"$' "$TMP/mesh-seen.toml")" "1"
+check "mesh_core_url" "$(grep -c '^url = "https://rustmad.home"$' "$TMP/mesh-seen.toml")" "1"
+check "mesh_ca_file" "$(grep -c '^ca_file = "/usr/local/etc/rustmad/home.crt"$' "$TMP/mesh-seen.toml")" "1"
+check "mesh_core_token_both_jails" "$(grep -c "mesh-core.token 6[04]0" "$TMP/jexec.log")" "2"
+check "mesh_core_section" "$(grep -c 'token_file = "/usr/local/etc/rustmad/mesh-core.token"' "$TMP/jexec.log")" "1"
+check "mesh_hosts_line" "$(grep -c 'rustmad.home' "$TMP/jexec.log" | awk '{print ($1 > 0)}')" "1"
+check "mesh_started" "$(grep -c 'service rustmad_mesh start' "$TMP/jexec.log")" "1"
+reset
+MESH_NODE_URL='http://x" y' $I --yes --backend=mock --services=core,mesh --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+check "mesh_bad_node_url_exit_2" "$?" "2"
 # The graph build limit: 90 % of the jail memory limit (Sylve), none without it.
 check "maps_no_graph_limit_without_sylve_memory" "$(grep -c '^graph_memory_gb' "$TMP/maps-seen.toml")" "0"
 reset

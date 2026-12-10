@@ -106,6 +106,7 @@ check "fetch" "$(in_order 'pkg -j J install -y rust curl' 'jexec J pw useradd ru
 check "fetch_not_started_before_token" "$(grep -c 'service rustmad_fetch' "$CALLS")" "0"
 check "fetch_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/fetch.toml 640 root:rustmad$' "$CALLS")" "1"
 check "fetch_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_fetch | grep -c '^rcvar=rustmad_fetch_enable$')" "1"
+
 check "fetch_curl_ssh_checked" "$(grep -c 'curl -V' "$CALLS")" "1"
 check "fetch_no_host_ops" "$(host_safe)" "0"
 
@@ -123,4 +124,13 @@ up=$(printf '%s\n' "$conf" | awk '/location = \/ops\/upload/ { f = 1 } f { print
 case "$up" in *"limit_req zone=upload"*"limit_conn upload_conn 2;"*) r=yes ;; *) r=no ;; esac
 check "proxy_upload_limited" "$r" "yes"
 check "proxy_no_host_ops" "$(host_safe)" "0"
+printf 'listen = "0.0.0.0:8098"\n' > "$TMP/mesh.toml"
+run rustmad-mesh
+check "mesh_needs_toml" "$(grep -c 'MESH_TOML' "$TMP/out")" "1"
+run rustmad-mesh MESH_TOML="$TMP/mesh.toml"
+check "mesh" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-mesh -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-mesh' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-mesh /usr/local/bin/rustmad-mesh' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-mesh' 'jexec J sysrc rustmad_mesh_enable=YES')" "yes"
+check "mesh_not_started_before_token" "$(grep -c 'service rustmad_mesh' "$CALLS")" "0"
+check "mesh_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/mesh.toml 640 root:rustmad$' "$CALLS")" "1"
+check "mesh_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_mesh | grep -c '^rcvar=rustmad_mesh_enable$')" "1"
+
 finish

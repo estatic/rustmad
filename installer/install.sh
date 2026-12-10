@@ -95,7 +95,7 @@ fi
 # svc_env <svc> — name of a new environment; svc_legacy <svc> — name of an existing service without the prefix.
 svc_env() { env_name "$1"; }
 svc_legacy() { case $1 in core) echo rustmad ;; *) echo "$1" ;; esac; }
-svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; *) echo 8080 ;; esac; }
+svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; mesh) echo 8098 ;; *) echo 8080 ;; esac; }
 
 # find_existing <svc> — name of a running or stopped environment of the service (own or legacy).
 find_existing() {
@@ -359,6 +359,7 @@ do_install() {
             sausagewiki "wiki" on \
             core "rustmad-core + nginx" on \
             maps "offline maps (needs an MQTT broker)" off \
+            mesh "mesh BBS: answers over Meshtastic" off \
             llm "local LLM (ollama)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
@@ -374,6 +375,14 @@ do_install() {
         *" maps "* | *" fetch "*)
             [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ] ||
                 die 2 "maps needs an MQTT broker: give --mqtt-host"
+            ;;
+    esac
+    # The mesh BBS asks for the node address before any jail is created.
+    case " $_order " in
+        *" mesh "*)
+            MESH_NODE_URL=${MESH_NODE_URL:-$(ui_input "HTTP address of your Meshtastic node:" "http://meshtastic.local")}
+            _valid_base_url "$MESH_NODE_URL" ||
+                die 2 "mesh: bad node address (needs http:// or https://, no quotes or spaces)"
             ;;
     esac
     case " $_order " in
@@ -420,6 +429,7 @@ do_install() {
                 ;;
             fetch) [ "$_new" = 1 ] && install_fetch ;;
             maps) [ "$_new" = 1 ] && install_maps ;;
+            mesh) [ "$_new" = 1 ] && install_mesh ;;
         esac
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
@@ -533,6 +543,75 @@ install_maps() {
     _cjx "$COMPONENT_JAIL" service rustmad_maps start || die 1 "maps: the service did not start"
     _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
     log "maps: open Maps in rustmad, press \"Update catalog\", pick regions, download."
+}
+
+# install_mesh — the mesh BBS jail: mesh.toml (node address; the core over https as
+# rustmad.home, trusting the proxy certificate), a core token for /mesh/* in both jails and
+# [mesh] in the core config, the core registry entry, start. MQTT is optional here.
+install_mesh() {
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "mesh: install the core first"
+    if [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ]; then
+        [ -n "${MQTT_HOST:-}" ] && [ -n "${MQTT_PASSWORD:-}" ] || mqtt_setup
+    fi
+    _ma=$(addr_of "$ENV_NAME") || exit 1
+    _ca=$(addr_of "$_cv") || exit 1
+    _mt=$(mktemp) || die 1 "mesh: mktemp"
+    chmod 600 "$_mt"
+    {
+        echo "# rustmad-mesh — written by installer/install.sh."
+        echo 'listen = "0.0.0.0:8098"'
+        echo "base_url = \"http://$_ma:8098\""
+        echo 'token_file = "/usr/local/etc/rustmad/mesh.token"'
+        echo 'state_dir = "/var/db/rustmad-mesh"'
+        echo
+        echo '[core]'
+        echo 'url = "https://rustmad.home"'
+        echo 'token_file = "/usr/local/etc/rustmad/mesh-core.token"'
+        echo 'ca_file = "/usr/local/etc/rustmad/home.crt"'
+        echo
+        echo '[node]'
+        echo 'transport = "http"'
+        echo "http_url = $(_toml_q "$MESH_NODE_URL")"
+        if [ -n "${MQTT_HOST:-}" ]; then
+            echo
+            echo '[mqtt]'
+            echo "host = $(_toml_q "$MQTT_HOST")"
+            echo "port = ${MQTT_PORT:-1883}"
+            echo 'user = "rustmad"'
+            echo "password = $(_toml_q "$MQTT_PASSWORD")"
+        fi
+    } > "$_mt"
+    provision rustmad-mesh MESH_TOML="$_mt"
+    rm -f "$_mt"
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
+    # The core answers /mesh/* only with this token; it goes through stdin, never argv.
+    _tok=$(openssl rand -hex 32)
+    printf '%s' "$_tok" | grep -Eqx '[0-9a-f]{64}' || die 1 "mesh: token not created (openssl rand)"
+    printf '%s\n' "$_tok" | _cput "$CORE_JAIL" /usr/local/etc/rustmad/mesh-core.token 640 root:rustmad ||
+        die 1 "mesh: token not written into the core jail"
+    printf '%s\n' "$_tok" | _cput "$COMPONENT_JAIL" /usr/local/etc/rustmad/mesh-core.token 600 rustmad ||
+        die 1 "mesh: token not written into the mesh jail"
+    _tok=""
+    # shellcheck disable=SC2016 # sh inside the jail expands the variables
+    _cjx "$CORE_JAIL" sh -c 'grep -q "^\[mesh\]" "$1" || printf "\n[mesh]\n%s\n" "$2" >> "$1"' _ \
+        "$LIVE_CONF" 'token_file = "/usr/local/etc/rustmad/mesh-core.token"' ||
+        die 1 "mesh: [mesh] not added to the core config"
+    # The proxy certificate (public) and the proxy name: the BBS calls https://rustmad.home.
+    _cjx "$CORE_JAIL" cat /usr/local/etc/nginx/tls/home.crt |
+        _cput "$COMPONENT_JAIL" /usr/local/etc/rustmad/home.crt 644 || die 1 "mesh: proxy certificate not copied"
+    # shellcheck disable=SC2016 # sh inside the jail expands the variables
+    _cjx "$COMPONENT_JAIL" sh -c 'grep -q "[[:space:]]rustmad\.home\$" /etc/hosts || echo "$1 rustmad.home" >> /etc/hosts' _ "$_ca" ||
+        die 1 "mesh: /etc/hosts not written"
+    # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
+    COMPONENT_TOKEN_FILE=/usr/local/etc/rustmad/mesh.token
+    # shellcheck disable=SC2034
+    COMPONENT_TOKEN_OWNER=rustmad
+    component_register mesh "http://$_ma:8098"
+    _cjx "$COMPONENT_JAIL" service rustmad_mesh start || die 1 "mesh: the service did not start"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    log "mesh: open Mesh BBS in rustmad, check the node link, add your nodes, turn the BBS on."
 }
 
 # The uid of `rustmad` in new jails that share files (fetch and the components).
