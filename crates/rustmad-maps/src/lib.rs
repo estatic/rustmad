@@ -8,7 +8,7 @@ pub mod catalog;
 pub mod config;
 pub mod error;
 pub mod estimate;
-pub mod fetch;
+pub use rustmad_component::fetch;
 pub mod geo;
 pub mod graph;
 pub mod http;
@@ -182,7 +182,7 @@ pub struct Estimate {
 impl AppState {
     /// No events (tests, no broker).
     pub fn new(cfg: Config) -> Self {
-        Self::with_sink(cfg, Arc::new(NoEvents), fetch::FetchClient::offline())
+        Self::with_sink(cfg, Arc::new(NoEvents), fetch::FetchClient::offline("maps"))
     }
 
     pub fn with_sink(

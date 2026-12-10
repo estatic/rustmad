@@ -27,7 +27,7 @@ impl FakeFetch {
             dir,
             ..Default::default()
         });
-        let c = FetchClient::new(f.clone());
+        let c = FetchClient::new("maps", f.clone());
         c.set_online(true);
         *f.client.lock().unwrap() = Some(c);
         f

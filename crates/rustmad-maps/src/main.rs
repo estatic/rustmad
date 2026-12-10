@@ -88,14 +88,14 @@ async fn main() {
     };
     // All downloads of the job go through the project's download queue.
     let fetch = match &presence {
-        Some(p) => match rustmad_maps::fetch::connect(p.clone()) {
+        Some(p) => match rustmad_maps::fetch::connect("maps", p.clone()) {
             Ok(f) => f,
             Err(e) => {
                 eprintln!("rustmad-maps: download queue: {e}");
                 std::process::exit(2);
             }
         },
-        None => rustmad_maps::fetch::FetchClient::offline(),
+        None => rustmad_maps::fetch::FetchClient::offline("maps"),
     };
     let state = Arc::new(AppState::with_sink(cfg, sink, fetch));
     state.tiles.reload(&state.cfg.dir).await;

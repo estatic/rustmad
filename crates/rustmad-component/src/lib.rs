@@ -5,12 +5,14 @@
 //! - [`presence`] — присутствие по MQTT (манифест, `online`, LWT `offline`, события);
 //! - [`auth`] — слой токена ядра;
 //! - [`mcp`] — каркас MCP-сервера;
-//! - [`events`] — тело события `{"ts", "data"}`.
+//! - [`events`] — тело события `{"ts", "data"}`;
+//! - [`fetch`] — клиент очереди загрузок (`rustmad-fetch`).
 
 pub mod auth;
 pub mod events;
 #[cfg(feature = "example")]
 pub mod example;
+pub mod fetch;
 pub mod manifest;
 pub mod mcp;
 pub mod presence;
