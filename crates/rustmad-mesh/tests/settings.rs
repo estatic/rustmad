@@ -44,10 +44,12 @@ fn store_without_file_gives_defaults() {
 fn store_set_survives_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let st = Store::open(dir.path());
-    let mut s = Settings::default();
-    s.enabled = true;
-    s.mode = Mode::Open;
-    s.allow = vec![NodeId(1), NodeId(0xabcdef01)];
+    let s = Settings {
+        enabled: true,
+        mode: Mode::Open,
+        allow: vec![NodeId(1), NodeId(0xabcdef01)],
+        ..Settings::default()
+    };
     st.set(s.clone()).unwrap();
     assert_eq!(st.get(), s);
     assert_eq!(Store::open(dir.path()).get(), s);
