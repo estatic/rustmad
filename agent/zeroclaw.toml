@@ -227,3 +227,71 @@ allowed_tools = [
   "rustmad_ops__maps_select",
   "rustmad_ops__maps_download",
 ]
+
+# --- Mesh BBS agents (docs/mesh-bbs.md) ---
+# Called only by rustmad `POST /mesh/ask` (config [mesh]). `mesh` answers allowed nodes from
+# the whole library; `mesh_public` answers other nodes through `/mcp/public`, where the core
+# returns public sources only (ZIM, wiki). Short plain answers: agent/skills/mesh.md →
+# <mesh bundle>/rustmad-mesh/SKILL.md (`zeroclaw skills bundle add mesh`).
+# The public server uses the same API token:
+#   zeroclaw config set mcp.servers.rustmad_public.headers.Authorization
+[[mcp.servers]]
+name = "rustmad_public"
+transport = "http"
+url = "https://rustmad.home/mcp/public" # TLS through the proxy
+
+[mcp_bundles.library_public]
+servers = ["rustmad_public"]
+
+[skill_bundles.mesh]
+
+[runtime_profiles.mesh]
+max_tool_iterations = 2
+
+[agents.mesh]
+model_provider = "ollama.home"
+risk_profile = "mesh"
+runtime_profile = "mesh"
+mcp_bundles = ["library"]
+skill_bundles = ["mesh"]
+
+# Library reading only: every other /mcp tool is hidden (`allowed_tools` alone does not hide).
+[risk_profiles.mesh]
+excluded_tools = [
+  "rustmad__library_ingest",
+  "rustmad__library_near",
+  "rustmad__library_along",
+  "rustmad__maps_route",
+  "rustmad__maps_route_report",
+  "rustmad__maps_route_alternatives",
+  "rustmad__maps_find_place",
+  "rustmad__maps_blockages",
+  "rustmad__maps_block_add",
+  "rustmad__maps_block_remove",
+  "rustmad__maps_regions",
+  "rustmad__maps_job",
+  "rustmad__maps_sea_check",
+  "rustmad__maps_sea_places",
+  "rustmad__fetch_queue",
+]
+auto_approve = ["rustmad__library_search", "rustmad__library_get", "rustmad__library_list"]
+allowed_tools = ["rustmad__library_search", "rustmad__library_get", "rustmad__library_list"]
+
+[agents.mesh_public]
+model_provider = "ollama.home"
+risk_profile = "mesh_public"
+runtime_profile = "mesh"
+mcp_bundles = ["library_public"]
+skill_bundles = ["mesh"]
+
+[risk_profiles.mesh_public]
+auto_approve = [
+  "rustmad_public__library_search",
+  "rustmad_public__library_get",
+  "rustmad_public__library_list",
+]
+allowed_tools = [
+  "rustmad_public__library_search",
+  "rustmad_public__library_get",
+  "rustmad_public__library_list",
+]

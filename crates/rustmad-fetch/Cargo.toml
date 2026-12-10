@@ -3,6 +3,11 @@ name = "rustmad-fetch"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 description = "rustmad fetch component: one download queue for the whole project (MQTT requests, curl, turns)"
 
 [dependencies]

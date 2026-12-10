@@ -179,6 +179,16 @@ fn write_config(ctx: &Ctx) -> std::io::Result<String> {
                 std::fs::create_dir_all(ctx.a.dir.join("data").join(".fetch"))?;
             }
         }
+        if ctx.a.has("mesh") {
+            let token = components::mesh_token(&registry).unwrap_or_default();
+            let mesh = components::render_mesh_toml(ctx.a, &token, &password);
+            ctx.write(&ctx.a.dir.join("mesh.toml"), &mesh, true)?;
+            let tpath = ctx.a.dir.join("mesh-core.token");
+            let prev = std::fs::read_to_string(&tpath).ok();
+            let core_token = components::mesh_core_token(prev.as_deref());
+            ctx.write(&tpath, &format!("{core_token}\n"), true)?;
+            std::fs::create_dir_all(ctx.a.dir.join("data").join("mesh"))?;
+        }
         if ctx.a.has("maps") {
             let token = components::maps_token(&registry).unwrap_or_default();
             let maps = components::render_maps_toml(ctx.a, &token, &password);
@@ -280,6 +290,13 @@ fn local_services(ctx: &Ctx) -> std::io::Result<bool> {
                 "warning: curl is missing or has no sftp/scp: downloads over ssh will fail (http, https, ftp work)"
             );
         }
+    }
+    if a.has("mesh") {
+        ctx.run(
+            Command::new("cargo")
+                .args(["build", "--release", "-p", "rustmad-mesh"])
+                .current_dir(&a.repo),
+        );
     }
     if a.has("maps") {
         ctx.run(

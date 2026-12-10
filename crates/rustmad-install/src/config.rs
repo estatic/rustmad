@@ -170,6 +170,12 @@ pub fn render_config_with(
     let backend = prev_index(previous).unwrap_or(a.index);
     out.push_str(&format!("[index]\nbackend = {}\n", q(backend.as_str())));
     out.push_str(&format!("dir = {}\n", q(&format!("{data}/index"))));
+    if a.has("mesh") {
+        out.push_str(&format!(
+            "\n[mesh]\ntoken_file = {}\n",
+            q(&crate::components::mesh_core_token_path(a))
+        ));
+    }
     if let Some(m) = &a.mqtt {
         let password = mqtt_password.map(str::to_string).unwrap_or_else(|| {
             prev.and_then(|p| p.get("mqtt"))

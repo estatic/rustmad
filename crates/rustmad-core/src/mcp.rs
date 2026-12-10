@@ -2,7 +2,7 @@
 //! ZeroClaw — MCP-клиент (http-транспорт); отдаём ему инструменты базы знаний.
 
 use crate::http::AppState;
-use crate::search::{SearchError, DEFAULT_COLLECTION, DEFAULT_TOP_K};
+use crate::search::{Scope, SearchError, DEFAULT_COLLECTION, DEFAULT_TOP_K};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -22,7 +22,12 @@ enum Toolset {
     Read,
     /// `/mcp/ops`: операции управления (C.1).
     Ops,
+    /// `/mcp/public`: library reading limited to public sources (mesh BBS for strangers).
+    Public,
 }
+
+/// Tools of `/mcp/public`.
+const PUBLIC_TOOLS: [&str; 3] = ["library_search", "library_get", "library_list"];
 
 /// `/mcp` — инструменты чтения базы знаний.
 pub async fn handle(State(state): State<AppState>, Json(req): Json<Value>) -> Response {
@@ -32,6 +37,11 @@ pub async fn handle(State(state): State<AppState>, Json(req): Json<Value>) -> Re
 /// `/mcp/ops` — операции управления. Отдельная точка: агент чата их не видит.
 pub async fn handle_ops(State(state): State<AppState>, Json(req): Json<Value>) -> Response {
     dispatch(&state, Toolset::Ops, req).await
+}
+
+/// `/mcp/public` — library tools over public sources only; no component tools.
+pub async fn handle_public(State(state): State<AppState>, Json(req): Json<Value>) -> Response {
+    dispatch(&state, Toolset::Public, req).await
 }
 
 /// Один запрос JSON-RPC. Нотификация (без `id`) ответа не получает.
@@ -45,15 +55,22 @@ async fn dispatch(state: &AppState, set: Toolset, req: Value) -> Response {
     let server = match set {
         Toolset::Read => "rustmad",
         Toolset::Ops => "rustmad-ops",
+        Toolset::Public => "rustmad-public",
+    };
+    // The public set has no component tools and no resources.
+    let gw = if matches!(set, Toolset::Public) {
+        None
+    } else {
+        gateway(state)
     };
 
     match method {
         "initialize" => {
             let core = match set {
-                Toolset::Read => INSTRUCTIONS_READ,
+                Toolset::Read | Toolset::Public => INSTRUCTIONS_READ,
                 Toolset::Ops => INSTRUCTIONS_OPS,
             };
-            let extra = gateway(state).map(|g| g.instructions()).unwrap_or_default();
+            let extra = gw.map(|g| g.instructions()).unwrap_or_default();
             ok(
                 id,
                 json!({
@@ -66,7 +83,7 @@ async fn dispatch(state: &AppState, set: Toolset, req: Value) -> Response {
         }
         "tools/list" => {
             let mut tools = core_specs(set);
-            if let Some(g) = gateway(state) {
+            if let Some(g) = gw {
                 let core: Vec<Value> = tools.iter().map(|t| t["name"].clone()).collect();
                 // Имя ядра важнее: инструмент компонента с тем же именем не показывается.
                 tools.extend(
@@ -83,13 +100,15 @@ async fn dispatch(state: &AppState, set: Toolset, req: Value) -> Response {
             let is_core = core_specs(set).iter().any(|t| t["name"] == name);
             let result = match (set, is_core) {
                 (Toolset::Read, true) => call_tool(state, name, &args).await,
+                (Toolset::Public, true) => call_public_tool(state, name, &args).await,
+                (Toolset::Public, false) => tool_err(format!("unknown tool: {name}")),
                 (Toolset::Ops, true) => call_ops_tool(state, name, &args).await,
                 (_, false) => call_component_tool(state, set, name, &args).await,
             };
             ok(id, result)
         }
         "resources/list" => {
-            let resources = match gateway(state) {
+            let resources = match gw {
                 Some(g) => g.resources().await,
                 None => Vec::new(),
             };
@@ -97,7 +116,7 @@ async fn dispatch(state: &AppState, set: Toolset, req: Value) -> Response {
         }
         "resources/read" => {
             let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
-            let Some(g) = gateway(state) else {
+            let Some(g) = gw else {
                 return err(id, -32602, "unknown resource");
             };
             match g.read_resource(uri).await {
@@ -120,6 +139,20 @@ fn core_specs(set: Toolset) -> Vec<Value> {
     match set {
         Toolset::Read => tool_specs(),
         Toolset::Ops => ops_tool_specs(),
+        Toolset::Public => tool_specs()
+            .into_iter()
+            .filter(|t| PUBLIC_TOOLS.iter().any(|n| t["name"] == *n))
+            .collect(),
+    }
+}
+
+/// `/mcp/public`: the search scope is fixed here; arguments cannot widen it.
+async fn call_public_tool(state: &AppState, name: &str, args: &Value) -> Value {
+    match name {
+        "library_search" => library_search(state, args, Scope::Public).await,
+        "library_get" => library_get(state, args),
+        "library_list" => library_list(state).await,
+        other => tool_err(format!("unknown tool: {other}")),
     }
 }
 
@@ -228,7 +261,7 @@ fn tool_specs() -> Vec<Value> {
 
 async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
     match name {
-        "library_search" => library_search(state, args).await,
+        "library_search" => library_search(state, args, Scope::All).await,
         "library_get" => library_get(state, args),
         "library_list" => library_list(state).await,
         "library_near" => library_near(state, args),
@@ -238,7 +271,7 @@ async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
     }
 }
 
-async fn library_search(state: &AppState, args: &Value) -> Value {
+async fn library_search(state: &AppState, args: &Value, scope: Scope) -> Value {
     let query = args.get("query").and_then(Value::as_str).unwrap_or("");
     let top_k = args
         .get("top_k")
@@ -249,7 +282,11 @@ async fn library_search(state: &AppState, args: &Value) -> Value {
         .and_then(Value::as_str)
         .unwrap_or(DEFAULT_COLLECTION);
 
-    match state.search().search(query, top_k, collection).await {
+    match state
+        .search()
+        .search_scoped(query, top_k, collection, scope)
+        .await
+    {
         Ok(hits) => {
             // Ссылка читалки: агент вставляет её в ответ, чат открывает статью в модалке.
             let books = crate::ui::library_book_map(state).await;

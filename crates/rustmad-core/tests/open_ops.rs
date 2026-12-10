@@ -11,7 +11,11 @@ use rustmad_core::search::SearchService;
 use std::sync::Arc;
 
 async fn spawn(open: bool) -> String {
-    let dir = std::env::temp_dir().join(format!("rustmad-open-{open}-{}", std::process::id()));
+    // One folder per call: the tests of this file run in parallel, and a shared folder
+    // was wiped by another test's remove_dir_all (upload → 500 on CI).
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rustmad-open-{open}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("library")).unwrap();
     std::fs::write(

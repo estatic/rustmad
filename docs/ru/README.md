@@ -13,6 +13,7 @@
 | [Kiwix на FreeBSD](deploy/kiwix/freebsd/README.md) | `deploy/kiwix/freebsd/README.md` |
 | [Sausagewiki на FreeBSD](deploy/sausagewiki/freebsd/README.md) | `deploy/sausagewiki/freebsd/README.md` |
 | [rustmad-core на FreeBSD](deploy/rustmad-core/freebsd/README.md) | `deploy/rustmad-core/freebsd/README.md` |
+| [Mesh BBS](mesh-bbs.md) | `docs/ru/mesh-bbs.md` |
 | [rustmad-maps на FreeBSD](deploy/rustmad-maps/freebsd/README.md) | `deploy/rustmad-maps/freebsd/README.md` |
 | [Прокси nginx с TLS](deploy/proxy/freebsd/README.md) | `deploy/proxy/freebsd/README.md` |
 | [ZeroClaw на FreeBSD](agent/README.md) | `agent/README.md` |

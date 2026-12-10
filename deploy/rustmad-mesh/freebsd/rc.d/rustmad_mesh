@@ -1,0 +1,44 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_mesh
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# The rustmad-mesh service (the mesh BBS).
+#
+# rc.conf:
+#   rustmad_mesh_enable="YES"
+#   rustmad_mesh_user="rustmad"                             # default
+#   rustmad_mesh_config="/usr/local/etc/rustmad/mesh.toml"  # default
+#
+# mesh.toml: owner root, group rustmad, mode 640; the token file (token_file): 600 rustmad.
+# Service output goes to syslog with the tag rustmad_mesh.
+
+. /etc/rc.subr
+
+name=rustmad_mesh
+rcvar=rustmad_mesh_enable
+
+load_rc_config $name
+
+: ${rustmad_mesh_enable:="NO"}
+: ${rustmad_mesh_user:="rustmad"}
+: ${rustmad_mesh_config:="/usr/local/etc/rustmad/mesh.toml"}
+
+pidfile="/var/run/${name}.pid"
+rustmad_mesh_bin="/usr/local/bin/rustmad-mesh"
+command="/usr/sbin/daemon"
+command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_mesh_bin} ${rustmad_mesh_config}"
+
+start_precmd="${name}_precmd"
+
+rustmad_mesh_precmd()
+{
+    install -o "${rustmad_mesh_user}" -m 644 /dev/null "${pidfile}"
+    if [ ! -r "${rustmad_mesh_config}" ]; then
+        echo "${name}: config ${rustmad_mesh_config} not found"
+        return 1
+    fi
+}
+
+run_rc_command "$1"

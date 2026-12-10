@@ -10,6 +10,14 @@
 set -eu
 : "${JAIL:?JAIL — the jail name in the kernel}" "${REPO:?REPO — the repository root}"
 AS_ROOT=${AS_ROOT-doas}
+# Keep JAIL and AS_ROOT out of the environment of the commands: service(8) of FreeBSD 15
+# reads JAIL and re-runs itself through jexec, which fails inside the jail
+# ("jail not found") — package scripts and every `service` call. unset drops the export.
+_jail=$JAIL
+_as_root=$AS_ROOT
+unset JAIL AS_ROOT
+JAIL=$_jail
+AS_ROOT=$_as_root
 
 # need <VARIABLE> <purpose> — a required template variable.
 need() {

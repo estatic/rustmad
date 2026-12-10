@@ -1,0 +1,27 @@
+[package]
+name = "rustmad-mesh"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "rustmad mesh component: a BBS over Meshtastic that answers from the rustmad library"
+
+[dependencies]
+rustmad-component = { path = "../rustmad-component" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "fs", "time", "signal", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+prost = "0.13"
+async-trait = "0.1"
+libc = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }

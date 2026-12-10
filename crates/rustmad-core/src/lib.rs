@@ -20,6 +20,7 @@ pub mod lexical;
 pub mod library;
 pub mod llm;
 pub mod mcp;
+pub mod mesh;
 pub mod ops;
 pub mod qdrant;
 pub mod reader;

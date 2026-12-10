@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 pub const LANGS: [&str; 4] = ["en", "ru", "pl", "de"];
 /// Components the installer can add.
-pub const COMPONENTS: [&str; 1] = ["maps"];
+pub const COMPONENTS: [&str; 2] = ["maps", "mesh"];
 
 /// The user's existing MQTT broker (the password is never part of the answers).
 #[derive(Debug, Clone, PartialEq)]

@@ -29,6 +29,7 @@ rustmad is written in Rust, runs as a few small services, and needs no cloud acc
 | Translation | Machine translation of articles into another language, cached and searchable. |
 | Web (optional) | Web search through SearXNG, page summaries, import of pages into the library with de-duplication. |
 | Maps (component) | Offline maps: pick regions in a tree, see the size, download with a progress bar; the map works without the internet. Car routes with settings (avoid motorways, ferries, tunnels, bridges, tracks, towns and villages — four levels each; towns weigh by size and roads farther from them are preferred), blockages with detours, a chokepoint report with fallback crossings. The road graph is built in a separate process within a memory limit: if it does not fit, the job says so and the rest of the system is not affected. |
+| Mesh BBS (component) | Answers questions sent as direct messages over a Meshtastic network: a short LLM answer from the library, or the found items when the LLM is off. Your nodes (PKI, pinned keys) search the whole library; others get public sources only, or no answer. See [docs/mesh-bbs.md](docs/mesh-bbs.md). |
 | Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. All downloads go through one queue (`fetch`, page Downloads), one at a time. |
 | Interface | Keyboard-first, themeable (default: green terminal theme); languages: English (default), Russian (Polish and German prepared). |
 
@@ -81,7 +82,7 @@ ollama pull nomic-embed-text
 2. **Ask.** The home page is a chat with the assistant; answer sources appear on the right. Weak matches are folded away.
 3. **Read.** Links open in the reader (Esc closes it). Library shows all books; Wiki shows curated topics.
 4. **Operate.** Operations: ask the operations assistant (“index the book …”, “switch the interface to English”); it proposes an action, you confirm it. Settings and Status are next to it.
-5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status, `m` Maps (with the maps component); `/` search; F1 help.
+5. **Keyboard.** Menu keys: `o` Operations, `f` Files, `l` Library, `w` Wiki, `n` Settings, `t` Status, `m` Maps (with the maps component), `b` Mesh BBS (with the mesh component); `/` search; F1 help.
 6. **Maps.** With the maps component: Maps → "Update catalog" → tick regions → choose the max zoom (tick "Routing" for routes) → see the size → Download. The progress bar shows the time left. Routing needs memory for the road graph, about 1.5 × the size of the regions' road data (`graph_memory_gb` in `maps.toml` sets the limit; a bigger graph can be built on a stronger machine and copied, see [docs/install.md](docs/install.md)). Then click the map to add route points; the settings re-route at once. A right click adds a blockage (red circle); "Check chokepoints" lists bridges, tunnels, ferries, borders and tolls with the way around. "Print" (scale 1:50 000 … 1:500 000) opens a printable route sheet — legs with distance, bearing and time, chokepoints, towns on the way — and map pages along the route with a UTM grid and MGRS corners.
 
 ### Example prompts

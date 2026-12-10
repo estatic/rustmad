@@ -233,6 +233,29 @@ async fn main() -> ExitCode {
             cfg.zeroclaw_token.clone(),
             &cfg.zeroclaw_review_agent,
         )));
+        if let Some(path) = &cfg.mesh.token_file {
+            match rustmad_core::mesh::load_token(path) {
+                Some(token) => {
+                    let client = |agent: &str| {
+                        Arc::new(rustmad_core::chat::ChatClient::new(
+                            &cfg.zeroclaw_url,
+                            cfg.zeroclaw_token.clone(),
+                            agent,
+                        ))
+                    };
+                    state = state.with_mesh(Arc::new(rustmad_core::mesh::MeshApi::new(
+                        token,
+                        client(&cfg.mesh.zeroclaw_mesh_agent),
+                        client(&cfg.mesh.zeroclaw_mesh_public_agent),
+                        std::time::Duration::from_secs(cfg.mesh.ask_timeout_secs),
+                    )));
+                }
+                None => eprintln!(
+                    "rustmad-core: mesh disabled: no token (>= 32 chars) in {}",
+                    path.display()
+                ),
+            }
+        }
     }
     state = state.with_ui(cfg.ui.themes_dir.clone(), cfg.ui.theme.clone());
     // Очередь автоиндексирования (v3 G.3): шаг раз в 10 с, флаг читается из конфига.

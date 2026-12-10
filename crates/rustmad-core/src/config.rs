@@ -97,6 +97,33 @@ pub struct Config {
     /// Хранилище индекса: Qdrant или файлы на диске (`docs/disk-index.md`).
     #[serde(default)]
     pub index: IndexCfg,
+    /// Mesh BBS component (`docs/mesh-bbs.md`). No `token_file` — `/mesh/*` is off.
+    #[serde(default)]
+    pub mesh: MeshCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct MeshCfg {
+    /// File with the mesh component token (the installer writes it).
+    pub token_file: Option<PathBuf>,
+    /// ZeroClaw agent for allowed nodes (whole base).
+    pub zeroclaw_mesh_agent: String,
+    /// ZeroClaw agent for other nodes (public sources, MCP `/mcp/public`).
+    pub zeroclaw_mesh_public_agent: String,
+    /// How long `/mesh/ask` waits for the LLM, s.
+    pub ask_timeout_secs: u64,
+}
+
+impl Default for MeshCfg {
+    fn default() -> Self {
+        Self {
+            token_file: None,
+            zeroclaw_mesh_agent: "mesh".into(),
+            zeroclaw_mesh_public_agent: "mesh_public".into(),
+            ask_timeout_secs: 60,
+        }
+    }
 }
 
 /// Бэкенд индекса.
