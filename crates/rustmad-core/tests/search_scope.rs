@@ -48,7 +48,13 @@ fn point(score: f32, series: &str, title: &str) -> Value {
 /// 8 private points first (closest), then 2 public ones.
 async fn qdrant_mixed() -> MockServer {
     let mut points: Vec<Value> = (0..8)
-        .map(|i| point(0.9 - i as f32 * 0.01, &format!("file:note{i}.md"), &format!("Note{i}")))
+        .map(|i| {
+            point(
+                0.9 - i as f32 * 0.01,
+                &format!("file:note{i}.md"),
+                &format!("Note{i}"),
+            )
+        })
         .collect();
     points.push(point(0.5, "wikipedia_ru_all", "Water"));
     points.push(point(0.4, "wiki", "Home"));
@@ -93,7 +99,10 @@ async fn public_scope_drops_private_hits_and_oversamples() {
     let (embed, qdrant) = (embed_server().await, qdrant_mixed().await);
     let svc = service(&embed.uri(), &qdrant.uri());
 
-    let hits = svc.search_scoped("water", 3, "library", Scope::Public).await.unwrap();
+    let hits = svc
+        .search_scoped("water", 3, "library", Scope::Public)
+        .await
+        .unwrap();
 
     let titles: Vec<&str> = hits.iter().map(|h| h.title.as_str()).collect();
     assert_eq!(titles, ["Water", "Home"]);
@@ -105,7 +114,9 @@ async fn public_scope_oversampling_is_capped() {
     let (embed, qdrant) = (embed_server().await, qdrant_mixed().await);
     let svc = service(&embed.uri(), &qdrant.uri());
 
-    svc.search_scoped("water", 20, "library", Scope::Public).await.unwrap();
+    svc.search_scoped("water", 20, "library", Scope::Public)
+        .await
+        .unwrap();
 
     assert_eq!(sent_limit(&qdrant.received_requests().await.unwrap()), 50);
 }
@@ -115,7 +126,10 @@ async fn all_scope_is_plain_search() {
     let (embed, qdrant) = (embed_server().await, qdrant_mixed().await);
     let svc = service(&embed.uri(), &qdrant.uri());
 
-    let hits = svc.search_scoped("water", 3, "library", Scope::All).await.unwrap();
+    let hits = svc
+        .search_scoped("water", 3, "library", Scope::All)
+        .await
+        .unwrap();
 
     assert_eq!(hits[0].source, "file:note0.md");
     assert_eq!(sent_limit(&qdrant.received_requests().await.unwrap()), 3);
@@ -134,9 +148,11 @@ async fn http_search_accepts_scope() {
     let (embed, qdrant) = (embed_server().await, qdrant_mixed().await);
     let app = spawn_app(service(&embed.uri(), &qdrant.uri())).await;
 
-    let r = reqwest::get(format!("{app}/search?q=w&top_k=3&collection=library&scope=public"))
-        .await
-        .unwrap();
+    let r = reqwest::get(format!(
+        "{app}/search?q=w&top_k=3&collection=library&scope=public"
+    ))
+    .await
+    .unwrap();
     assert_eq!(r.status().as_u16(), 200);
     let body: Value = r.json().await.unwrap();
     let sources: Vec<&str> = body["hits"]
@@ -147,6 +163,8 @@ async fn http_search_accepts_scope() {
         .collect();
     assert_eq!(sources, ["wikipedia_ru_all", "wiki"]);
 
-    let r = reqwest::get(format!("{app}/search?q=w&scope=bad")).await.unwrap();
+    let r = reqwest::get(format!("{app}/search?q=w&scope=bad"))
+        .await
+        .unwrap();
     assert_eq!(r.status().as_u16(), 400);
 }

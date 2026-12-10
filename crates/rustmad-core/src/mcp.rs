@@ -58,7 +58,11 @@ async fn dispatch(state: &AppState, set: Toolset, req: Value) -> Response {
         Toolset::Public => "rustmad-public",
     };
     // The public set has no component tools and no resources.
-    let gw = if matches!(set, Toolset::Public) { None } else { gateway(state) };
+    let gw = if matches!(set, Toolset::Public) {
+        None
+    } else {
+        gateway(state)
+    };
 
     match method {
         "initialize" => {
@@ -278,7 +282,11 @@ async fn library_search(state: &AppState, args: &Value, scope: Scope) -> Value {
         .and_then(Value::as_str)
         .unwrap_or(DEFAULT_COLLECTION);
 
-    match state.search().search_scoped(query, top_k, collection, scope).await {
+    match state
+        .search()
+        .search_scoped(query, top_k, collection, scope)
+        .await
+    {
         Ok(hits) => {
             // Ссылка читалки: агент вставляет её в ответ, чат открывает статью в модалке.
             let books = crate::ui::library_book_map(state).await;

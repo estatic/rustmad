@@ -27,7 +27,9 @@ impl std::str::FromStr for Scope {
         match s {
             "all" => Ok(Scope::All),
             "public" => Ok(Scope::Public),
-            _ => Err(SearchError::InvalidParams("scope must be all or public".into())),
+            _ => Err(SearchError::InvalidParams(
+                "scope must be all or public".into(),
+            )),
         }
     }
 }
@@ -185,7 +187,8 @@ impl SearchService {
         top_k: u64,
         collection: &str,
     ) -> Result<Vec<SearchHit>, SearchError> {
-        self.search_scoped(query, top_k, collection, Scope::All).await
+        self.search_scoped(query, top_k, collection, Scope::All)
+            .await
     }
 
     /// Search limited to a scope. The filter runs here, not in the caller.

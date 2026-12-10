@@ -29,6 +29,7 @@ pub struct AppState {
     ops_chat: Option<Arc<ChatClient>>,
     /// Navigator agent (maps 3c): `POST /chat` with `agent: "navigator"`.
     nav_chat: Option<Arc<ChatClient>>,
+    mesh: Option<Arc<crate::mesh::MeshApi>>,
     /// Route reviewer agent (maps AI review): `POST /maps/review`.
     review_chat: Option<Arc<ChatClient>>,
     /// Whole route review (maps candidates + the model's choice).
@@ -81,6 +82,7 @@ impl AppState {
             chat: None,
             ops_chat: None,
             nav_chat: None,
+            mesh: None,
             review_chat: None,
             review_timeout: std::time::Duration::from_secs(120),
             llm: None,
@@ -167,6 +169,15 @@ impl AppState {
     }
 
     /// Navigator agent of ZeroClaw (`POST /chat` with `agent: "navigator"`, maps 3c).
+    pub fn with_mesh(mut self, mesh: Arc<crate::mesh::MeshApi>) -> Self {
+        self.mesh = Some(mesh);
+        self
+    }
+
+    pub(crate) fn mesh(&self) -> Option<&crate::mesh::MeshApi> {
+        self.mesh.as_deref()
+    }
+
     pub fn with_nav_chat(mut self, chat: Arc<ChatClient>) -> Self {
         self.nav_chat = Some(chat);
         self
@@ -435,6 +446,8 @@ pub fn router(state: AppState) -> Router {
         .route("/ops/web/import", post(ops_web_import))
         .route("/ops/web/import/{id}", get(ops_web_import_status))
         .route("/search", get(search))
+        .route("/mesh/search", get(crate::mesh::search))
+        .route("/mesh/ask", post(crate::mesh::ask))
         .route("/mcp", post(crate::mcp::handle))
         .route("/mcp/ops", post(crate::mcp::handle_ops))
         .route("/mcp/public", post(crate::mcp::handle_public))
@@ -561,6 +574,16 @@ async fn revalidate_static(req: Request, next: Next) -> Response {
 async fn require_token(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if is_cross_origin_write(&req) {
         return error(StatusCode::FORBIDDEN, "cross-origin request rejected");
+    }
+    // Mesh BBS component: its own token, only on `/mesh/*`; no mesh config — 404.
+    if req.uri().path().starts_with("/mesh/") {
+        let Some(mesh) = state.mesh() else {
+            return error(StatusCode::NOT_FOUND, "not found");
+        };
+        if !constant_time_eq(bearer(&req).as_bytes(), mesh.token().as_bytes()) {
+            return error(StatusCode::UNAUTHORIZED, "unauthorized");
+        }
+        return next.run(req).await;
     }
     // Операции — только по своему токену; токен API их не открывает.
     // `/mcp/ops` (агент предлагает) и `/ops/*` (человек подтверждает) — разные токены:
@@ -816,7 +839,11 @@ async fn search(State(state): State<AppState>, Query(p): Query<SearchParams>) ->
         Some(Err(e)) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
     };
 
-    match state.search.search_scoped(&q, top_k, collection, scope).await {
+    match state
+        .search
+        .search_scoped(&q, top_k, collection, scope)
+        .await
+    {
         Ok(hits) => Json(SearchResponse { hits }).into_response(),
         Err(e) => match &e {
             SearchError::InvalidParams(_) => error(StatusCode::BAD_REQUEST, &e.to_string()),

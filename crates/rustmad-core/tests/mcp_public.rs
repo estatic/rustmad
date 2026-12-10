@@ -29,7 +29,10 @@ async fn app() -> String {
         .mount(&embed)
         .await;
     let qdrant = MockServer::start().await;
-    let points = vec![point(0.9, "file:diary.md", "Diary"), point(0.5, "wikipedia_ru_all", "Water")];
+    let points = vec![
+        point(0.9, "file:diary.md", "Diary"),
+        point(0.5, "wikipedia_ru_all", "Water"),
+    ];
     Mock::given(method("POST"))
         .and(path("/collections/library/points/query"))
         .respond_with(
@@ -60,14 +63,27 @@ async fn app() -> String {
 
 async fn rpc(url: &str, method: &str, params: Value) -> Value {
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let r = reqwest::Client::new().post(url).json(&body).send().await.unwrap();
+    let r = reqwest::Client::new()
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status().as_u16(), 200);
     r.json().await.unwrap()
 }
 
 async fn search_text(url: &str, args: Value) -> String {
-    let v = rpc(url, "tools/call", json!({"name": "library_search", "arguments": args})).await;
-    v["result"]["content"][0]["text"].as_str().unwrap().to_string()
+    let v = rpc(
+        url,
+        "tools/call",
+        json!({"name": "library_search", "arguments": args}),
+    )
+    .await;
+    v["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 #[tokio::test]
