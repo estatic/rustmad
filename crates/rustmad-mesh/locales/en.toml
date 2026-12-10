@@ -1,0 +1,7 @@
+# Messages sent over the radio: each must fit one packet (≤ 200 bytes).
+help = "rustmad BBS. Send a question: the answer comes from the library. 1-3: more of a found item. +: rest of the answer. help: this text."
+no_session = "Nothing to continue. Send a question first."
+llm_down = "LLM is offline. Found:"
+nothing_found = "Nothing found in the library."
+empty = "Empty message. Send a question or help."
+core_down = "The library is not available now. Try later."
