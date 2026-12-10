@@ -222,6 +222,8 @@ impl Downloads {
                     Some((d, t)) => (Some(d), t.or(Some(i.size))),
                     None => (None, Some(i.size)),
                 };
+                // A finished download is complete: the last progress event may predate it.
+                let done = if i.state == "done" { total } else { done };
                 QueueItem {
                     file: i.file,
                     title: i.title,

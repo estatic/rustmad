@@ -165,10 +165,11 @@ fn index_flag_survives_restart() {
     assert_eq!(a.state, FileState::New);
     assert!(a.force_index);
     let q = d.queue();
-    assert_eq!(
-        q.iter().find(|i| i.r#ref == "zim:a_2026-01").unwrap().state,
-        "done"
-    );
+    let a = q.iter().find(|i| i.r#ref == "zim:a_2026-01").unwrap();
+    assert_eq!(a.state, "done");
+    // A finished download reads as complete (100 %), not as 0 bytes.
+    assert_eq!(a.done, a.total);
+    assert!(a.total.is_some());
     let b = q.iter().find(|i| i.r#ref == "zim:b_2026-01").unwrap();
     assert_eq!(b.state, "failed");
     assert_eq!(b.reason.as_deref(), Some("404"));
