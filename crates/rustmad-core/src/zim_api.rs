@@ -134,14 +134,17 @@ pub async fn catalog(State(state): State<AppState>, Query(q): Query<CatalogQuery
 
 #[derive(Deserialize)]
 pub struct DownloadReq {
+    source: String,
     #[serde(default)]
     mirror: String,
     #[serde(default)]
     index_after: bool,
-    picks: Vec<Pick>,
+    files: Vec<String>,
 }
 
-/// `POST /ops/zim/download` — поставить выбранные книги в очередь.
+/// `POST /ops/zim/download` — поставить выбранные книги в очередь. Адрес, размер и
+/// название берутся из каталога источника (кэш), а не из запроса: скачать можно только
+/// книгу известного каталога.
 pub async fn download(State(state): State<AppState>, Json(b): Json<DownloadReq>) -> Response {
     let Some((z, files)) = parts(&state) else {
         return unconfigured();
@@ -149,16 +152,38 @@ pub async fn download(State(state): State<AppState>, Json(b): Json<DownloadReq>)
     if !b.mirror.is_empty() && !MIRRORS.contains(&b.mirror.as_str()) {
         return err(StatusCode::BAD_REQUEST, "unknown mirror");
     }
-    let picks: Vec<Pick> = b
-        .picks
-        .into_iter()
-        .map(|mut p| {
-            if !b.mirror.is_empty() {
-                p.url = mirror_url(&p.url, &b.mirror);
-            }
-            p
-        })
-        .collect();
+    if b.files.is_empty() || b.files.len() > 500 {
+        return err(StatusCode::BAD_REQUEST, "files: 1–500 names");
+    }
+    let view = z
+        .sources
+        .catalog(&b.source, false, crate::jobs::unix_now())
+        .await;
+    let mut picks = Vec::new();
+    for f in &b.files {
+        let Some(e) = view.entries.iter().find(|e| &e.file == f) else {
+            return err(StatusCode::BAD_REQUEST, &format!("not in the catalog: {f}"));
+        };
+        let (Some(url), Some(size)) = (e.url.as_deref(), e.size) else {
+            return err(StatusCode::BAD_REQUEST, &format!("no address or size: {f}"));
+        };
+        let url = if b.mirror.is_empty() {
+            url.to_string()
+        } else {
+            mirror_url(url, &b.mirror)
+        };
+        let title = if e.title.is_empty() {
+            &e.file
+        } else {
+            &e.title
+        };
+        picks.push(Pick {
+            url,
+            file: e.file.clone(),
+            size,
+            title: title.clone(),
+        });
+    }
     match z
         .downloads
         .start(picks, b.index_after, &library(files), free(files))

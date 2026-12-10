@@ -26,8 +26,22 @@ impl Outbox for Rec {
     }
 }
 
+/// The test catalog: the fixture plus one book too big for any disk.
+fn opds() -> String {
+    OPDS.replace(
+        "</feed>",
+        r#"<entry><title>Huge</title><name>huge</name><flavour></flavour><language>eng</language>
+<link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim"
+ href="https://download.kiwix.org/zim/x/huge_2026-01.zim" length="1000000000000000000" /></entry></feed>"#,
+    )
+}
+
 async fn catalog_server() -> String {
-    let app = axum::Router::new().fallback(|| async { OPDS });
+    let body = opds();
+    let app = axum::Router::new().fallback(move || {
+        let b = body.clone();
+        async move { b }
+    });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
@@ -113,10 +127,7 @@ async fn post(a: &App, path: &str, body: Value) -> (u16, Value) {
     (s, r.json().await.unwrap_or(Value::Null))
 }
 
-fn pick(size: u64) -> Value {
-    json!({"url": "https://lb.download.kiwix.org/zim/stack_exchange/ru.stackoverflow.com_mul_all_2026-10.zim",
-           "file": "ru.stackoverflow.com_mul_all_2026-10.zim", "size": size, "title": "SO"})
-}
+const SO: &str = "ru.stackoverflow.com_mul_all_2026-10.zim";
 
 #[tokio::test]
 async fn catalog_needs_auth() {
@@ -147,7 +158,7 @@ async fn catalog_has_marks() {
     let (s, v) = get(&a, "/ops/zim/catalog?source=kiwix").await;
     assert_eq!(s, 200, "{v}");
     let e = v["entries"].as_array().unwrap();
-    assert_eq!(e.len(), 3);
+    assert_eq!(e.len(), 4);
     let wiki = e.iter().find(|x| x["name"] == "wikipedia_ru_all").unwrap();
     assert_eq!(wiki["mark"], "have");
     assert_eq!(e[0]["mark"], "none");
@@ -159,7 +170,7 @@ async fn download_rewrites_to_chosen_mirror() {
     let (s, v) = post(
         &a,
         "/ops/zim/download",
-        json!({"mirror": "https://ftp.fau.de/kiwix/", "index_after": true, "picks": [pick(10)]}),
+        json!({"source": "kiwix", "mirror": "https://ftp.fau.de/kiwix/", "index_after": true, "files": [SO]}),
     )
     .await;
     assert_eq!(s, 202, "{v}");
@@ -179,7 +190,7 @@ async fn unknown_mirror_is_refused() {
     let (s, _) = post(
         &a,
         "/ops/zim/download",
-        json!({"mirror": "https://evil.example/", "index_after": false, "picks": [pick(10)]}),
+        json!({"source": "kiwix", "mirror": "https://evil.example/", "index_after": false, "files": [SO]}),
     )
     .await;
     assert_eq!(s, 400);
@@ -191,7 +202,7 @@ async fn download_without_space_is_409() {
     let (s, v) = post(
         &a,
         "/ops/zim/download",
-        json!({"mirror": "", "index_after": false, "picks": [pick(u64::MAX / 2)]}),
+        json!({"source": "kiwix", "mirror": "", "index_after": false, "files": ["huge_2026-01.zim"]}),
     )
     .await;
     assert_eq!(s, 409);
@@ -204,7 +215,7 @@ async fn fetch_offline_is_503() {
     let (s, _) = post(
         &a,
         "/ops/zim/download",
-        json!({"mirror": "", "index_after": false, "picks": [pick(10)]}),
+        json!({"source": "kiwix", "mirror": "", "index_after": false, "files": [SO]}),
     )
     .await;
     assert_eq!(s, 503);
@@ -216,7 +227,7 @@ async fn cancel_roundtrip() {
     post(
         &a,
         "/ops/zim/download",
-        json!({"mirror": "", "index_after": false, "picks": [pick(10)]}),
+        json!({"source": "kiwix", "mirror": "", "index_after": false, "files": [SO]}),
     )
     .await;
     let (s, _) = post(
@@ -261,4 +272,47 @@ async fn custom_source_roundtrip() {
     )
     .await;
     assert_eq!(s, 400);
+}
+
+#[tokio::test]
+async fn download_takes_url_and_size_from_the_catalog() {
+    let a = spawn(true).await;
+    // A file the catalog does not list: refused, nothing sent.
+    let (s, _) = post(
+        &a,
+        "/ops/zim/download",
+        json!({"source": "kiwix", "files": ["evil_2026-01.zim"]}),
+    )
+    .await;
+    assert_eq!(s, 400);
+    // A book without a size in the catalog: refused.
+    let (s, _) = post(
+        &a,
+        "/ops/zim/download",
+        json!({"source": "kiwix", "files": ["vikidia_ru_all_maxi_2026-09.zim"]}),
+    )
+    .await;
+    assert_eq!(s, 400);
+    // An unknown source: refused.
+    let (s, _) = post(
+        &a,
+        "/ops/zim/download",
+        json!({"source": "nope", "files": [SO]}),
+    )
+    .await;
+    assert_eq!(s, 400);
+    assert!(a.rec.0.lock().unwrap().is_empty());
+    let (s, _) = post(
+        &a,
+        "/ops/zim/download",
+        json!({"source": "kiwix", "files": [SO]}),
+    )
+    .await;
+    assert_eq!(s, 202);
+    let sent = a.rec.0.lock().unwrap()[0].clone();
+    assert_eq!(
+        sent["url"],
+        "https://lb.download.kiwix.org/zim/stack_exchange/ru.stackoverflow.com_mul_all_2026-10.zim"
+    );
+    assert_eq!(sent["label"], "Stack Overflow на русском");
 }
