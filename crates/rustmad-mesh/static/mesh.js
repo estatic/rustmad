@@ -52,19 +52,37 @@ async function loadSettings() {
   field(form, "mode", mode);
   const allow = el("textarea"); allow.value = s.allow.join("\n");
   field(form, "allow", allow);
-  const pick = el("div"); pick.className = "known";
-  for (const n of known) {
-    const b = el("button", `${T.add} ${n.num} ${n.long_name}`); b.type = "button";
-    b.onclick = () => { if (!allow.value.includes(n.num)) allow.value = (allow.value.trim() + "\n" + n.num).trim(); };
-    pick.append(b);
+  // The node database can hold hundreds of nodes: a filter and a scrolled box.
+  if (known.length) {
+    const find = el("input"); find.type = "search"; find.id = "mesh-known-filter";
+    find.placeholder = T.filter || ""; find.setAttribute("aria-label", T.filter || "");
+    const pick = el("div"); pick.className = "known";
+    const draw = () => {
+      const q = find.value.trim().toLowerCase();
+      pick.textContent = "";
+      for (const n of known) {
+        const text = `${n.num} ${n.long_name} ${n.short_name}`;
+        if (q && !text.toLowerCase().includes(q)) continue;
+        const b = el("button", `${T.add} ${n.num} ${n.long_name}`); b.type = "button";
+        b.onclick = () => { if (!allow.value.includes(n.num)) allow.value = (allow.value.trim() + "\n" + n.num).trim(); };
+        pick.append(b);
+      }
+    };
+    find.oninput = draw;
+    draw();
+    const box = el("div"); box.append(find, pick);
+    form.append(el("span", `${T.known} (${known.length})`), box);
   }
-  if (known.length) { form.append(el("span", T.known), pick); }
   for (const k of NUMS) {
     const i = el("input"); i.type = "number"; i.min = "1"; i.value = s[k]; field(form, k, i);
   }
+  // Save stays in view at the bottom of the screen (sticky), with a note while the BBS is off.
   const msg = el("span");
   const save = el("button", T.save); save.type = "submit";
-  form.append(save, msg);
+  const off = el("span", T.disabled_hint); off.hidden = on.checked;
+  on.onchange = () => { off.hidden = on.checked; };
+  const bar = el("div"); bar.className = "mesh-save"; bar.append(save, msg, off);
+  form.append(bar);
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     const body = {

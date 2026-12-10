@@ -2,6 +2,8 @@
 #mesh dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1em; }
 #mesh form { display: grid; grid-template-columns: max-content 1fr; gap: 0.4em 1em; max-width: 100ch; }
 #mesh textarea { min-height: 5em; }
+#mesh .known { max-height: 14em; overflow-y: auto; margin-top: 0.3em; }
 #mesh .known button { margin: 0 0.3em 0.3em 0; }
+#mesh .mesh-save { grid-column: 1 / -1; position: sticky; bottom: 0; display: flex; gap: 1em; align-items: center; padding: 0.5em 0; background: var(--bg, Canvas); }
 #mesh table { border-collapse: collapse; }
 #mesh td, #mesh th { padding: 0.1em 0.8em 0.1em 0; text-align: left; }
