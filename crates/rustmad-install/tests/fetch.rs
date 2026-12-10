@@ -85,6 +85,11 @@ fn fetch_toml_for_docker_and_local() {
     assert_eq!(d["state_dir"].as_str(), Some("/var/db/rustmad-fetch"));
     assert_eq!(d["mqtt"]["host"].as_str(), Some("host.docker.internal"));
     assert_eq!(d["mqtt"]["password"].as_str(), Some("pw"));
+    // ZIM downloads of the core land in its data volume (mounted in fetch).
+    assert_eq!(
+        d["sections"]["core"].as_str(),
+        Some("/var/db/rustmad-fetch/core")
+    );
     let l: toml::Value = toml::from_str(&render_fetch_toml(
         &sample(Mode::Local, &["maps"]),
         &tok,
@@ -101,7 +106,15 @@ fn fetch_toml_for_docker_and_local() {
     assert_eq!(l["curl"].as_str(), Some("curl"));
     assert_eq!(
         l["requesters"].as_array().unwrap(),
-        &vec![toml::Value::String("maps".into())]
+        &vec![
+            toml::Value::String("maps".into()),
+            toml::Value::String("core".into())
+        ]
+    );
+    // The core library is <data>/library: the core section is <data>.
+    assert_eq!(
+        l["sections"]["core"].as_str(),
+        Some(home(&["data"]).as_str())
     );
     assert_eq!(l["mqtt"]["host"].as_str(), Some("localhost"));
     // The fetch config parses in the fetch crate's terms (no unknown keys).
@@ -115,6 +128,7 @@ fn fetch_toml_for_docker_and_local() {
                 "state_dir",
                 "curl",
                 "requesters",
+                "sections",
                 "mqtt"
             ]
             .contains(&k.as_str()),
@@ -149,6 +163,10 @@ fn compose_has_fetch_with_maps() {
     );
     assert!(
         block.contains("fetch-state:/var/db/rustmad-fetch"),
+        "{block}"
+    );
+    assert!(
+        block.contains("core-data:/var/db/rustmad-fetch/core"),
         "{block}"
     );
     assert!(!block.contains("ports:"), "{block}");

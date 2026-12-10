@@ -149,7 +149,8 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     }
     if crate::components::needs_fetch(a) {
         // The download queue writes into the install's data folder (bind mount): each
-        // component sees its own part (`./data/<component>`).
+        // component sees its own part (`./data/<component>`); ZIM books of the core go to
+        // its data volume (`core-data`, `library/<file>.zim`).
         c.push_str(&format!(
             "
   fetch:
@@ -160,6 +161,7 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     volumes:
       - ./fetch.toml:/usr/local/etc/rustmad/fetch.toml:ro
       - ./data:/var/db/rustmad-fetch/data
+      - core-data:/var/db/rustmad-fetch/core
       - fetch-state:/var/db/rustmad-fetch
 {hosts}"
         ));

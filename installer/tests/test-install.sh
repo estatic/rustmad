@@ -12,7 +12,7 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
 for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
-    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" \
+    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n[ -z "${FETCH_TOML:-}" ] || cp "$FETCH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" "$TMP/fetch.toml.seen" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
 done
 fake pkg 'exit 1'
@@ -166,7 +166,8 @@ check "maps_without_mqtt_message" "$(grep -c 'MQTT broker' "$TMP/out")" "1"
 check "maps_without_mqtt_no_jail" "$(grep -c '^backend_create' "$RUSTMAD_MOCK_LOG" 2>/dev/null || echo 0)" "0"
 # Maps bring the download queue (fetch): its jail first, one uid, a rw share of the maps data.
 reset
-fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log'
+fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log
+case "$*" in *"pw groupshow"*) exit 1 ;; esac'
 MQTT_PASSWORD=mq-secret $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
 check "maps_install_exit" "$?" "0"
 check "maps_create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-fetch rustmad-maps "
@@ -175,8 +176,15 @@ check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090$' "$PROV")" "1"
 check "fetch_started" "$(grep -c 'service rustmad_fetch start' "$TMP/jexec.log")" "1"
 check "fetch_registered" "$(grep -c 'rustmad-fetch' "$TMP/out")" "1"
 check "rw_share_journal" "$(grep -c 'rustmad-maps rustmad-fetch .*/var/db/rustmad-maps/pbf .*/var/db/rustmad-fetch/data/maps/pbf nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
-check "rw_share_mounted" "$(grep -c 'mount -t nullfs -o rw ' "$TMP/mount.log")" "1"
+check "rw_share_mounted" "$(grep -c 'mount -t nullfs -o rw ' "$TMP/mount.log")" "2"
 check "rw_mount_point_root_owned" "$(grep -c 'install -d -o root -m 755 /var/db/rustmad-fetch/data/maps /var/db/rustmad-fetch/data/maps/pbf' "$TMP/jexec.log")" "1"
+# ZIM downloads: the core library is shared with fetch (group with the fetch gid, 2770).
+check "core_requester" "$(grep -c 'requesters = \["maps", "core"\]' "$TMP/fetch.toml.seen")" "1"
+check "core_group_made" "$(grep -c 'pw groupadd rustmad-dl -g' "$TMP/jexec.log")" "1"
+check "core_user_in_group" "$(grep -c 'pw groupmod rustmad-dl -m rustmad' "$TMP/jexec.log")" "1"
+check "core_library_group" "$(grep -c 'chgrp -h rustmad-dl /var/db/rustmad/library' "$TMP/jexec.log")" "1"
+check "core_library_mode" "$(grep -c 'chmod -h 2770 /var/db/rustmad/library' "$TMP/jexec.log")" "1"
+check "core_share_journal" "$(grep -c 'rustmad-core rustmad-fetch .*/var/db/rustmad/library .*/var/db/rustmad-fetch/data/core/library nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
 # Removing the fetch jail while its rw share does not unmount: refused, the jail stays.
 touch "$TMP/umount-fails"
 $I remove fetch --yes --confirm=fetch --backend=mock > "$TMP/out" 2>&1

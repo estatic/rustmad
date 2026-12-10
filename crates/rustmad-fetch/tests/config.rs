@@ -43,3 +43,13 @@ fn requesters_default_to_none() {
     let c = Config::parse("requesters = [\"maps\"]\n").unwrap();
     assert_eq!(c.requesters, vec!["maps".to_string()]);
 }
+
+#[test]
+fn sections_override_the_requester_folder() {
+    let c = rustmad_fetch::config::Config::parse(
+        "token = \"0123456789abcdef0123456789abcdef\"\nroot = \"/r\"\nrequesters = [\"maps\", \"core\"]\n[sections]\ncore = \"/data\"\n",
+    )
+    .unwrap();
+    assert_eq!(c.section("core"), std::path::PathBuf::from("/data"));
+    assert_eq!(c.section("maps"), std::path::PathBuf::from("/r/maps"));
+}
