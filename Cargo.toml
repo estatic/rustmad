@@ -1,3 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["crates/rustmad-core", "crates/rustmad-component", "crates/rustmad-install", "crates/rustmad-proc", "crates/rustmad-maps", "crates/rustmad-fetch", "crates/rustmad-mesh"]
+
+# Shared package metadata: crates take it with `<key>.workspace = true`.
+[workspace.package]
+repository = "https://github.com/estatic/rustmad"
+homepage = "https://github.com/estatic/rustmad"
+readme = "README.md"
+keywords = ["offline", "rag", "knowledge-base", "kiwix", "self-hosted"]
+categories = ["web-programming::http-server", "text-processing"]

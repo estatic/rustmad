@@ -3,6 +3,12 @@ name = "rustmad-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+description = "rustmad core: offline knowledge library server with hybrid search, RAG chat, MCP tools and a web UI"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

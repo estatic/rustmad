@@ -3,6 +3,11 @@ name = "rustmad-proc"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 description = "Run external programs in their own process group (kill the whole group on drop or timeout)"
 
 [dependencies]

@@ -3,6 +3,11 @@ name = "rustmad-mesh"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 description = "rustmad mesh component: a BBS over Meshtastic that answers from the rustmad library"
 
 [dependencies]

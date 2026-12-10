@@ -3,6 +3,11 @@ name = "rustmad-component"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 description = "rustmad component contract v1: manifest types, validation, MQTT topic helpers, presence, token layer, MCP server builder"
 
 [features]
