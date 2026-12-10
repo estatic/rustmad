@@ -366,7 +366,7 @@ impl Sources {
 /// «Уже есть»: в библиотеке та же книга с той же или более новой датой. «Есть новее»:
 /// в библиотеке только более старые версии книги.
 pub fn mark(entry: &CatalogEntry, library: &[String]) -> Mark {
-    if library.iter().any(|f| *f == entry.file) {
+    if library.contains(&entry.file) {
         return Mark::Have;
     }
     let Some((name, date)) = book_key(&entry.file) else {
