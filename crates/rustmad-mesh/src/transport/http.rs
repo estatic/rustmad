@@ -5,6 +5,7 @@
 use super::{Inbound, InboundText, KnownNode, NodeInfo, Transport, TransportError};
 use crate::proto::{self, FromRadio, MeshPacket, ToRadio};
 use crate::settings::NodeId;
+use crate::text::truncate_bytes;
 use prost::Message;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -12,6 +13,14 @@ use std::time::Duration;
 /// How many empty reads `connect` tolerates while waiting for the config dump.
 const CONFIG_EMPTY_READS: u32 = 50;
 const CONFIG_EMPTY_PAUSE: Duration = Duration::from_millis(100);
+/// Most frames in one config dump (a node with a big node DB sends a few hundred).
+const CONFIG_MAX_FRAMES: u32 = 2000;
+/// Most nodes kept from the dump.
+const MAX_NODES: usize = 500;
+/// Most bytes of a node name kept.
+const NAME_BYTES: usize = 40;
+/// Largest accepted `FromRadio` (real ones are under 1 KiB).
+const MAX_FRAME_BYTES: usize = 64 * 1024;
 
 pub struct HttpTransport {
     base: String,
@@ -78,11 +87,23 @@ impl HttpTransport {
         if !r.status().is_success() {
             return Err(io(format!("fromradio: HTTP {}", r.status())));
         }
-        let body = r.bytes().await.map_err(io)?;
+        if r.content_length()
+            .is_some_and(|n| n > MAX_FRAME_BYTES as u64)
+        {
+            return Err(TransportError::Protocol("frame too large".into()));
+        }
+        let mut body = Vec::new();
+        let mut r = r;
+        while let Some(chunk) = r.chunk().await.map_err(io)? {
+            if body.len() + chunk.len() > MAX_FRAME_BYTES {
+                return Err(TransportError::Protocol("frame too large".into()));
+            }
+            body.extend_from_slice(&chunk);
+        }
         if body.is_empty() {
             return Ok(None);
         }
-        FromRadio::decode(body)
+        FromRadio::decode(body.as_slice())
             .map(Some)
             .map_err(|e| TransportError::Protocol(e.to_string()))
     }
@@ -131,8 +152,12 @@ impl Transport for HttpTransport {
         })
         .await?;
         let (mut me, mut firmware, mut nodes) = (None, String::new(), Vec::new());
-        let mut empty = 0;
+        let (mut empty, mut frames) = (0, 0);
         loop {
+            frames += 1;
+            if frames > CONFIG_MAX_FRAMES {
+                return Err(io("config dump too long"));
+            }
             let Some(f) = self.get().await? else {
                 empty += 1;
                 if empty > CONFIG_EMPTY_READS {
@@ -148,12 +173,15 @@ impl Transport for HttpTransport {
                 firmware = m.firmware_version.clone();
             }
             if let Some(n) = &f.node_info {
-                let u = n.user.clone().unwrap_or_default();
-                nodes.push(KnownNode {
-                    num: NodeId(n.num),
-                    long_name: u.long_name,
-                    short_name: u.short_name,
-                });
+                // The own node always counts; peers only up to the cap.
+                if nodes.len() < MAX_NODES || me == Some(n.num) {
+                    let u = n.user.clone().unwrap_or_default();
+                    nodes.push(KnownNode {
+                        num: NodeId(n.num),
+                        long_name: truncate_bytes(&u.long_name, NAME_BYTES).to_string(),
+                        short_name: truncate_bytes(&u.short_name, NAME_BYTES).to_string(),
+                    });
+                }
             }
             if f.config_complete_id == nonce {
                 break;

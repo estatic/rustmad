@@ -12,7 +12,9 @@ use rustmad_mesh::proto::{
 };
 use rustmad_mesh::settings::NodeId;
 use rustmad_mesh::transport::http::HttpTransport;
-use rustmad_mesh::transport::{run_reader, Inbound, LinkStatus, ReaderTiming, Transport};
+use rustmad_mesh::transport::{
+    run_reader, Inbound, LinkStatus, ReaderTiming, Transport, TransportError,
+};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,6 +29,8 @@ struct Node {
     out: Mutex<VecDeque<Vec<u8>>>,
     got: Mutex<Vec<ToRadio>>,
     broken: AtomicBool,
+    /// Answer want_config with endless node_info frames and no config_complete.
+    flood: AtomicBool,
 }
 
 impl Node {
@@ -53,7 +57,7 @@ async fn toradio(State(n): State<Arc<Node>>, body: Bytes) -> StatusCode {
         return StatusCode::INTERNAL_SERVER_ERROR;
     }
     let msg = ToRadio::decode(body).unwrap();
-    if msg.want_config_id != 0 {
+    if msg.want_config_id != 0 && !n.flood.load(Ordering::SeqCst) {
         n.push(FromRadio {
             my_info: Some(MyNodeInfo { my_node_num: ME }),
             ..Default::default()
@@ -78,6 +82,9 @@ async fn toradio(State(n): State<Arc<Node>>, body: Bytes) -> StatusCode {
 async fn fromradio(State(n): State<Arc<Node>>) -> (StatusCode, Vec<u8>) {
     if n.broken.load(Ordering::SeqCst) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Vec::new());
+    }
+    if n.flood.load(Ordering::SeqCst) {
+        return (StatusCode::OK, node_info(7, "x", "x").encode_to_vec());
     }
     let next = n.out.lock().unwrap().pop_front().unwrap_or_default();
     (StatusCode::OK, next)
@@ -235,4 +242,36 @@ async fn reader_survives_a_node_outage() {
     .unwrap();
     assert_eq!(got.text, "снова");
     let _ = st_rx.borrow_and_update();
+}
+
+#[tokio::test]
+async fn connect_gives_up_on_an_endless_config_dump() {
+    let (node, url) = fake_node().await;
+    node.flood.store(true, Ordering::SeqCst);
+    let t = HttpTransport::new(&url);
+    let e = tokio::time::timeout(Duration::from_secs(20), t.connect())
+        .await
+        .expect("connect must stop")
+        .unwrap_err();
+    assert!(e.to_string().contains("config"), "{e}");
+}
+
+#[tokio::test]
+async fn oversized_frame_is_rejected() {
+    let (node, url) = fake_node().await;
+    let t = HttpTransport::new(&url);
+    t.connect().await.unwrap();
+    node.push(node_info(0x66, &"a".repeat(70 * 1024), "big"));
+    assert!(matches!(t.recv().await, Err(TransportError::Protocol(_))));
+}
+
+#[tokio::test]
+async fn long_names_are_cut() {
+    let (node, url) = fake_node().await;
+    let t = HttpTransport::new(&url);
+    // Answer the next want_config with a peer whose name is huge.
+    node.push(node_info(0x55, &"ы".repeat(300), &"z".repeat(100)));
+    let info = t.connect().await.unwrap();
+    let peer = info.nodes.iter().find(|n| n.num == NodeId(0x55)).unwrap();
+    assert!(peer.long_name.len() <= 40 && peer.short_name.len() <= 40);
 }
