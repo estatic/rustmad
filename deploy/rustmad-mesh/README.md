@@ -28,3 +28,21 @@ host = "mqtt.example"
 user = "rustmad"
 password = "..."
 ```
+
+## USB serial
+
+```toml
+[node]
+transport = "serial"
+serial_path = "/dev/cuaU0"     # FreeBSD; /dev/ttyACM0 or /dev/ttyUSB0 on Linux
+```
+
+The service opens the device at 115200 baud in raw mode and reopens it after
+every link loss. The user `rustmad` needs read and write access to it.
+
+In a jail the device is hidden by devfs. The jail needs a devfs ruleset that
+unhides `cuaU*` (and gives group `rustmad` access), and `devfs_ruleset` of the
+jail must name that ruleset. Jails here are managed only through Sylve: it is
+not yet checked whether Sylve can set a devfs ruleset for a jail. Do not edit
+`/etc/devfs.rules` or the jail config by hand. Until this is settled, use the
+HTTP link or run the service on a host that has the device.

@@ -89,3 +89,17 @@ fn core_ca_file_is_optional() {
         Some("/usr/local/etc/rustmad/home.crt")
     );
 }
+
+#[test]
+fn serial_transport_needs_serial_path() {
+    let raw = FULL.replace("transport = \"http\"", "transport = \"serial\"");
+    let e = Config::parse(&raw).unwrap_err();
+    assert!(e.contains("node.serial_path"), "{e}");
+    let ok = raw.replace(
+        "http_url = \"http://meshtastic.local\"",
+        "serial_path = \"/dev/cuaU0\"",
+    );
+    let c = Config::parse(&ok).unwrap();
+    assert_eq!(c.node.transport, TransportKind::Serial);
+    assert_eq!(c.node.serial_path.unwrap().to_str(), Some("/dev/cuaU0"));
+}

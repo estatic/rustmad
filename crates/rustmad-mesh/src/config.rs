@@ -52,13 +52,17 @@ pub struct NodeConf {
     /// Base URL of the node's HTTP API (`transport = "http"`).
     #[serde(default)]
     pub http_url: String,
+    /// Serial device of the node (`transport = "serial"`), e.g. `/dev/cuaU0`.
+    #[serde(default)]
+    pub serial_path: Option<PathBuf>,
 }
 
-/// How the component reaches the node. USB serial and Bluetooth come later.
+/// How the component reaches the node. Bluetooth may come later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TransportKind {
     Http,
+    Serial,
 }
 
 #[derive(Clone, Deserialize)]
@@ -137,6 +141,11 @@ impl Config {
         }
         if c.node.transport == TransportKind::Http && c.node.http_url.trim().is_empty() {
             return Err("mesh.toml: node.http_url is required for transport = \"http\"".into());
+        }
+        if c.node.transport == TransportKind::Serial && c.node.serial_path.is_none() {
+            return Err(
+                "mesh.toml: node.serial_path is required for transport = \"serial\"".into(),
+            );
         }
         Ok(c)
     }

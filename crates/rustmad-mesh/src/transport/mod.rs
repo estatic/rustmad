@@ -1,7 +1,10 @@
-//! How the component talks to the node. v1: the node's HTTP API; USB serial and
-//! Bluetooth come later behind the same trait.
+//! How the component talks to the node: the node's HTTP API or USB serial; Bluetooth
+//! may come later behind the same trait.
 
+pub mod frame;
 pub mod http;
+mod node;
+pub mod serial;
 
 use crate::settings::NodeId;
 use std::sync::Arc;

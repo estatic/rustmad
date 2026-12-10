@@ -7,6 +7,7 @@ use rustmad_mesh::core_client::CoreClient;
 use rustmad_mesh::journal::Journal;
 use rustmad_mesh::settings::Store;
 use rustmad_mesh::transport::http::HttpTransport;
+use rustmad_mesh::transport::serial::SerialTransport;
 use rustmad_mesh::transport::{run_reader, LinkStatus, ReaderTiming, Transport};
 use rustmad_mesh::{http, mqtt, AppState};
 use std::path::PathBuf;
@@ -35,6 +36,10 @@ async fn main() {
     );
     let transport: Arc<dyn Transport> = match cfg.node.transport {
         TransportKind::Http => Arc::new(HttpTransport::new(&cfg.node.http_url)),
+        TransportKind::Serial => match &cfg.node.serial_path {
+            Some(p) => Arc::new(SerialTransport::new(p)),
+            None => fail("node.serial_path is required for transport = \"serial\""),
+        },
     };
     let (link_tx, link) = watch::channel(LinkStatus::Down("connecting".into()));
     let (in_tx, in_rx) = mpsc::channel(64);
