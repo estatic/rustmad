@@ -75,3 +75,17 @@ fn debug_hides_tokens() {
     assert!(!d.contains("component-token"), "{d}");
     assert!(!d.contains("pw"), "{d}");
 }
+
+#[test]
+fn core_ca_file_is_optional() {
+    assert!(Config::parse(FULL).unwrap().core.ca_file.is_none());
+    let with = FULL.replace(
+        "[core]\n",
+        "[core]\nca_file = \"/usr/local/etc/rustmad/home.crt\"\n",
+    );
+    let c = Config::parse(&with).unwrap();
+    assert_eq!(
+        c.core.ca_file.unwrap().to_str(),
+        Some("/usr/local/etc/rustmad/home.crt")
+    );
+}

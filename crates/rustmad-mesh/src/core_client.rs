@@ -41,6 +41,21 @@ impl CoreClient {
         }
     }
 
+    /// A client that also trusts the PEM certificate `ca` (the proxy's self-signed one).
+    pub fn with_ca(url: &str, token: &str, ca: &[u8]) -> Result<Self, String> {
+        let certs = reqwest::Certificate::from_pem_bundle(ca).map_err(|e| e.to_string())?;
+        if certs.is_empty() {
+            return Err("no certificate in the CA file".into());
+        }
+        let builder = certs
+            .into_iter()
+            .fold(reqwest::Client::builder(), |b, c| b.add_root_certificate(c));
+        Ok(Self {
+            http: builder.build().map_err(|e| e.to_string())?,
+            ..Self::new(url, token)
+        })
+    }
+
     pub async fn ask(
         &self,
         question: &str,

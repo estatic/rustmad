@@ -40,6 +40,9 @@ pub struct CoreConf {
     pub token: String,
     #[serde(default)]
     pub token_file: Option<PathBuf>,
+    /// PEM certificate to trust for an `https` core behind a self-signed proxy.
+    #[serde(default)]
+    pub ca_file: Option<PathBuf>,
 }
 
 #[derive(Clone, Deserialize)]

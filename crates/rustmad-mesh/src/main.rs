@@ -52,10 +52,15 @@ async fn main() {
     let lang_src = presence.clone();
     let lang: rustmad_mesh::bbs::LangFn =
         Arc::new(move || lang_src.as_ref().map_or_else(|| "en".into(), |p| p.lang()));
-    let answers = Arc::new(Answerer::new(CoreClient::new(
-        &cfg.core.url,
-        &cfg.core.token,
-    )));
+    let core = match &cfg.core.ca_file {
+        None => CoreClient::new(&cfg.core.url, &cfg.core.token),
+        Some(p) => {
+            let pem = std::fs::read(p).unwrap_or_else(|e| fail(format!("{}: {e}", p.display())));
+            CoreClient::with_ca(&cfg.core.url, &cfg.core.token, &pem)
+                .unwrap_or_else(|e| fail(format!("{}: {e}", p.display())))
+        }
+    };
+    let answers = Arc::new(Answerer::new(core));
     let bbs = Bbs::new(
         transport,
         answers,

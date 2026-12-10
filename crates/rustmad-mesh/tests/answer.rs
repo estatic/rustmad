@@ -142,3 +142,10 @@ async fn core_down() {
         Answer::CoreDown { .. }
     ));
 }
+
+#[test]
+fn core_client_takes_a_ca_file() {
+    let pem = include_bytes!("fixtures/test-ca.crt");
+    assert!(CoreClient::with_ca("https://rustmad.home", TOKEN, pem).is_ok());
+    assert!(CoreClient::with_ca("https://rustmad.home", TOKEN, b"not a cert").is_err());
+}
