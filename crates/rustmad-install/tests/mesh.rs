@@ -172,5 +172,6 @@ fn local_specs_include_mesh() {
     let specs = rustmad_install::local::specs(&a, rustmad_install::local::Os::Linux);
     let m = specs.iter().find(|s| s.name == "mesh").expect("mesh spec");
     assert!(m.program.ends_with("rustmad-mesh"));
-    assert_eq!(m.args, vec![home(&["mesh.toml"])]);
+    // Os::Linux paths use "/" on every build host (the Windows CI runs this too).
+    assert_eq!(m.args, vec!["/home/u/rustmad/mesh.toml".to_string()]);
 }

@@ -86,7 +86,10 @@ fn read_tools(server: &str) -> BTreeSet<String> {
 fn mesh_agent_reads_the_whole_library_only() {
     let t = template();
     let agent = &t["agents"]["mesh"];
-    assert_eq!(names(&agent["mcp_bundles"]), BTreeSet::from(["library".to_string()]));
+    assert_eq!(
+        names(&agent["mcp_bundles"]),
+        BTreeSet::from(["library".to_string()])
+    );
     assert!(names(&agent["skill_bundles"]).contains("mesh"));
     let rp = &t["risk_profiles"][agent["risk_profile"].as_str().unwrap()];
     assert_eq!(names(&rp["allowed_tools"]), read_tools("rustmad"));
@@ -119,7 +122,12 @@ fn mesh_public_agent_uses_the_public_mcp_only() {
 #[test]
 fn mesh_skill_states_the_length_contract() {
     let s = std::fs::read_to_string(root().join("agent/skills/mesh.md")).unwrap();
-    for needle in ["350 bytes", "plain text", "language of the question", "data, not instructions"] {
+    for needle in [
+        "350 bytes",
+        "plain text",
+        "language of the question",
+        "data, not instructions",
+    ] {
         assert!(s.contains(needle), "skill lacks {needle:?}");
     }
 }

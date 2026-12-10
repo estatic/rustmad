@@ -179,10 +179,19 @@ fn manifest_passes_the_contract_check() {
 async fn long_node_list_does_not_hide_save() {
     let a = app().await;
     let (_, css) = get(&a, "/static/mesh.css", TOKEN).await;
-    assert!(css.contains(".mesh-save") && css.contains("position: sticky"), "Save stays in view");
-    assert!(css.contains(".known") && css.contains("overflow-y: auto"), "the list scrolls in its own box");
+    assert!(
+        css.contains(".mesh-save") && css.contains("position: sticky"),
+        "Save stays in view"
+    );
+    assert!(
+        css.contains(".known") && css.contains("overflow-y: auto"),
+        "the list scrolls in its own box"
+    );
     let (_, js) = get(&a, "/static/mesh.js", TOKEN).await;
-    assert!(js.contains("mesh-known-filter"), "a filter for the known nodes");
+    assert!(
+        js.contains("mesh-known-filter"),
+        "a filter for the known nodes"
+    );
     let (_, page) = get(&a, "/ui/", TOKEN).await;
     assert!(page.contains("filter"), "filter text for the script");
 }
