@@ -47,16 +47,16 @@ host_safe() { grep -v '^jexec \|^pkg \|^git ' "$CALLS" | grep -c . ; }
 put_of() { cat "$PUT$1" 2>/dev/null; }
 
 run qdrant
-check "qdrant" "$(in_order 'pkg -j J install -y qdrant' 'jexec J sysrc qdrant_enable=YES' 'jexec J service qdrant start')" "yes"
+check "qdrant" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y qdrant' 'jexec J sysrc qdrant_enable=YES' 'jexec J service qdrant start')" "yes"
 check "qdrant_no_host_ops" "$(host_safe)" "0"
 
 run llm
-check "llm" "$(in_order 'pkg -j J install -y ollama' 'jexec J sysrc ollama_enable=YES ollama_use_vulkan=0 ollama_env=OLLAMA_HOST=0.0.0.0:11434' 'jexec J service ollama start' 'jexec J ollama pull nomic-embed-text' 'jexec J ollama pull qwen3:8b')" "yes"
+check "llm" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y ollama' 'jexec J sysrc ollama_enable=YES ollama_use_vulkan=0 ollama_env=OLLAMA_HOST=0.0.0.0:11434' 'jexec J service ollama start' 'jexec J ollama pull nomic-embed-text' 'jexec J ollama pull qwen3:8b')" "yes"
 run llm LLM_MODELS="a b"
 check "llm_models_override" "$(grep -c 'ollama pull' "$CALLS")" "2"
 
 run kiwix
-check "kiwix" "$(in_order 'pkg -j J install -y kiwix-tools' 'jexec J pw useradd kiwix -d /var/db/kiwix -s /usr/sbin/nologin' 'jexec J install -d -o kiwix /var/db/kiwix /var/db/kiwix/zim' 'jexec J install -d -o root -m 755 /var/db/kiwix/shared' 'jexec J sysrc kiwix_serve_enable=YES kiwix_serve_port=8080' 'jexec J service kiwix_serve start')" "yes"
+check "kiwix" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y kiwix-tools' 'jexec J pw useradd kiwix -d /var/db/kiwix -s /usr/sbin/nologin' 'jexec J install -d -o kiwix /var/db/kiwix /var/db/kiwix/zim' 'jexec J install -d -o root -m 755 /var/db/kiwix/shared' 'jexec J sysrc kiwix_serve_enable=YES kiwix_serve_port=8080' 'jexec J service kiwix_serve start')" "yes"
 check "kiwix_rc_put" "$(put_of /usr/local/etc/rc.d/kiwix_serve)" "$(cat "$REPO/deploy/kiwix/freebsd/rc.d/kiwix_serve")"
 check "kiwix_sync_put" "$(put_of /usr/local/libexec/kiwix-sync.sh)" "$(cat "$REPO/deploy/kiwix/freebsd/kiwix-sync.sh")"
 check "kiwix_sync_cron" "$(put_of /etc/cron.d/kiwix-sync)" "* * * * * kiwix /usr/local/libexec/kiwix-sync.sh"
@@ -68,19 +68,19 @@ check "kiwix_no_host_ops" "$(host_safe)" "0"
 run sausagewiki
 check "sausagewiki_needs_addr" "$(grep -c 'WIKI_ADDR' "$TMP/out")" "1"
 run sausagewiki WIKI_ADDR=10.0.0.5
-check "sausagewiki" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd sausagewiki' 'jexec J pw useradd builder -d /home/builder -s /bin/sh -m' 'jexec -U builder J fetch -o /home/builder/sw.tar.gz https://github.com/maghoff/sausagewiki/archive/b034dcf61ab299f48b6dce4bad15745e31fc0bca.tar.gz' '9b05061198af6c9c22365f3d92a9ffd66f5c3ee0aefb89a0c45bcdfc9908eb57' 'jexec -U builder J tar -xf /home/builder/sw.tar.gz -C /home/builder/src-sw --strip-components 1' 'jexec -U builder J sh -c cd /home/builder/src-sw && HOME=/home/builder cargo build --release' 'jexec J install -m 755 /home/builder/src-sw/target/release/sausagewiki /usr/local/bin/sausagewiki' 'jexec J sysrc sausagewiki_enable=YES sausagewiki_address=10.0.0.5 sausagewiki_port=8080' 'jexec J service sausagewiki start')" "yes"
-check "sausagewiki_rust_removed_after_build" "$(in_order 'cargo build' 'pkg -j J delete -y rust' 'jexec J rm -rf /home/builder/src-sw/target')" "yes"
+check "sausagewiki" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y rust' 'jexec J pw useradd sausagewiki' 'jexec J pw useradd builder -d /home/builder -s /bin/sh -m' 'jexec -U builder J fetch -o /home/builder/sw.tar.gz https://github.com/maghoff/sausagewiki/archive/b034dcf61ab299f48b6dce4bad15745e31fc0bca.tar.gz' '9b05061198af6c9c22365f3d92a9ffd66f5c3ee0aefb89a0c45bcdfc9908eb57' 'jexec -U builder J tar -xf /home/builder/sw.tar.gz -C /home/builder/src-sw --strip-components 1' 'jexec -U builder J sh -c cd /home/builder/src-sw && HOME=/home/builder cargo build --release' 'jexec J install -m 755 /home/builder/src-sw/target/release/sausagewiki /usr/local/bin/sausagewiki' 'jexec J sysrc sausagewiki_enable=YES sausagewiki_address=10.0.0.5 sausagewiki_port=8080' 'jexec J service sausagewiki start')" "yes"
+check "sausagewiki_rust_removed_after_build" "$(in_order 'cargo build' 'jexec J pkg delete -y rust' 'jexec J rm -rf /home/builder/src-sw/target')" "yes"
 check "sausagewiki_no_host_ops" "$(host_safe)" "0"
 
 printf 'listen = "127.0.0.1:8090"\n' > "$TMP/core.toml"
 run rustmad-core
 check "core_needs_toml" "$(grep -c 'CORE_TOML' "$TMP/out")" "1"
 run rustmad-core CORE_TOML="$TMP/core.toml"
-check "core" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad -s /usr/sbin/nologin' 'jexec J rm -rf /home/builder/rustmad' 'archive --prefix=rustmad/ HEAD' 'jexec -U builder J tar -xf - -C /home/builder' 'cargo build --release -p rustmad-core' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-core /usr/local/bin/rustmad-core' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad /var/db/rustmad/library' 'jexec J sysrc rustmad_enable=YES' 'jexec J service rustmad start')" "yes"
+check "core" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad -s /usr/sbin/nologin' 'jexec J rm -rf /home/builder/rustmad' 'archive --prefix=rustmad/ HEAD' 'jexec -U builder J tar -xf - -C /home/builder' 'cargo build --release -p rustmad-core' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-core /usr/local/bin/rustmad-core' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad /var/db/rustmad/library' 'jexec J sysrc rustmad_enable=YES' 'jexec J service rustmad start')" "yes"
 check "core_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/rustmad.toml 640 root:rustmad$' "$CALLS")" "1"
 check "core_toml_content" "$(put_of /usr/local/etc/rustmad/rustmad.toml)" 'listen = "127.0.0.1:8090"'
 check "core_theme" "$(put_of /var/db/rustmad/themes/terminal/theme.css)" "$(cat "$REPO/themes/terminal/theme.css")"
-check "core_rust_removed_after_build" "$(in_order 'cargo build' 'pkg -j J delete -y rust' 'jexec J rm -rf /home/builder/rustmad/target')" "yes"
+check "core_rust_removed_after_build" "$(in_order 'cargo build' 'jexec J pkg delete -y rust' 'jexec J rm -rf /home/builder/rustmad/target')" "yes"
 check "core_no_host_ops" "$(host_safe)" "0"
 
 printf 'listen = "0.0.0.0:8096"\n' > "$TMP/maps.toml"
@@ -90,7 +90,7 @@ run rustmad-maps MAPS_TOML="$TMP/maps.toml" RUSTMAD_UID=8090
 check "maps_pbf_dir" "$(grep -c 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-maps/pbf' "$CALLS")" "1"
 check "maps_uid" "$(grep -c 'jexec J pw useradd rustmad -u 8090 -d /var/db/rustmad-maps -s /usr/sbin/nologin' "$CALLS")" "1"
 run rustmad-maps MAPS_TOML="$TMP/maps.toml"
-check "maps" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-maps -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-maps' 'cargo install --locked versatiles@5.16.0 --root /home/builder/vt' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-maps /usr/local/bin/rustmad-maps' 'jexec J install -m 755 /home/builder/vt/bin/versatiles /usr/local/bin/versatiles' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-maps' 'jexec -U rustmad J /usr/local/bin/rustmad-maps fetch-assets /usr/local/etc/rustmad/maps.toml' 'jexec J sysrc rustmad_maps_enable=YES')" "yes"
+check "maps" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-maps -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-maps' 'cargo install --locked versatiles@5.16.0 --root /home/builder/vt' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-maps /usr/local/bin/rustmad-maps' 'jexec J install -m 755 /home/builder/vt/bin/versatiles /usr/local/bin/versatiles' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-maps' 'jexec -U rustmad J /usr/local/bin/rustmad-maps fetch-assets /usr/local/etc/rustmad/maps.toml' 'jexec J sysrc rustmad_maps_enable=YES')" "yes"
 check "maps_not_started_before_token" "$(grep -c 'service rustmad_maps' "$CALLS")" "0"
 check "maps_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/maps.toml 640 root:rustmad$' "$CALLS")" "1"
 check "maps_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_maps | grep -c '^rcvar=rustmad_maps_enable$')" "1"
@@ -102,7 +102,7 @@ check "fetch_needs_toml" "$(grep -c 'FETCH_TOML' "$TMP/out")" "1"
 run rustmad-fetch FETCH_TOML="$TMP/fetch.toml"
 check "fetch_needs_uid" "$(grep -c 'RUSTMAD_UID' "$TMP/out")" "1"
 run rustmad-fetch FETCH_TOML="$TMP/fetch.toml" RUSTMAD_UID=8090
-check "fetch" "$(in_order 'pkg -j J install -y rust curl' 'jexec J pw useradd rustmad -u 8090 -d /var/db/rustmad-fetch -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-fetch' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-fetch /usr/local/bin/rustmad-fetch' 'jexec J install -d -o root -g rustmad -m 750 /var/db/rustmad-fetch' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-fetch/state' 'jexec J install -d -o root -m 755 /var/db/rustmad-fetch/data' 'jexec J sysrc rustmad_fetch_enable=YES')" "yes"
+check "fetch" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y rust curl' 'jexec J pw useradd rustmad -u 8090 -d /var/db/rustmad-fetch -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-fetch' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-fetch /usr/local/bin/rustmad-fetch' 'jexec J install -d -o root -g rustmad -m 750 /var/db/rustmad-fetch' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-fetch/state' 'jexec J install -d -o root -m 755 /var/db/rustmad-fetch/data' 'jexec J sysrc rustmad_fetch_enable=YES')" "yes"
 check "fetch_not_started_before_token" "$(grep -c 'service rustmad_fetch' "$CALLS")" "0"
 check "fetch_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/fetch.toml 640 root:rustmad$' "$CALLS")" "1"
 check "fetch_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_fetch | grep -c '^rcvar=rustmad_fetch_enable$')" "1"
@@ -111,7 +111,7 @@ check "fetch_curl_ssh_checked" "$(grep -c 'curl -V' "$CALLS")" "1"
 check "fetch_no_host_ops" "$(host_safe)" "0"
 
 run proxy KIWIX_ADDR=10.0.0.7 WIKI_ADDR=10.0.0.8
-check "proxy" "$(in_order 'pkg -j J install -y nginx' 'jexec J sh /root/proxy/gen-cert.sh' 'jexec J nginx -t' 'jexec J sysrc nginx_enable=YES' 'jexec J service nginx start')" "yes"
+check "proxy" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y nginx' 'jexec J sh /root/proxy/gen-cert.sh' 'jexec J nginx -t' 'jexec J sysrc nginx_enable=YES' 'jexec J service nginx start')" "yes"
 conf=$(put_of /usr/local/etc/nginx/nginx.conf)
 case "$conf" in *"proxy_pass http://10.0.0.7:8080;"*"proxy_pass http://10.0.0.8:8080;"*) r=yes ;; *) r=no ;; esac
 check "proxy_addrs_substituted" "$r" "yes"
@@ -128,11 +128,12 @@ printf 'listen = "0.0.0.0:8098"\n' > "$TMP/mesh.toml"
 run rustmad-mesh
 check "mesh_needs_toml" "$(grep -c 'MESH_TOML' "$TMP/out")" "1"
 run rustmad-mesh MESH_TOML="$TMP/mesh.toml"
-check "mesh" "$(in_order 'pkg -j J install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-mesh -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-mesh' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-mesh /usr/local/bin/rustmad-mesh' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-mesh' 'jexec J sysrc rustmad_mesh_enable=YES')" "yes"
+check "mesh" "$(in_order 'jexec J env ASSUME_ALWAYS_YES=yes pkg install -y rust' 'jexec J pw useradd rustmad -d /var/db/rustmad-mesh -s /usr/sbin/nologin' 'archive --prefix=rustmad/ HEAD' 'cargo build --release -p rustmad-mesh' 'jexec J install -m 755 /home/builder/rustmad/target/release/rustmad-mesh /usr/local/bin/rustmad-mesh' 'jexec J install -d -o rustmad -m 750 /var/db/rustmad-mesh' 'jexec J sysrc rustmad_mesh_enable=YES')" "yes"
 check "mesh_not_started_before_token" "$(grep -c 'service rustmad_mesh' "$CALLS")" "0"
 check "mesh_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/mesh.toml 640 root:rustmad$' "$CALLS")" "1"
-# Package scripts may fail under `pkg -j` (newer pkg): the library cache is refreshed anyway.
-check "pkg_add_refreshes_ldconfig" "$(in_order 'pkg -j J install -y rust' 'jexec J service ldconfig restart' 'cargo build --release -p rustmad-mesh')" "yes"
+# Packages are installed by pkg inside the jail: host `pkg -j` (2.9) on a fresh Sylve jail
+# broke the host's jexec for the rest of the template.
+check "no_host_pkg" "$(grep -c '^pkg ' "$CALLS")" "0"
 check "mesh_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_mesh | grep -c '^rcvar=rustmad_mesh_enable$')" "1"
 
 finish
