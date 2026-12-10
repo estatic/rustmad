@@ -41,6 +41,9 @@ pub fn build_services(a: &Answers) -> Vec<&'static str> {
     if a.has("maps") {
         v.push("maps");
     }
+    if a.has("mesh") {
+        v.push("mesh");
+    }
     v
 }
 
@@ -174,6 +177,21 @@ pub fn render_compose_for(a: &Answers, config: &str, host_gateway: bool) -> (Str
     volumes:
       - ./maps.toml:/usr/local/etc/rustmad/maps.toml:ro
       - ./data/maps:/var/db/rustmad-maps
+{hosts}"
+        ));
+    }
+    if a.has("mesh") {
+        c.push_str(&format!(
+            "
+  mesh:
+    build:
+      context: {repo}
+      dockerfile: deploy/docker/mesh.Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./mesh.toml:/usr/local/etc/rustmad/mesh.toml:ro
+      - ./mesh-core.token:/usr/local/etc/rustmad/mesh-core.token:ro
+      - ./data/mesh:/var/db/rustmad-mesh
 {hosts}"
         ));
     }

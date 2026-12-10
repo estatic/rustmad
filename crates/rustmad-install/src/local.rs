@@ -130,6 +130,18 @@ pub fn specs(a: &Answers, os: Os) -> Vec<Spec> {
             env: vec![],
         });
     }
+    if a.has("mesh") {
+        out.push(Spec {
+            name: "mesh".into(),
+            program: join(
+                os,
+                &a.repo,
+                &["target", "release", &exe(os, "rustmad-mesh")],
+            ),
+            args: vec![d(&["mesh.toml"])],
+            env: vec![],
+        });
+    }
     if a.has("maps") {
         out.push(Spec {
             name: "maps".into(),
