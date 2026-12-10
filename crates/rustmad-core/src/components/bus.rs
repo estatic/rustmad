@@ -128,7 +128,8 @@ fn save(c: &Components) {
 /// Разбирает одно сообщение MQTT. Чужие темы и мусор — пропуск (с записью в журнал).
 pub fn handle_publish(c: &Components, topic: &str, payload: &[u8]) {
     if let Some(r) = topic.strip_prefix(FETCH_TASKS) {
-        if !r.is_empty() && !r.contains('/') {
+        // Same caps as fetch itself: a ref of at most 96 characters, a small body.
+        if !r.is_empty() && r.len() <= 96 && !r.contains('/') && payload.len() <= MAX_EVENT_BYTES {
             c.fetch.on_task(r, payload);
         }
         return;
@@ -169,7 +170,9 @@ pub fn handle_publish(c: &Components, topic: &str, payload: &[u8]) {
             _ => {}
         },
         Some(Topic::Event { id, name }) if id == "fetch" && name == "progress" => {
-            c.fetch.on_progress(payload);
+            if payload.len() <= MAX_EVENT_BYTES {
+                c.fetch.on_progress(payload);
+            }
             // Also an event of a registered component (Downloads page, SSE).
             forward_event(c, id, name, payload);
         }

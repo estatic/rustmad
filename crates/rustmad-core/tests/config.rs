@@ -594,3 +594,21 @@ fn without_llm_table_chat_provider_is_provider_chat() {
     let cfg = Config::from_toml_str(CHAT_TOML, no_env).unwrap();
     assert_eq!(cfg.chat_provider(), cfg.provider.chat());
 }
+
+#[test]
+fn zim_section_defaults_and_overrides() {
+    let cfg = Config::load_with_env(&example_path(), no_env).unwrap();
+    assert_eq!(
+        cfg.zim.kiwix_catalog_url,
+        "https://opds.library.kiwix.org/catalog/v2/entries?count=-1"
+    );
+    assert_eq!(
+        cfg.zim_state_dir(),
+        cfg.files_manifest.parent().unwrap().to_path_buf()
+    );
+    let text = std::fs::read_to_string(example_path()).unwrap()
+        + "\n[zim]\nkiwix_catalog_url = \"http://mirror.lan/catalog\"\nstate_dir = \"/tmp/zs\"\n";
+    let cfg = Config::from_toml_str(&text, no_env).unwrap();
+    assert_eq!(cfg.zim.kiwix_catalog_url, "http://mirror.lan/catalog");
+    assert_eq!(cfg.zim_state_dir(), PathBuf::from("/tmp/zs"));
+}

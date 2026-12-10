@@ -236,3 +236,24 @@ fn bus_feeds_the_fetch_client() {
     );
     assert_eq!(fetch.progress("zim:a"), Some((3, Some(9))));
 }
+
+#[test]
+fn bus_ignores_oversized_fetch_messages() {
+    let d = dir("busbig");
+    let f = d.join("components.toml");
+    std::fs::write(&f, "").unwrap();
+    let c = Components::new(Registry::load(&f, &d.join("components.json")).unwrap());
+    let fetch = c.fetch();
+    let big = format!(r#"{{"state":"running","reason":"{}"}}"#, "x".repeat(70_000));
+    handle_publish(&c, "rustmad/fetch/tasks/core/zim:a", big.as_bytes());
+    assert_eq!(fetch.state("zim:a"), None);
+    let long_ref = format!("rustmad/fetch/tasks/core/{}", "r".repeat(200));
+    handle_publish(&c, &long_ref, br#"{"state":"running"}"#);
+    assert_eq!(fetch.state(&"r".repeat(200)), None);
+    let big = format!(
+        r#"{{"ts":1,"data":{{"requester":"core","ref":"zim:a","done":1,"pad":"{}"}}}}"#,
+        "x".repeat(70_000)
+    );
+    handle_publish(&c, "rustmad/fetch/events/progress", big.as_bytes());
+    assert_eq!(fetch.progress("zim:a"), None);
+}

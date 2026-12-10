@@ -181,8 +181,15 @@ fn mark_have_and_newer() {
 #[tokio::test]
 async fn embedded_collections_parse() {
     let (url, _) = server(OPDS).await;
-    let s = Sources::new(dir("embedded"), rustmad_core::zim_sources::COLLECTIONS, &url);
+    let s = Sources::new(
+        dir("embedded"),
+        rustmad_core::zim_sources::COLLECTIONS,
+        &url,
+    );
     let v = s.catalog("collections", false, 1).await;
     let ids: Vec<&str> = v.groups.iter().map(|g| g.id.as_str()).collect();
-    assert_eq!(ids, ["medicine", "survival", "repair", "wikipedia-ru-nopic"]);
+    assert_eq!(
+        ids,
+        ["medicine", "survival", "repair", "wikipedia-ru-nopic"]
+    );
 }

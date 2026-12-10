@@ -61,3 +61,8 @@ model = "qwen3:8b"
 # Web search (SearXNG) and page import: docs/web-import.md. No section — off.
 # [web]
 # searxng_url = "http://searx.home:8888"
+
+# ZIM sources and downloads: Library tab, "Add books". Downloads need the queue (fetch).
+# [zim]
+# kiwix_catalog_url = "https://opds.library.kiwix.org/catalog/v2/entries?count=-1"
+# state_dir = "/var/db/rustmad"   # default: the folder of files_manifest

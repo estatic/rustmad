@@ -3351,6 +3351,7 @@ version = "0.1.0"
 dependencies = [
  "axum 0.8.9",
  "ego-tree",
+ "fs4",
  "futures-util",
  "libc",
  "pdf-extract",
