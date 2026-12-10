@@ -1,0 +1,7 @@
+#mesh .mesh-warn { opacity: 0.8; max-width: 100ch; }
+#mesh dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1em; }
+#mesh form { display: grid; grid-template-columns: max-content 1fr; gap: 0.4em 1em; max-width: 100ch; }
+#mesh textarea { min-height: 5em; }
+#mesh .known button { margin: 0 0.3em 0.3em 0; }
+#mesh table { border-collapse: collapse; }
+#mesh td, #mesh th { padding: 0.1em 0.8em 0.1em 0; text-align: left; }

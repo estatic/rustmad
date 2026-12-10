@@ -39,7 +39,10 @@ pub struct Entry {
     pub ms: u64,
 }
 
+pub type Listener = Box<dyn Fn(&Entry) + Send + Sync>;
+
 pub struct Journal {
+    listener: std::sync::OnceLock<Listener>,
     path: PathBuf,
     keep_days: u32,
     /// Unix seconds of the last prune.
@@ -64,6 +67,7 @@ impl Journal {
     pub fn open(state_dir: &Path, keep_days: u32) -> std::io::Result<Journal> {
         std::fs::create_dir_all(state_dir)?;
         let j = Journal {
+            listener: std::sync::OnceLock::new(),
             path: state_dir.join("bbs.log"),
             keep_days,
             pruned: Mutex::new(0),
@@ -92,8 +96,16 @@ impl Journal {
         Ok(())
     }
 
+    /// Called after every appended entry (the MQTT `request` event). Set once.
+    pub fn set_listener(&self, f: Listener) {
+        let _ = self.listener.set(f);
+    }
+
     /// Appends one line. A write error goes to stderr: the BBS keeps working.
     pub fn append(&self, e: &Entry) {
+        if let Some(f) = self.listener.get() {
+            f(e);
+        }
         let due = {
             let last = *self.pruned.lock().unwrap_or_else(|e| e.into_inner());
             unix_now().saturating_sub(last) >= DAY
