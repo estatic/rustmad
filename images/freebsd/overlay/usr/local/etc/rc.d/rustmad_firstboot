@@ -1,0 +1,27 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_firstboot
+# REQUIRE: NETWORKING jail dnsmasq pf
+#
+# rustmad OS image: the installer at the first boot (rustmad-firstboot.sh). It runs inside
+# rc, so the login prompt comes after it. Input and output: the first virtual terminal,
+# or the console on a machine without one (serial).
+
+. /etc/rc.subr
+
+name=rustmad_firstboot
+rcvar=rustmad_firstboot_enable
+start_cmd="${name}_start"
+stop_cmd=":"
+
+rustmad_firstboot_start() {
+    [ -f /var/db/rustmad-installer/.image-installed ] && return 0
+    _tty=/dev/console
+    [ -c /dev/ttyv0 ] && _tty=/dev/ttyv0
+    /bin/sh /usr/local/libexec/rustmad-firstboot.sh < "$_tty" > "$_tty" 2>&1
+}
+
+load_rc_config $name
+: ${rustmad_firstboot_enable:="NO"}
+
+run_rc_command "$1"

@@ -1,0 +1,56 @@
+#!/bin/sh
+# shellcheck disable=SC2016 # fake program bodies are in single quotes on purpose
+# rustmad-firstboot.sh: runs the installer once (answers file or dialogs), offers a re-run.
+set -u
+S=$(cd "$(dirname "$0")/../freebsd/overlay/usr/local/libexec" && pwd)/rustmad-firstboot.sh
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fail=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fail=1; fi; }
+# The fake installer logs its arguments and the image env; it fails while $T/fail-left > 0.
+cat > "$T/install.sh" <<F
+#!/bin/sh
+echo "install \$* IMAGE=\${RUSTMAD_IMAGE:-} BACKEND=\${RUSTMAD_BACKEND:-}" >> "$T/calls"
+n=\$(cat "$T/fail-left" 2>/dev/null || echo 0)
+if [ "\$n" -gt 0 ]; then echo \$((n - 1)) > "$T/fail-left"; echo "boom: jail failed"; exit 1; fi
+exit 0
+F
+printf 'RUSTMAD_IMAGE=1\nRUSTMAD_BACKEND=jail\n' > "$T/image.env"
+run() {
+    RUSTMAD_FIRSTBOOT_MARKER="$T/state/.image-installed" RUSTMAD_ANSWERS="$T/answers" \
+        RUSTMAD_IMAGE_ENV="$T/image.env" RUSTMAD_INSTALLER="$T/install.sh" \
+        RUSTMAD_FIRSTBOOT_LOG="$T/fb.log" RUSTMAD_CONSOLE="$T/console" sh "$S"
+}
+reset() { rm -rf "$T/state" "$T/calls" "$T/answers" "$T/fail-left" "$T/console" "$T/fb.log"; }
+
+reset; mkdir -p "$T/state"; : > "$T/state/.image-installed"
+run < /dev/null > "$T/out" 2>&1
+check "firstboot_marker_skips" "$([ -f "$T/calls" ] && echo called || echo skipped) $?" "skipped 0"
+
+reset; echo 'LANG=en' > "$T/answers"
+run < /dev/null > "$T/out" 2>&1
+check "firstboot_answers_exit" "$?" "0"
+check "firstboot_answers_file_used" "$(cat "$T/calls")" "install --answers=$T/answers IMAGE=1 BACKEND=jail"
+check "firstboot_marker_written" "$([ -f "$T/state/.image-installed" ] && echo yes)" "yes"
+check "firstboot_done_line" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "1"
+
+reset
+run < /dev/null > "$T/out" 2>&1
+check "firstboot_dialogs_without_answers" "$(cat "$T/calls")" "install  IMAGE=1 BACKEND=jail"
+
+reset; echo 'LANG=en' > "$T/answers"; echo 1 > "$T/fail-left"
+printf 'y\n' | run > "$T/out" 2>&1
+check "firstboot_failure_offers_rerun" "$(grep -c '^install ' "$T/calls") $(grep -c 'Run the installer again' "$T/out")" "2 1"
+check "firstboot_failure_shows_log" "$(grep -c 'boom: jail failed' "$T/out")" "1"
+check "firstboot_rerun_marker_once" "$([ -f "$T/state/.image-installed" ] && echo yes) $(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "yes 1"
+
+reset; echo 'LANG=en' > "$T/answers"; echo 1 > "$T/fail-left"
+printf 'n\n' | run > "$T/out" 2>&1
+check "firstboot_no_rerun_exit_1" "$?" "1"
+check "firstboot_failed_line" "$(grep -c '^RUSTMAD-INSTALL-FAILED$' "$T/console")" "1"
+check "firstboot_failed_no_marker" "$([ -f "$T/state/.image-installed" ] && echo yes || echo no)" "no"
+
+# No terminal answer (CI, EOF): no endless loop, FAILED.
+reset; echo 'LANG=en' > "$T/answers"; echo 5 > "$T/fail-left"
+run < /dev/null > "$T/out" 2>&1
+check "firstboot_eof_stops" "$? $(grep -c '^install ' "$T/calls")" "1 1"
+exit "$fail"
