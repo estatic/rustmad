@@ -1,0 +1,9 @@
+# rustmad OS image: the internal jail network (bridge1, 10.77.0.0/24), DHCP on every other
+# interface (the LAN uplink, if any; group "uplink" for pf NAT), pf, dnsmasq, jails.
+cloned_interfaces="bridge1"
+ifconfig_bridge1="inet 10.77.0.1/24 up"
+ifconfig_DEFAULT="SYNCDHCP group uplink"
+gateway_enable="YES"
+pf_enable="YES"
+dnsmasq_enable="YES"
+jail_enable="YES"
