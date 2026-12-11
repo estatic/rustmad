@@ -19,6 +19,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: sh installer/tests/run.sh
+      - run: for t in images/tests/*.sh; do echo "== $t"; sh "$t" || exit 1; done
 
   build:
     strategy:

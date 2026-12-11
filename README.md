@@ -67,6 +67,7 @@ The installer asks, in order: the language, the deployment mode, the install fol
 | Docker Compose | Linux, macOS, Windows (Docker Desktop) | Docker with the compose plugin, Rust to run the installer, Ollama |
 | Local services | Linux (systemd user units), macOS (launchd), Windows (PowerShell scripts) | Rust, kiwix-tools, Ollama |
 | FreeBSD jails | FreeBSD servers (Sylve or native jails) | FreeBSD 15, `installer/install.sh` (run from a git clone) |
+| Ready OS image (FreeBSD) | a laptop, mini PC or VM: the whole system, installs offline | a USB stick or a VM — see [docs/images.md](docs/images.md) |
 
 Then open **http://localhost:8090/**.
 

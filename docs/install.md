@@ -103,6 +103,11 @@ Articles on the map: the core keeps the coordinates of library articles in `<ind
 
 Disk use: an extract is cut from the VersaTiles planet over HTTP ranges, so only the region is downloaded (Liechtenstein at zoom 14: about 6 MB; a country: hundreds of MB to a few GB). The page shows an estimate first; the download starts only after you confirm.
 
+## Ready OS image
+
+A complete FreeBSD system with every component, installed offline at the first boot: see
+[images.md](images.md).
+
 ## Mode 3 — FreeBSD jails
 
 For FreeBSD 15 servers with Sylve or native jails. The installer runs `installer/install.sh --lang=<lang>`; see [installer/README.md](../installer/README.md) for the services (Qdrant or disk index, Kiwix, Sausagewiki, core, nginx proxy with TLS, ZeroClaw) and the flags.

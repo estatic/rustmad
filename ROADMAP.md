@@ -38,6 +38,7 @@
 - 📋 Docker Compose check on macOS/Windows (Docker Desktop) and on a native Linux engine
 - 🚧 Local services: systemd user units, launchd agents, PowerShell scripts (unit-tested, not yet run end to end)
 - ✅ CI on GitHub Actions: formatting, clippy, Linux tests, macOS and Windows builds
+- 🚧 Ready OS image, FreeBSD amd64 (`img.xz`, `qcow2`, installer `iso`): offline install at the first boot, built and smoke-tested in CI (not yet run); next: arm64 (Raspberry Pi), Alpine Linux
 - 📋 Prebuilt images on GHCR (amd64/arm64) and release binaries
 - 📋 Transcription (whisper.cpp) in the core Docker image
 - 📋 User data on separate NFS storage
