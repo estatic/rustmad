@@ -31,7 +31,39 @@ as_user() {
     shift
     $AS_ROOT jexec -U "$_u" "$JAIL" "$@"
 }
-pkg_add() { $AS_ROOT pkg -j "$JAIL" install -y "$@"; }
+# Local package repository (OS image, no network): RUSTMAD_PKG_REPO — a `pkg repo` folder
+# on the host, JAIL_ROOT — the jail root on the host. The folder is mounted read-only into
+# the jail for the template's run (unmounted at exit), the FreeBSD repository is off.
+_repo_mnt=""
+pkg_repo_setup() {
+    [ -n "$_repo_mnt" ] && return 0
+    need JAIL_ROOT "the jail root on the host (local package repository)"
+    in_jail mkdir -p /var/cache/rustmad-pkg
+    _repo_mnt=$JAIL_ROOT/var/cache/rustmad-pkg
+    # The mount point must be the folder itself, not a link made inside the jail.
+    [ "$($AS_ROOT realpath "$_repo_mnt")" = "$_repo_mnt" ] ||
+        { echo "provision: $_repo_mnt is a link" >&2; exit 1; }
+    $AS_ROOT mount -t nullfs -o ro "$RUSTMAD_PKG_REPO" "$_repo_mnt" ||
+        { echo "provision: the local package repository was not mounted" >&2; exit 1; }
+    trap '$AS_ROOT umount "$_repo_mnt" 2>/dev/null || true' EXIT
+    echo 'FreeBSD: { enabled: no }' | put /usr/local/etc/pkg/repos/FreeBSD.conf 644
+    echo 'rustmad: { url: "file:///var/cache/rustmad-pkg", enabled: yes }' |
+        put /usr/local/etc/pkg/repos/rustmad.conf 644
+    $AS_ROOT pkg -j "$JAIL" update -q -r rustmad
+}
+
+pkg_add() {
+    if [ -z "${RUSTMAD_PKG_REPO:-}" ]; then
+        $AS_ROOT pkg -j "$JAIL" install -y "$@"
+        return
+    fi
+    pkg_repo_setup
+    for _p; do
+        [ -n "$($AS_ROOT pkg -j "$JAIL" rquery -r rustmad %n "$_p" 2>/dev/null)" ] ||
+            { echo "provision: package $_p is not in the local repository" >&2; exit 1; }
+    done
+    $AS_ROOT pkg -j "$JAIL" install -y -r rustmad "$@"
+}
 
 # put <path in the jail> <mode> [owner[:group]] < file — a file from the host into the jail.
 # The jail's root writes it inside the jail: a temporary file, mode, owner, then mv.

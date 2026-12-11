@@ -137,4 +137,18 @@ check "mesh_toml_put_640_root_rustmad" "$(grep -c '_ /usr/local/etc/rustmad/mesh
 check "jail_not_exported" "$(grep -c '^JAIL in the environment$' "$CALLS")" "0"
 check "mesh_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_mesh | grep -c '^rcvar=rustmad_mesh_enable$')" "1"
 
+# OS image: packages from a local repository mounted read-only into the jail.
+for p in mount umount; do fake "$p" "echo \"$p \$*\" >> \"\$CALLS\""; done
+fake pkg 'echo "pkg $*" >> "$CALLS"; case "$*" in *" rquery "*" kiwix-tools") exit 0 ;; *" rquery "*) echo "$7" ;; esac; exit 0'
+mkdir -p "$TMP/jroot/var/cache/rustmad-pkg" "$TMP/repo"
+run proxy KIWIX_ADDR=10.0.0.2 WIKI_ADDR=10.0.0.3 RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
+check "local_repo_mounted_ro" "$(grep -c "^mount -t nullfs -o ro $TMP/repo $TMP/jroot/var/cache/rustmad-pkg\$" "$CALLS")" "1"
+check "local_repo_conf" "$(put_of /usr/local/etc/pkg/repos/rustmad.conf)" 'rustmad: { url: "file:///var/cache/rustmad-pkg", enabled: yes }'
+check "local_repo_freebsd_off" "$(put_of /usr/local/etc/pkg/repos/FreeBSD.conf)" 'FreeBSD: { enabled: no }'
+check "local_repo_used" "$(in_order "mount -t nullfs" 'pkg -j J install -y -r rustmad nginx' "umount $TMP/jroot/var/cache/rustmad-pkg")" "yes"
+run kiwix RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
+check "local_repo_missing_package_named" "$(grep -c 'package kiwix-tools is not in the local repository' "$TMP/out")" "1"
+check "local_repo_missing_no_install" "$(grep -c 'install -y -r rustmad' "$CALLS")" "0"
+check "local_repo_missing_still_unmounts" "$(grep -c '^umount ' "$CALLS")" "1"
+
 finish

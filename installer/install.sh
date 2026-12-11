@@ -121,7 +121,11 @@ provision() {
     _t=$1
     shift
     _j=$(backend_jail "$ENV_NAME") || exit 1
-    env -i PATH="$PATH" HOME="${HOME:-/}" JAIL="$_j" REPO="$REPO" AS_ROOT="$PROV_AS_ROOT" "$@" \
+    # OS image: local sources (package repository, prebuilt binaries) and the jail root.
+    _jr=$(backend_root "$ENV_NAME") || exit 1
+    env -i PATH="$PATH" HOME="${HOME:-/}" JAIL="$_j" REPO="$REPO" AS_ROOT="$PROV_AS_ROOT" \
+        JAIL_ROOT="$_jr" RUSTMAD_PKG_REPO="${RUSTMAD_PKG_REPO:-}" \
+        RUSTMAD_PREBUILT_DIR="${RUSTMAD_PREBUILT_DIR:-}" "$@" \
         sh "$DEPLOY/$_t/freebsd/provision.sh" || die 1 "template $_t failed in $ENV_NAME"
 }
 
