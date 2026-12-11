@@ -264,6 +264,7 @@ aa=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-assistant")
 check "assistant_url_in_core" "$(grep -c "zeroclaw_url = \"http://$aa:42617\"" "$TMP/jexec.log")" "1"
 check "assistant_config_put" "$(grep -c 'rustmad-assistant .*/home/zeroclaw/.zeroclaw/config.toml' "$TMP/jexec.log")" "1"
 check "assistant_hosts" "$(grep -c 'rustmad-assistant sh -c .*rustmad\\.home' "$TMP/jexec.log")" "1"
+check "assistant_core_conf_private_tmp" "$(grep 'rustmad-assistant\|zeroclaw_url' "$TMP/jexec.log" | grep -F 'grep -q "^zeroclaw_url' | grep -c 'umask 077.*mktemp')" "1"
 check "assistant_started" "$(grep -c 'jexec rustmad-assistant service zeroclaw start' "$TMP/jexec.log")" "1"
 check "assistant_tokens_not_in_argv" "$(grep -c 'api-secret\|ops-secret' "$TMP/jexec.log")" "0"
 check "assistant_tokens_not_printed" "$(grep -c 'api-secret\|ops-secret' "$TMP/out")" "0"

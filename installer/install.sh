@@ -669,7 +669,9 @@ install_assistant() {
     _cjx "$_zj" sh -c 'grep -q "[[:space:]]rustmad\.home\$" /etc/hosts || echo "$1 rustmad.home" >> /etc/hosts' _ "$_ca" ||
         die 1 "assistant: /etc/hosts not written"
     # shellcheck disable=SC2016 # sh inside the jail expands the variables
-    _cjx "$CORE_JAIL" sh -c 'grep -q "^zeroclaw_url = " "$1" || { printf "%s\n" "$2" > "$1.new" && cat "$1" >> "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"; }' _ \
+    # The config holds tokens: the temp copy is private (umask 077, mktemp); writing back
+    # through `cat >` keeps the owner and mode of the original.
+    _cjx "$CORE_JAIL" sh -c 'grep -q "^zeroclaw_url = " "$1" && exit 0; umask 077; t=$(mktemp "$1.XXXXXX") || exit 1; if printf "%s\n" "$2" > "$t" && cat "$1" >> "$t" && cat "$t" > "$1"; then rm -f "$t"; exit 0; fi; rm -f "$t"; exit 1' _ \
         "$LIVE_CONF" "zeroclaw_url = \"http://$_za:42617\"" || die 1 "assistant: zeroclaw_url not added to the core config"
     _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
     _cjx "$_zj" service zeroclaw start || die 1 "assistant: the service did not start"
