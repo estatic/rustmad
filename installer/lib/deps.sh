@@ -1,8 +1,9 @@
 # Dependency graph of the rustmad services.
 # core needs qdrant when INDEX=qdrant (the default of this function); with INDEX=disk it does not.
 # maps need fetch (the download queue); mesh (the mesh BBS) needs only the core; llm, kiwix, sausagewiki are optional; the proxy is part of core.
+# mqtt — the bundled broker; it comes before core (the core config holds its address).
 
-SERVICES="qdrant llm kiwix sausagewiki core fetch maps mesh"
+SERVICES="qdrant llm mqtt kiwix sausagewiki core fetch maps mesh"
 
 # deps_order <svc...> — services with dependencies in install order, space-separated.
 # Arguments — words or a comma-separated list. An unknown service — exit with code 2.
@@ -17,6 +18,11 @@ deps_order() {
     case "$_want" in *" core "*) [ "${INDEX:-qdrant}" = qdrant ] && _want="$_want qdrant " ;; esac
     # Components download through the queue (fetch).
     case "$_want" in *" maps "*) _want="$_want fetch " ;; esac
+    # OS image (RUSTMAD_IMAGE=1): components get the bundled broker unless an external one
+    # is given (MQTT_EXTERNAL).
+    if [ "${RUSTMAD_IMAGE:-0}" = 1 ] && [ -z "${MQTT_EXTERNAL:-}" ]; then
+        case "$_want" in *" maps "* | *" fetch "* | *" mesh "*) _want="$_want mqtt " ;; esac
+    fi
     _out=""
     for _s in $SERVICES; do
         case "$_want" in *" $_s "*) _out="${_out:+$_out }$_s" ;; esac

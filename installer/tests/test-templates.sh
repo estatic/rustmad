@@ -202,4 +202,13 @@ check "prebuilt_wiki_bin" "$(put_of /usr/local/bin/sausagewiki)" "bin-sausagewik
 run rustmad-mesh MESH_TOML="$TMP/mesh.toml" RUSTMAD_PREBUILT_DIR="$B"
 check "prebuilt_missing_binary_dies" "$(grep -c "prebuilt binary $B/rustmad-mesh is missing" "$TMP/out")" "1"
 
+# The bundled MQTT broker: mosquitto with a password file and an ACL, no anonymous access.
+run mqtt
+check "mqtt_pkg" "$(grep -c 'pkg -j J install -y mosquitto' "$CALLS")" "1"
+mc=$(put_of /usr/local/etc/mosquitto/mosquitto.conf)
+for l in "listener 1883 0.0.0.0" "allow_anonymous false" "password_file /usr/local/etc/mosquitto/passwd" "acl_file /usr/local/etc/mosquitto/acl"; do
+    check "mqtt_conf: $l" "$(printf '%s\n' "$mc" | grep -cx "$l")" "1"
+done
+check "mqtt_started" "$(in_order 'jexec J sysrc mosquitto_enable=YES' 'jexec J service mosquitto start')" "yes"
+
 finish

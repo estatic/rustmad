@@ -10,7 +10,7 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
     RUSTMAD_FSTAB="$TMP/fstab" PROV="$TMP/prov.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
-for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh; do
+for s in qdrant llm mqtt kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
     printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n[ -z "${FETCH_TOML:-}" ] || cp "$FETCH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" "$TMP/fetch.toml.seen" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
@@ -228,4 +228,18 @@ reset
 rm -f "$TMP/maps-seen.toml"
 MQTT_PASSWORD=mq-secret SYLVE_MEMORY=2147483648 $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
 check "maps_graph_limit_from_sylve_memory" "$(grep -c '^graph_memory_gb = 1.8$' "$TMP/maps-seen.toml")" "1"
+# OS image: maps without an external broker get the bundled one (jail rustmad-mqtt).
+reset
+fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log
+case "$*" in *"pw groupshow"*) exit 1 ;; *"^password_file"*) echo /usr/local/etc/mosquitto/passwd ;; *"^acl_file"*) echo /usr/local/etc/mosquitto/acl ;; esac'
+RUSTMAD_IMAGE=1 $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+check "bundled_mqtt_exit" "$?" "0"
+check "bundled_mqtt_first" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | head -1)" "rustmad-mqtt"
+check "bundled_mqtt_provisioned" "$(grep -c '^mqtt JAIL=rustmad-mqtt' "$PROV")" "1"
+mq=$(grep '^backend_addr rustmad-mqtt' "$RUSTMAD_MOCK_LOG" >/dev/null && cat "$RUSTMAD_MOCK_DIR/addr/rustmad-mqtt")
+check "bundled_mqtt_core_host" "$(sed -n '/^\[mqtt\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c "^host = \"$mq\"\$")" "1"
+check "bundled_mqtt_maps_host" "$(grep -c "^host = \"$mq\"\$" "$TMP/maps-seen.toml")" "1"
+check "bundled_mqtt_account" "$(grep -c 'jexec rustmad-mqtt service mosquitto reload' "$TMP/jexec.log")" "1"
+check "bundled_mqtt_password_not_printed" "$(grep -c "$(sed -n 's/^password = "\(.*\)"$/\1/p' "$RUSTMAD_CONFIG" | head -1)" "$TMP/out")" "0"
+
 finish

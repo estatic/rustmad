@@ -95,7 +95,7 @@ fi
 # svc_env <svc> — name of a new environment; svc_legacy <svc> — name of an existing service without the prefix.
 svc_env() { env_name "$1"; }
 svc_legacy() { case $1 in core) echo rustmad ;; *) echo "$1" ;; esac; }
-svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; mesh) echo 8098 ;; *) echo 8080 ;; esac; }
+svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; mqtt) echo 1883 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; mesh) echo 8098 ;; *) echo 8080 ;; esac; }
 
 # find_existing <svc> — name of a running or stopped environment of the service (own or legacy).
 find_existing() {
@@ -364,6 +364,7 @@ do_install() {
             core "rustmad-core + nginx" on \
             maps "offline maps (needs an MQTT broker)" off \
             mesh "mesh BBS: answers over Meshtastic" off \
+            mqtt "MQTT broker for components (when you have none)" off \
             llm "local LLM (ollama)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
@@ -373,11 +374,13 @@ do_install() {
     case " $(printf '%s' "$_sel" | tr ',' ' ') " in
         *" core "*) choose_index ;;
     esac
+    MQTT_EXTERNAL=${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}
     _order=$(deps_order "$_sel") || exit 2
     # Components need the user's existing MQTT broker: refuse before any jail is created.
     case " $_order " in
+        *" mqtt "*) ;;
         *" maps "* | *" fetch "*)
-            [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ] ||
+            [ -n "$MQTT_EXTERNAL" ] ||
                 die 2 "maps needs an MQTT broker: give --mqtt-host"
             ;;
     esac
@@ -423,6 +426,12 @@ do_install() {
         eval "ADDR_$_s=\$_addr; ENV_$_s=\$ENV_NAME; NEW_$_s=\$_new"
         case $_s in
             qdrant | llm | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
+            mqtt)
+                [ "$_new" = 1 ] && provision mqtt
+                # The components use this broker; mqtt_setup adds the rustmad account in it.
+                opt_mqtt_host=$_addr
+                opt_mqtt_jail=$(backend_jail "$ENV_NAME") || exit 1
+                ;;
             sausagewiki) [ "$_new" = 1 ] && provision sausagewiki WIKI_ADDR="$_addr" ;;
             core)
                 if [ "$_new" = 1 ]; then
