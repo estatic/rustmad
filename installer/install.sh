@@ -174,7 +174,12 @@ share_models() {
     fi
     as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "models not shared: mount nullfs failed"; return 0; }
     if ! as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
-        as_root umount "$_dst" 2>/dev/null
+        # Unmount what the kernel shows for this source (not the path we asked for), then
+        # check again: a stray read-only view of the models must not stay anywhere.
+        as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 != d { print $2 }' |
+            while IFS= read -r _m; do as_root umount "$_m" 2>/dev/null; done
+        as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 != d { f = 1 } END { exit f }' ||
+            die 1 "models: a misplaced mount of $_src stays; unmount it by hand (mount -p)"
         log "models not shared: the mount does not match $_src -> $_dst (a path changed during the mount)"
         return 0
     fi

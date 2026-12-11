@@ -280,7 +280,13 @@ reset
 RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
 check "models_misplaced_exit" "$?" "0"
 check "models_misplaced_not_journaled" "$(cat "$RUSTMAD_STATE_DIR/shares" 2>/dev/null | grep -c 'rustmad-llm/models')" "0"
-check "models_misplaced_unmounted" "$(grep -c '^umount .*var/db/rustmad/models' "$TMP/mount.log")" "1"
+check "models_misplaced_unmounted" "$(grep -c '^umount /elsewhere$' "$TMP/mount.log")" "1"
+check "models_misplaced_gone" "$(grep -c 'rustmad-llm/models' "$TMP/mounted")" "0"
 check "models_misplaced_said" "$(grep -c 'models not shared: the mount does not match' "$TMP/out")" "1"
+# The misplaced mount cannot be removed: stop, do not go on with a stray mount.
+reset
+: > "$TMP/mount-misplaced"; : > "$TMP/umount-fails"
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "models_stray_mount_exit_1" "$?" "1"
 
 finish
