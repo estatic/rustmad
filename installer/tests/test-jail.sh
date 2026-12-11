@@ -93,4 +93,14 @@ check "refuses_when_all_jails_autostart" "$( (backend_create rustmad-x) >/dev/nu
 check "refused_kept_rcconf" "$(sed -n 's/^jail_list=//p' "$TMP/hostrc")" ""
 check "destroy_refuses_foreign" "$( (backend_destroy qdrant) 2>/dev/null; echo $?)" "3"
 check "destroy_never_touches_pool_root" "$(grep -c 'zfs destroy -r zroot/rustmad$' "$CALLS")" "0"
+# OS image: a local base.txz — no download at all.
+printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
+: > "$CALLS"
+echo base > "$TMP/local-base.txz"
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-local) >/dev/null 2>&1
+check "base_txz_local_no_fetch" "$(grep -c '^fetch ' "$CALLS")" "0"
+check "base_txz_local_unpacked" "$(grep -c "^tar -xf $TMP/local-base.txz -C $RUSTMAD_JAIL_MNT/local" "$CALLS")" "1"
+: > "$CALLS"
+check "base_txz_missing_dies" "$( (RUSTMAD_BASE_TXZ=$TMP/none.txz backend_create rustmad-none) 2>&1 >/dev/null | grep -c "RUSTMAD_BASE_TXZ $TMP/none.txz is missing")" "1"
+check "base_txz_missing_creates_nothing" "$(grep -c '^zfs create' "$CALLS")" "0"
 finish

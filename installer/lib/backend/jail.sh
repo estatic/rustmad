@@ -1,6 +1,7 @@
 # jail driver: native FreeBSD tools.
 # ZFS dataset <pool>/rustmad/<service>, base.txz of the host version, config
 # /etc/jail.conf.d/<env>.conf, vnet + epair on the host bridge, DHCP inside.
+# RUSTMAD_BASE_TXZ — a local base.txz (OS image): used as is, never downloaded.
 # Sylve does not see such a jail.
 
 RUSTMAD_JAIL_POOL=${RUSTMAD_JAIL_POOL:-zroot}
@@ -37,6 +38,9 @@ backend_detect() { command -v jail >/dev/null 2>&1 && command -v zfs >/dev/null 
 
 backend_create() {
     [ ! -f "$(_conf "$1")" ] || die 1 "jail: environment $1 already exists ($(_conf "$1"))"
+    # A missing local base stops before anything is created or recorded.
+    [ -z "${RUSTMAD_BASE_TXZ:-}" ] || [ -s "$RUSTMAD_BASE_TXZ" ] ||
+        die 1 "jail: RUSTMAD_BASE_TXZ $RUSTMAD_BASE_TXZ is missing"
     _br=$(_bridge)
     [ -n "$_br" ] || die 1 "jail: the host has no bridge. Set RUSTMAD_JAIL_BRIDGE."
     # jail_enable=YES and an empty jail_list: the host starts all jails. An entry in jail_list
@@ -55,7 +59,10 @@ backend_create() {
         die 1 "jail: could not create the dataset $_parent"
     _ver=$(freebsd-version -u | sed 's/-p[0-9]*$//')
     _base=$RUSTMAD_JAIL_MNT/.base/$_ver/base.txz
-    if [ ! -s "$_base" ]; then
+    # OS image: the base system comes with the image (RUSTMAD_BASE_TXZ), nothing is fetched.
+    if [ -n "${RUSTMAD_BASE_TXZ:-}" ]; then
+        _base=$RUSTMAD_BASE_TXZ
+    elif [ ! -s "$_base" ]; then
         as_root mkdir -p "$(dirname "$_base")"
         _try=0
         until as_root fetch -o "$_base" "https://download.freebsd.org/releases/$(uname -m)/$_ver/base.txz"; do
