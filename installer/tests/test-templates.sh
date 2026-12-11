@@ -149,17 +149,27 @@ check "local_repo_mounted_ro" "$(grep -c "^mount -t nullfs -o ro,nosymfollow $TM
 check "local_repo_conf" "$(put_of /usr/local/etc/pkg/repos/rustmad.conf)" 'rustmad: { url: "file:///var/cache/rustmad-pkg", enabled: yes }'
 check "local_repo_freebsd_off" "$(put_of /usr/local/etc/pkg/repos/FreeBSD.conf)" 'FreeBSD: { enabled: no }'
 check "local_repo_used" "$(in_order "mount -t nullfs" 'pkg -j J install -y -r rustmad nginx' "umount $TMP/jroot/var/cache/rustmad-pkg")" "yes"
+/bin/rm -f "$TMP/mounted"
 run kiwix RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
 check "local_repo_missing_package_named" "$(grep -c 'package kiwix-tools is not in the local repository' "$TMP/out")" "1"
 check "local_repo_missing_no_install" "$(grep -c 'install -y -r rustmad' "$CALLS")" "0"
 check "local_repo_missing_still_unmounts" "$(grep -c '^umount ' "$CALLS")" "1"
 
-# The mount table does not show the repository at the jail path: stop, install nothing.
-fake mount 'if [ "$1" = -p ]; then exit 0; fi; echo "mount $*" >> "$CALLS"'
+# The mount table shows the repository elsewhere (a link swapped in): stop, install nothing,
+# and unmount it at its real place.
+fake mount 'if [ "$1" = -p ]; then [ -f "$TMPDIR/swapped" ] && echo "$TMPDIR/repo $TMPDIR/elsewhere nullfs ro 0 0"; exit 0; fi
+echo "mount $*" >> "$CALLS"; : > "$TMPDIR/swapped"'
+/bin/rm -f "$TMP/swapped"
 run proxy KIWIX_ADDR=10.0.0.2 WIKI_ADDR=10.0.0.3 RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
 check "local_repo_mount_verified" "$(grep -c 'is not mounted at' "$TMP/out")" "1"
 check "local_repo_unverified_no_install" "$(grep -c 'install -y -r rustmad' "$CALLS")" "0"
-check "local_repo_unverified_no_umount" "$(grep -c '^umount ' "$CALLS")" "0"
+check "local_repo_unverified_umounts_real_place" "$(grep -c "^umount $TMP/elsewhere\$" "$CALLS")" "1"
+check "local_repo_unverified_no_umount_of_jail_path" "$(grep -c "^umount $TMP/jroot" "$CALLS")" "0"
+# Something is already mounted at the jail path: refuse before mounting.
+fake mount 'if [ "$1" = -p ]; then echo "/other $TMPDIR/jroot/var/cache/rustmad-pkg nullfs ro 0 0"; exit 0; fi; echo "mount $*" >> "$CALLS"'
+run proxy KIWIX_ADDR=10.0.0.2 WIKI_ADDR=10.0.0.3 RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
+check "local_repo_target_busy_refused" "$(grep -c 'already has a mount' "$TMP/out")" "1"
+check "local_repo_target_busy_no_mount" "$(grep -c '^mount -t' "$CALLS")" "0"
 
 # OS image: prebuilt binaries — no Rust, no source copy, no build.
 B=$TMP/prebuilt

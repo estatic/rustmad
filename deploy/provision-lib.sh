@@ -46,10 +46,20 @@ pkg_repo_setup() {
     # nosymfollow: no link inside the mount is followed. Then the mount table must show the
     # repository at exactly that path (a link swapped in between would mount elsewhere);
     # only then is it unmounted at exit.
+    if mount -p | awk -v d="$_repo_mnt" '$2 == d { f = 1 } END { exit !f }'; then
+        echo "provision: $_repo_mnt already has a mount" >&2
+        exit 1
+    fi
     $AS_ROOT mount -t nullfs -o ro,nosymfollow "$RUSTMAD_PKG_REPO" "$_repo_mnt" ||
         { echo "provision: the local package repository was not mounted" >&2; exit 1; }
-    mount -p | awk -v s="$RUSTMAD_PKG_REPO" -v d="$_repo_mnt" '$1 == s && $2 == d { f = 1 } END { exit !f }' ||
-        { echo "provision: the local package repository is not mounted at $_repo_mnt" >&2; exit 1; }
+    if ! mount -p | awk -v s="$RUSTMAD_PKG_REPO" -v d="$_repo_mnt" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
+        # Mounted somewhere else (a link swapped in): unmount it at its real place.
+        mount -p | awk -v s="$RUSTMAD_PKG_REPO" '$1 == s { print $2 }' | while read -r _elsewhere; do
+            $AS_ROOT umount "$_elsewhere" 2>/dev/null || true
+        done
+        echo "provision: the local package repository is not mounted at $_repo_mnt" >&2
+        exit 1
+    fi
     trap '$AS_ROOT umount "$_repo_mnt" 2>/dev/null || true' EXIT
     echo 'FreeBSD: { enabled: no }' | put /usr/local/etc/pkg/repos/FreeBSD.conf 644
     echo 'rustmad: { url: "file:///var/cache/rustmad-pkg", enabled: yes }' |
