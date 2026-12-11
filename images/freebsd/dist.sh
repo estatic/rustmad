@@ -11,7 +11,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 RELEASE=${RUSTMAD_FREEBSD_RELEASE:-15.0-RELEASE}
-ZEROCLAW_REV=6e83982
+ZEROCLAW_REV=6e83982340297d4682c5399792549ee9e2f275f0
 SAUSAGEWIKI_REV=b034dcf61ab299f48b6dce4bad15745e31fc0bca
 SAUSAGEWIKI_SHA=9b05061198af6c9c22365f3d92a9ffd66f5c3ee0aefb89a0c45bcdfc9908eb57
 VERSATILES=5.16.0
@@ -56,9 +56,12 @@ tar -xf "$work/sw.tar.gz" -C "$work/sw" --strip-components 1
 install -m 755 "$work/sw/target/release/sausagewiki" "$out/bin/sausagewiki"
 
 echo "== zeroclaw $ZEROCLAW_REV"
-git clone -q https://github.com/zeroclaw-labs/zeroclaw "$work/zc"
-git -C "$work/zc" checkout -q "$ZEROCLAW_REV"
-(cd "$work/zc" && CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release --bin zeroclaw)
+# The full commit id, fetched alone and checked: a short id or a branch could change.
+git init -q "$work/zc"
+git -C "$work/zc" fetch -q --depth 1 https://github.com/zeroclaw-labs/zeroclaw "$ZEROCLAW_REV"
+git -C "$work/zc" checkout -q FETCH_HEAD
+[ "$(git -C "$work/zc" rev-parse HEAD)" = "$ZEROCLAW_REV" ] || { echo "dist: zeroclaw commit mismatch" >&2; exit 1; }
+(cd "$work/zc" && CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release --locked --bin zeroclaw)
 install -m 755 "$work/zc/target/release/zeroclaw" "$out/bin/zeroclaw"
 
 echo "== map client assets"

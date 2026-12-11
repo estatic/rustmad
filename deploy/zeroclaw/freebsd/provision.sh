@@ -4,7 +4,7 @@
 # zeroclaw service. Enabled, not started: the installer writes the config (core tokens),
 # the proxy certificate and /etc/hosts first, then starts it.
 . "$REPO/deploy/provision-lib.sh"
-REV=6e83982
+REV=6e83982340297d4682c5399792549ee9e2f275f0
 SRC=/home/builder/zeroclaw
 user_add zeroclaw /home/zeroclaw /usr/sbin/nologin -m
 if prebuilt; then
