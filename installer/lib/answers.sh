@@ -47,6 +47,10 @@ answers_load() {
                 case $_v in disk | qdrant) ;; *) die 2 "answers line $_n: INDEX is disk or qdrant, not $_v" ;; esac
                 _a_index=$_v
                 ;;
+            SMOKE)
+                # The CI smoke test: the first-boot script prints the ops token. Nothing else.
+                [ "$_v" = 1 ] || die 2 "answers line $_n: SMOKE is 1 (CI only)"
+                ;;
             *) die 2 "answers line $_n: unknown key $_k (keys: LANG SERVICES MESH_NODE_URL PROVIDER_URL INDEX)" ;;
         esac
     done < "$1"

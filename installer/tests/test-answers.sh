@@ -54,4 +54,13 @@ reset
 printf 'SERVICES=core\nPROVIDER_URL=local\n' > "$A"
 $I --backend=mock --answers="$A" < /dev/null > /dev/null 2>&1
 check "answers_provider_local" "$(grep -c '^llm$' "$TMP/prov.log")" "1"
+# SMOKE=1: the CI smoke test key (only the value 1); it changes nothing in the install.
+reset
+printf 'SERVICES=core\nPROVIDER_URL=local\nSMOKE=1\n' > "$A"
+$I --backend=mock --answers="$A" < /dev/null > /dev/null 2>&1
+check "answers_smoke_ok" "$?" "0"
+reset
+printf 'SMOKE=yes\n' > "$A"
+$I --backend=mock --answers="$A" < /dev/null > /dev/null 2>&1
+check "answers_smoke_bad_value" "$?" "2"
 finish

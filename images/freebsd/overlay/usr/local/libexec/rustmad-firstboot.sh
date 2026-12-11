@@ -43,6 +43,11 @@ while :; do
         mkdir -p "$(dirname "$marker")"
         : > "$marker"
         say RUSTMAD-INSTALL-DONE
+        # CI smoke test only (SMOKE=1 in the answers file): the ops token on the console.
+        if [ -f "$answers" ] && tr -d '\r' < "$answers" | grep -qx 'SMOKE=1'; then
+            tok=$(sed -n 's/^ops_token = "\([0-9a-f]*\)"$/\1/p' "${RUSTMAD_CONFIG:-/var/db/rustmad-installer/rustmad.toml}" 2>/dev/null)
+            [ -z "$tok" ] || say "RUSTMAD-SMOKE-TOKEN=$tok"
+        fi
         exit 0
     fi
     echo "rustmad: the installer failed (code $rc)."

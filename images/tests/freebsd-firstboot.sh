@@ -18,7 +18,7 @@ printf 'RUSTMAD_IMAGE=1\nRUSTMAD_BACKEND=jail\n' > "$T/image.env"
 run() {
     RUSTMAD_FIRSTBOOT_MARKER="$T/state/.image-installed" RUSTMAD_ANSWERS="$T/answers" \
         RUSTMAD_IMAGE_ENV="$T/image.env" RUSTMAD_INSTALLER="$T/install.sh" \
-        RUSTMAD_FIRSTBOOT_LOG="$T/fb.log" RUSTMAD_CONSOLE="$T/console" sh "$S"
+        RUSTMAD_FIRSTBOOT_LOG="$T/fb.log" RUSTMAD_CONSOLE="$T/console" RUSTMAD_CONFIG="$T/rustmad.toml" sh "$S"
 }
 reset() { rm -rf "$T/state" "$T/calls" "$T/answers" "$T/fail-left" "$T/console" "$T/fb.log"; }
 
@@ -53,4 +53,12 @@ check "firstboot_failed_no_marker" "$([ -f "$T/state/.image-installed" ] && echo
 reset; echo 'LANG=en' > "$T/answers"; echo 5 > "$T/fail-left"
 run < /dev/null > "$T/out" 2>&1
 check "firstboot_eof_stops" "$? $(grep -c '^install ' "$T/calls")" "1 1"
+# SMOKE=1 in the answers file (CI only): the ops token goes to the console for the checks.
+printf 'ops_token = "%s"\n' "0123abcd" > "$T/rustmad.toml"
+reset; printf 'LANG=en\nSMOKE=1\n' > "$T/answers"
+run < /dev/null > "$T/out" 2>&1
+check "firstboot_smoke_token" "$(grep -c '^RUSTMAD-SMOKE-TOKEN=0123abcd$' "$T/console")" "1"
+reset; printf 'LANG=en\n' > "$T/answers"
+run < /dev/null > "$T/out" 2>&1
+check "firstboot_no_smoke_no_token" "$(grep -c 'SMOKE-TOKEN\|0123abcd' "$T/console" "$T/out" | awk -F: '{ s += $2 } END { print s }')" "0"
 exit "$fail"

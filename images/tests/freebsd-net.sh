@@ -26,6 +26,7 @@ check "env_backend" "$(has $E 'RUSTMAD_BACKEND=jail')" "1"
 check "env_base" "$(has $E "RUSTMAD_BASE_TXZ=$D/base.txz")" "1"
 check "env_pkg" "$(has $E "RUSTMAD_PKG_REPO=$D/pkg")" "1"
 check "env_bin" "$(has $E "RUSTMAD_PREBUILT_DIR=$D/bin")" "1"
+check "env_config" "$(has $E 'RUSTMAD_CONFIG=/var/db/rustmad-installer/rustmad.toml')" "1"
 check "env_llm" "$(has $E 'RUSTMAD_LLM_ENGINE=llamacpp')" "1"
 check "env_no_secrets" "$(grep -ci 'token\|password' "$O/$E" 2>/dev/null)" "0"
 
