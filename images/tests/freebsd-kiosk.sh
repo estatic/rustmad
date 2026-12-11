@@ -11,6 +11,8 @@ fake() { n=$1; shift; printf '#!/bin/sh\n%s\n' "$*" > "$T/bin/$n"; chmod +x "$T/
 fake cage 'echo "cage $*" >> '"$T"'/calls'
 fake curl 'echo "curl $*" >> '"$T"'/calls; [ -f '"$T"'/up ]'
 fake jexec 'echo "jexec $*" >> '"$T"'/calls; printf -- "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"'
+# openssl x509 -noout -ext ...: the fields of the jail certificate ($T/ca-true: a CA).
+fake openssl 'if [ -f '"$T"'/ca-true ]; then printf "X509v3 Basic Constraints: critical\n    CA:TRUE\nX509v3 Subject Alternative Name:\n    DNS:rustmad.home\n"; else printf "X509v3 Basic Constraints: critical\n    CA:FALSE\nX509v3 Subject Alternative Name:\n    DNS:rustmad.home, DNS:kiwix.home, DNS:wiki.home\n"; fi'
 fake service 'echo "service $*" >> '"$T"'/calls'
 fake pw 'echo "pw $*" >> '"$T"'/calls'
 run() {
@@ -41,4 +43,13 @@ check "hosts_once" "$(grep -c 'rustmad.home' "$T/hosts")" "1"
 rm -f "$T/up"
 run
 check "not_up_welcome" "$(grep '^cage' "$T/calls")" "cage -- firefox --kiosk file:///usr/local/share/rustmad/kiosk/welcome.html"
+# The certificate is pinned once: a later boot does not read it from the jail again.
+run
+check "pinned_no_reread" "$(grep -c '^jexec' "$T/calls")" "0"
+# A CA certificate (or one with names outside .home) is never trusted.
+rm -rf "$T/kiosk" "$T/ff"; : > "$T/ca-true"
+run
+check "ca_refused_not_pinned" "$([ -f "$T/kiosk/home.crt" ] && echo yes || echo no)" "no"
+check "ca_refused_policy_empty" "$(grep -c '"Install": \[\]' "$T/ff/policies.json")" "1"
+check "ca_refused_said" "$(grep -c 'not a server certificate' "$T/out")" "1"
 exit "$fail"

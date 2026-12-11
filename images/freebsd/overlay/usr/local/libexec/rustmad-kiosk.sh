@@ -20,18 +20,29 @@ set -- "$dri"/card*
 grep -q '^10\.77\.0\.10[[:space:]]*rustmad\.home$' "$hosts" 2>/dev/null ||
     echo "10.77.0.10 rustmad.home" >> "$hosts"
 
-# The proxy certificate (public) from the core jail, and the Firefox policy that trusts it.
+# The proxy certificate (public) from the core jail, pinned once: a later boot never reads it
+# again (a compromised jail cannot swap in a CA). Trusted only when it is a server leaf
+# (CA:FALSE) whose names are all under .home.
 mkdir -p "$(dirname "$cert")" "$(dirname "$policy")"
-if jexec rustmad-core cat /usr/local/etc/nginx/tls/home.crt > "$cert.new" 2>/dev/null &&
-    head -n 1 "$cert.new" | grep -q '^-----BEGIN CERTIFICATE-----$'; then
-    mv -f "$cert.new" "$cert"
-else
-    rm -f "$cert.new"
+if [ ! -s "$cert" ]; then
+    if jexec rustmad-core cat /usr/local/etc/nginx/tls/home.crt > "$cert.new" 2>/dev/null &&
+        head -n 1 "$cert.new" | grep -q '^-----BEGIN CERTIFICATE-----$' &&
+        _ext=$(openssl x509 -in "$cert.new" -noout -ext basicConstraints,subjectAltName 2>/dev/null) &&
+        printf '%s\n' "$_ext" | grep -q '^[[:space:]]*CA:FALSE$' &&
+        _san=$(printf '%s\n' "$_ext" | grep '^[[:space:]]*DNS:' | tr -d ' ' | tr ',' '\n') &&
+        [ -n "$_san" ] && ! printf '%s\n' "$_san" | grep -qvx 'DNS:[a-z0-9-]*\.home'; then
+        mv -f "$cert.new" "$cert"
+    else
+        rm -f "$cert.new"
+        echo "rustmad-kiosk: the proxy certificate is not a server certificate for .home names; not trusted" >&2
+    fi
 fi
+_install=""
+[ -s "$cert" ] && _install="\"$cert\""
 cat > "$policy" <<JSON
 {
   "policies": {
-    "Certificates": { "Install": ["$cert"] },
+    "Certificates": { "Install": [$_install] },
     "DisableAppUpdate": true,
     "DisableTelemetry": true,
     "DontCheckDefaultBrowser": true,
