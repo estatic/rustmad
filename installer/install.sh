@@ -24,6 +24,7 @@ export INSTALLER_LIB
 . "$INSTALLER_LIB/ui.sh"
 . "$INSTALLER_LIB/components.sh"
 . "$INSTALLER_LIB/zeroclaw.sh"
+. "$INSTALLER_LIB/answers.sh"
 
 DEPLOY=${RUSTMAD_DEPLOY:-$REPO/deploy}
 CONF=${RUSTMAD_CONFIG:-$HOME/.config/rustmad/rustmad.toml}
@@ -42,6 +43,7 @@ opt_mqtt_host=""
 opt_mqtt_jail=""
 opt_index=""
 opt_reuse=1
+opt_answers=""
 UI_YES=0
 for a; do
     case $a in
@@ -59,12 +61,15 @@ for a; do
         --lang=*) UI_LANG=${a#*=}; export UI_LANG ;;
         --yes) UI_YES=1 ;;
         --no-reuse) opt_reuse=0 ;;
+        --answers=*) opt_answers=${a#*=} ;;
         install | add | remove | status) cmd=$a ;;
         -*) die 2 "unknown flag: $a" ;;
         *) [ -z "$arg" ] || die 2 "extra argument: $a"; arg=$a ;;
     esac
 done
 export UI_YES
+# shellcheck disable=SC2034 # answers_load sets the options the install reads
+[ -z "$opt_answers" ] || answers_load "$opt_answers"
 [ -z "$opt_mqtt_jail" ] || [ -n "$opt_mqtt_host" ] || die 2 "--mqtt-jail needs --mqtt-host"
 case $opt_index in "" | disk | qdrant) ;; *) die 2 "--index: disk or qdrant, not $opt_index" ;; esac
 
@@ -718,7 +723,9 @@ install_assistant() {
     # pf.conf blocks the port for everyone else). The source address is not trusted.
     _zif=$(backend_ifname "$_cv") || exit 1
     _anchor=${RUSTMAD_PF_ANCHOR:-/usr/local/etc/rustmad/pf.anchor}
-    printf 'pass in quick on %s inet proto tcp to %s port 42617\n' "$_zif" "$_za" |
+    # Pass and block name the same address: the block in pf.conf covers only 10.77.0.11.
+    printf 'pass in quick on %s inet proto tcp to %s port 42617\nblock in quick inet proto tcp to %s port 42617\n' \
+        "$_zif" "$_za" "$_za" |
         as_root tee "$_anchor" >/dev/null || die 1 "assistant: pf anchor not written"
     as_root pfctl -a rustmad -f "$_anchor" || die 1 "assistant: pf anchor not loaded (pfctl -a rustmad -f $_anchor)"
     _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"

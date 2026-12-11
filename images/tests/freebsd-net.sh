@@ -42,7 +42,10 @@ P=etc/pf.conf
 check "pf_nat_uplink" "$(has $P 'nat on uplink inet from 10.77.0.0/24 to ! 10.77.0.0/24 -> (uplink:0)')" "1"
 check "pf_rdr_web" "$(has $P 'rdr pass on ! bridge1 inet proto tcp to port { 80 443 } -> 10.77.0.10')" "1"
 check "pf_rdr_kiosk" "$(has $P 'rdr pass on lo0 inet proto tcp from any to 127.0.0.1 port 443 -> 10.77.0.10')" "1"
-check "pf_no_inbound_to_jails" "$(has $P 'block in quick on uplink inet to 10.77.0.0/24')" "1"
+# Only the jails' own interfaces (group epair) send to the jail network; any other
+# interface (LAN, Wi-Fi, a USB NIC the uplink script skipped) is blocked; rdr pass still works.
+check "pf_no_inbound_to_jails" "$(has $P 'block in quick on ! epair inet to 10.77.0.0/24')" "1"
+check "pf_no_uplink_dependency" "$(grep -c 'block in quick on uplink' "$O/$P")" "0"
 check "pf_anchor" "$(has $P 'anchor "rustmad"')" "1"
 check "pf_anchor_load" "$(has $P 'load anchor "rustmad" from "/usr/local/etc/rustmad/pf.anchor"')" "1"
 check "pf_anchor_file" "$([ -f "$O/usr/local/etc/rustmad/pf.anchor" ] && echo yes)" "yes"
