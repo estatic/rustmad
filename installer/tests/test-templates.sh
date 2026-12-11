@@ -221,4 +221,14 @@ check "llamacpp_chat_rc" "$(put_of /usr/local/etc/rc.d/rustmad_llm_chat | grep -
 check "llamacpp_embed_rc" "$(put_of /usr/local/etc/rc.d/rustmad_llm_embed | grep -c 'rustmad-llm-wait.sh /var/db/rustmad-llm/models/embed 8081 --embedding')" "1"
 check "llamacpp_started" "$(in_order 'jexec J service rustmad_llm_chat start' 'jexec J service rustmad_llm_embed start')" "yes"
 
+# ZeroClaw: the prebuilt binary, the rustmad skills, the rc script; enabled, started later.
+echo bin-zeroclaw > "$B/zeroclaw"
+run zeroclaw RUSTMAD_PREBUILT_DIR="$B"
+check "zeroclaw_no_cargo" "$(no_build)" "0"
+check "zeroclaw_bin" "$(put_of /usr/local/bin/zeroclaw)" "bin-zeroclaw"
+check "zeroclaw_skill_nav" "$(put_of /home/zeroclaw/.zeroclaw/shared/skills/nav/rustmad-navigator/SKILL.md)" "$(cat "$REPO/agent/skills/navigator.md")"
+check "zeroclaw_skill_ops" "$(put_of /home/zeroclaw/.zeroclaw/shared/skills/ops/rustmad-ops/SKILL.md)" "$(cat "$REPO/agent/skills/ops.md")"
+check "zeroclaw_rc" "$(put_of /usr/local/etc/rc.d/zeroclaw | grep -c 'zeroclaw daemon --host 0.0.0.0')" "1"
+check "zeroclaw_enabled_not_started" "$(grep -c 'jexec J sysrc zeroclaw_enable=YES' "$CALLS") $(grep -c 'service zeroclaw start' "$CALLS")" "1 0"
+
 finish

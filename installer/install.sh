@@ -23,6 +23,7 @@ export INSTALLER_LIB
 . "$INSTALLER_LIB/config.sh"
 . "$INSTALLER_LIB/ui.sh"
 . "$INSTALLER_LIB/components.sh"
+. "$INSTALLER_LIB/zeroclaw.sh"
 
 DEPLOY=${RUSTMAD_DEPLOY:-$REPO/deploy}
 CONF=${RUSTMAD_CONFIG:-$HOME/.config/rustmad/rustmad.toml}
@@ -365,6 +366,7 @@ do_install() {
             maps "offline maps (needs an MQTT broker)" off \
             mesh "mesh BBS: answers over Meshtastic" off \
             mqtt "MQTT broker for components (when you have none)" off \
+            assistant "assistant (ZeroClaw; OS image only)" off \
             llm "local LLM (ollama, or llama.cpp in the OS image)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
@@ -442,6 +444,7 @@ do_install() {
                 fi
                 ;;
             fetch) [ "$_new" = 1 ] && install_fetch ;;
+            assistant) [ "$_new" = 1 ] && install_assistant ;;
             maps) [ "$_new" = 1 ] && install_maps ;;
             mesh) [ "$_new" = 1 ] && install_mesh ;;
         esac
@@ -632,6 +635,45 @@ install_mesh() {
     _cjx "$COMPONENT_JAIL" service rustmad_mesh start || die 1 "mesh: the service did not start"
     _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
     log "mesh: open Mesh BBS in rustmad, check the node link, add your nodes, turn the BBS on."
+}
+
+# install_assistant — the ZeroClaw jail (OS image): the template, then the config with the core
+# tokens (stdin only), the proxy name and certificate (it calls https://rustmad.home/mcp),
+# zeroclaw_url in the core config; the core is restarted, ZeroClaw started.
+install_assistant() {
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "assistant: install the core first"
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    _ca=$(addr_of "$_cv") || exit 1
+    provision zeroclaw
+    _zj=$(backend_jail "$ENV_NAME") || exit 1
+    _za=$(addr_of "$ENV_NAME") || exit 1
+    if [ -n "${ADDR_llm:-}" ] && [ "${RUSTMAD_LLM_ENGINE:-ollama}" = llamacpp ]; then
+        set -- llamacpp "http://$ADDR_llm:8080" local
+    elif [ -n "${ADDR_llm:-}" ]; then
+        set -- ollama "http://$ADDR_llm:11434" "${PROVIDER_MODEL:-qwen3:8b}"
+    else
+        set -- ollama "${PROVIDER_URL:-$(_toml_sec_get "$CONF" provider base_url)}" "${PROVIDER_MODEL:-qwen3:8b}"
+    fi
+    # Tokens: shell variables, exported only to the awk of zeroclaw_config.
+    _zat=$(_cjx "$CORE_JAIL" sed -n 's/^api_token = "\(.*\)"$/\1/p' "$LIVE_CONF")
+    _zot=$(_cjx "$CORE_JAIL" sed -n 's/^agent_ops_token = "\(.*\)"$/\1/p' "$LIVE_CONF")
+    [ -n "$_zat" ] && [ -n "$_zot" ] || die 1 "assistant: core tokens not found in $LIVE_CONF"
+    ZC_API_TOKEN=$_zat ZC_OPS_TOKEN=$_zot zeroclaw_config "$REPO/agent/zeroclaw.toml" "$@" |
+        _cput "$_zj" /home/zeroclaw/.zeroclaw/config.toml 600 zeroclaw || die 1 "assistant: config not written"
+    _zat=""
+    _zot=""
+    _cjx "$CORE_JAIL" cat /usr/local/etc/nginx/tls/home.crt |
+        _cput "$_zj" /usr/local/etc/rustmad/home.crt 644 || die 1 "assistant: proxy certificate not copied"
+    # shellcheck disable=SC2016 # sh inside the jail expands the variables
+    _cjx "$_zj" sh -c 'grep -q "[[:space:]]rustmad\.home\$" /etc/hosts || echo "$1 rustmad.home" >> /etc/hosts' _ "$_ca" ||
+        die 1 "assistant: /etc/hosts not written"
+    # shellcheck disable=SC2016 # sh inside the jail expands the variables
+    _cjx "$CORE_JAIL" sh -c 'grep -q "^zeroclaw_url = " "$1" || { printf "%s\n" "$2" > "$1.new" && cat "$1" >> "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"; }' _ \
+        "$LIVE_CONF" "zeroclaw_url = \"http://$_za:42617\"" || die 1 "assistant: zeroclaw_url not added to the core config"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    _cjx "$_zj" service zeroclaw start || die 1 "assistant: the service did not start"
+    log "assistant: ready (ZeroClaw at http://$_za:42617)."
 }
 
 # The uid of `rustmad` in new jails that share files (fetch and the components).

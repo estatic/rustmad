@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# PROVIDE: zeroclaw
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# ZeroClaw (the rustmad assistant): the gateway on port 42617.
+# The proxy certificate of rustmad.home is trusted through SSL_CERT_FILE.
+
+. /etc/rc.subr
+
+name=zeroclaw
+rcvar=zeroclaw_enable
+
+load_rc_config $name
+
+: ${zeroclaw_enable:="NO"}
+: ${zeroclaw_user:="zeroclaw"}
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -r -P ${pidfile} -t ${name} /usr/bin/env HOME=/home/zeroclaw SSL_CERT_FILE=/usr/local/etc/rustmad/home.crt /usr/local/bin/zeroclaw daemon --host 0.0.0.0"
+
+run_rc_command "$1"

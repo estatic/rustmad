@@ -10,7 +10,7 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
     RUSTMAD_FSTAB="$TMP/fstab" PROV="$TMP/prov.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
-for s in qdrant llm mqtt kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh; do
+for s in qdrant llm mqtt kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh zeroclaw; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
     printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-} ENGINE=${LLM_ENGINE:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n[ -z "${FETCH_TOML:-}" ] || cp "$FETCH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" "$TMP/fetch.toml.seen" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
@@ -250,5 +250,22 @@ check "llamacpp_engine_passed" "$(grep -c '^llm JAIL=.*ENGINE=llamacpp' "$PROV")
 la=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-llm")
 check "llamacpp_embed_url" "$(sed -n '/^\[provider\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c "^base_url = \"http://$la:8081\"\$")" "1"
 check "llamacpp_chat_url" "$(grep -c "^chat_base_url = \"http://$la:8080\"\$" "$RUSTMAD_CONFIG")" "1"
+
+# OS image: the assistant jail — config with the core tokens, the proxy name and certificate,
+# zeroclaw_url in the core config, then started.
+reset
+: > "$TMP/jexec.log"
+fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log
+case "$*" in *"pw groupshow"*) exit 1 ;; *"sed -n s/^api_token"*) echo api-secret ;; *"sed -n s/^agent_ops_token"*) echo ops-secret ;; esac'
+RUSTMAD_IMAGE=1 RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core,llm,assistant --provider=local > "$TMP/out" 2>&1
+check "assistant_install_exit" "$?" "0"
+check "assistant_provisioned" "$(grep -c '^zeroclaw JAIL=rustmad-assistant' "$PROV")" "1"
+aa=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-assistant")
+check "assistant_url_in_core" "$(grep -c "zeroclaw_url = \"http://$aa:42617\"" "$TMP/jexec.log")" "1"
+check "assistant_config_put" "$(grep -c 'rustmad-assistant .*/home/zeroclaw/.zeroclaw/config.toml' "$TMP/jexec.log")" "1"
+check "assistant_hosts" "$(grep -c 'rustmad-assistant sh -c .*rustmad\\.home' "$TMP/jexec.log")" "1"
+check "assistant_started" "$(grep -c 'jexec rustmad-assistant service zeroclaw start' "$TMP/jexec.log")" "1"
+check "assistant_tokens_not_in_argv" "$(grep -c 'api-secret\|ops-secret' "$TMP/jexec.log")" "0"
+check "assistant_tokens_not_printed" "$(grep -c 'api-secret\|ops-secret' "$TMP/out")" "0"
 
 finish
