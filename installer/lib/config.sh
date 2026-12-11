@@ -74,6 +74,7 @@ config_write() {
             echo "[provider]"
             echo "base_url = \"$PROVIDER_URL\""
             [ -n "${CHAT_PROVIDER_URL:-}" ] && echo "chat_base_url = \"$CHAT_PROVIDER_URL\""
+            [ -n "${MODELS_DIR:-}" ] && echo "models_dir = \"$MODELS_DIR\""
             echo "model = \"${PROVIDER_MODEL:-qwen3:8b}\""
             echo
             echo "[ui]"

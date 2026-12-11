@@ -157,6 +157,25 @@ share_library() {
     _share_journal "$1" "$2" "$_line"
 }
 
+# share_models <llm env> <core env> — the llama.cpp model folders, read only, into the core
+# jail (Status: "waiting for a model"). Not mounted (only a log line) on a link in a path.
+share_models() {
+    _l=$(backend_root "$1") || exit 1
+    _c=$(backend_root "$2") || exit 1
+    _src=$_l/var/db/rustmad-llm/models
+    _dst=$_c$MODELS_DIR
+    _line="$_src $_dst nullfs ro,late 0 0"
+    grep -qxF "$1 $2 $_line" "$STATE/shares" 2>/dev/null && return 0
+    _cjx "$(backend_jail "$2")" install -d -o root -m 755 "$MODELS_DIR" ||
+        { log "models not shared: the mount point in the core jail was not created"; return 0; }
+    if ! _no_link "$_src" || ! _no_link "$_dst"; then
+        log "models not shared: a link in the path $_src or $_dst"
+        return 0
+    fi
+    as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "models not shared: mount nullfs failed"; return 0; }
+    _share_journal "$1" "$2" "$_line"
+}
+
 # _share_journal <env a> <env b> <line> — the journal line and the boot script that mounts it
 # (a host script, before the jails start).
 _share_journal() {
@@ -341,7 +360,7 @@ do_remove() {
     fi
     _e=$(svc_env "$arg")
     backend_guard "$_e"
-    case $arg in kiwix | core | fetch | maps) unshare_library "$_e" ;; esac
+    case $arg in kiwix | core | fetch | maps | llm) unshare_library "$_e" ;; esac
     backend_destroy "$_e"
     log "service $arg ($_e) removed"
 }
@@ -485,6 +504,8 @@ install_core() {
             # llama.cpp: embeddings on 8081, chat on 8080 (two servers, one model each).
             PROVIDER_URL=http://${ADDR_llm:?}:8081
             CHAT_PROVIDER_URL=http://$ADDR_llm:8080
+            # The core sees the model folders (read only) for "waiting for a model".
+            MODELS_DIR=/var/db/rustmad/models
         else
             PROVIDER_URL=http://${ADDR_llm:?}:11434
         fi
@@ -511,6 +532,10 @@ install_core() {
     if [ -n "$_kv" ] && [ "$_kv" = "$(svc_env kiwix)" ] &&
         grep -qxF "$_kv" "$STATE/created" 2>/dev/null; then
         share_library "$ENV_NAME" "$_kv"
+    fi
+    if [ -n "${MODELS_DIR:-}" ]; then
+        _lv=$(find_existing llm) || exit 1
+        share_models "$_lv" "$ENV_NAME"
     fi
     return 0
 }

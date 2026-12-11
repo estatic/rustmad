@@ -250,6 +250,9 @@ check "llamacpp_engine_passed" "$(grep -c '^llm JAIL=.*ENGINE=llamacpp' "$PROV")
 la=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-llm")
 check "llamacpp_embed_url" "$(sed -n '/^\[provider\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c "^base_url = \"http://$la:8081\"\$")" "1"
 check "llamacpp_chat_url" "$(grep -c "^chat_base_url = \"http://$la:8080\"\$" "$RUSTMAD_CONFIG")" "1"
+mline="$RUSTMAD_MOCK_DIR/root/rustmad-llm/var/db/rustmad-llm/models $RUSTMAD_MOCK_DIR/root/rustmad-core/var/db/rustmad/models nullfs ro,late 0 0"
+check "models_share_journal" "$(grep -cxF "rustmad-llm rustmad-core $mline" "$RUSTMAD_STATE_DIR/shares")" "1"
+check "models_dir_in_config" "$(sed -n '/^\[provider\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c '^models_dir = "/var/db/rustmad/models"$')" "1"
 
 # OS image: the assistant jail — config with the core tokens, the proxy name and certificate,
 # zeroclaw_url in the core config, then started.

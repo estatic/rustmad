@@ -414,6 +414,10 @@ pub struct ProviderCfg {
     /// API key of `chat_base_url`. `api_key` never goes to the chat server.
     #[serde(default)]
     pub chat_api_key: Option<String>,
+    /// Model folder of a local llama.cpp server (OS image), read-only: `chat/*.gguf` and
+    /// `embed/*.gguf`. With it Status says "waiting for a model" while a folder is empty.
+    #[serde(default)]
+    pub models_dir: Option<std::path::PathBuf>,
 }
 
 impl ProviderCfg {
@@ -426,6 +430,7 @@ impl ProviderCfg {
                 api_key: self.chat_api_key.clone(),
                 chat_base_url: None,
                 chat_api_key: None,
+                models_dir: None,
             },
             _ => self.clone(),
         }
@@ -461,6 +466,7 @@ impl LlmProvider {
             api_key: self.api_key.clone(),
             chat_base_url: None,
             chat_api_key: None,
+            models_dir: None,
         }
     }
 }

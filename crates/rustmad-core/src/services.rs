@@ -14,6 +14,9 @@ pub struct ServiceTarget {
     /// Пусто — компонент не настроен.
     pub url: String,
     pub probe_path: String,
+    /// Model folder of a local llama.cpp server: while it has no model, the target is
+    /// "waiting for a model" instead of "unreachable".
+    pub models_dir: Option<std::path::PathBuf>,
 }
 
 impl ServiceTarget {
@@ -22,7 +25,13 @@ impl ServiceTarget {
             name: name.to_string(),
             url: url.to_string(),
             probe_path: probe_path.to_string(),
+            models_dir: None,
         }
+    }
+
+    pub fn with_models_dir(mut self, dir: &std::path::Path) -> Self {
+        self.models_dir = Some(dir.to_path_buf());
+        self
     }
 
     /// URL проверки; пусто, если компонент не настроен.
@@ -44,6 +53,37 @@ pub struct ServiceStatus {
     pub detail: Option<String>,
 }
 
+/// Models of a local llama.cpp server (`chat/*.gguf`, `embed/*.gguf`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelState {
+    /// A folder has no model (or is missing): the server waits.
+    Waiting,
+    /// Both folders have a model: paths relative to the models folder, sorted.
+    Present(Vec<String>),
+}
+
+/// Model state of the models folder: both `chat/` and `embed/` need a `.gguf` file.
+pub fn model_state(dir: &std::path::Path) -> ModelState {
+    let mut all = Vec::new();
+    for sub in ["chat", "embed"] {
+        let mut found: Vec<String> = std::fs::read_dir(dir.join(sub))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".gguf"))
+            .map(|n| format!("{sub}/{n}"))
+            .collect();
+        if found.is_empty() {
+            return ModelState::Waiting;
+        }
+        found.sort();
+        all.extend(found);
+    }
+    ModelState::Present(all)
+}
+
 /// Компоненты rustmad из конфига.
 pub fn targets_from_config(cfg: &Config) -> Vec<ServiceTarget> {
     let models_probe = |url: &str| {
@@ -63,11 +103,15 @@ pub fn targets_from_config(cfg: &Config) -> Vec<ServiceTarget> {
             "",
         ),
     };
+    let models = |t: ServiceTarget| match &cfg.provider.models_dir {
+        Some(d) => t.with_models_dir(d),
+        None => t,
+    };
     let mut out = vec![
         index,
         ServiceTarget::new("kiwix", &cfg.kiwix_url, "/"),
         ServiceTarget::new("wiki", &cfg.wiki_url, "/"),
-        ServiceTarget::new("provider", provider, provider_probe),
+        models(ServiceTarget::new("provider", provider, provider_probe)),
     ];
     // A separate chat server (curation, translation, summaries).
     if cfg.llm.is_some()
@@ -79,7 +123,7 @@ pub fn targets_from_config(cfg: &Config) -> Vec<ServiceTarget> {
     {
         let chat = cfg.chat_provider();
         let url = chat.base_url.trim_end_matches('/');
-        out.push(ServiceTarget::new("llm", url, models_probe(url)));
+        out.push(models(ServiceTarget::new("llm", url, models_probe(url))));
     }
     out
 }
@@ -100,6 +144,16 @@ pub async fn check_all(http: &reqwest::Client, targets: &[ServiceTarget]) -> Vec
 
 async fn check(http: &reqwest::Client, t: &ServiceTarget) -> ServiceStatus {
     let url = t.probe_url();
+    if let Some(dir) = &t.models_dir {
+        if model_state(dir) == ModelState::Waiting {
+            return ServiceStatus {
+                name: t.name.clone(),
+                url: t.url.clone(),
+                status: "down",
+                detail: Some("@@srv.t037@@".to_string()),
+            };
+        }
+    }
     let (status, detail) = if url.is_empty() {
         ("not_configured", None)
     } else if let Some(dir) = t.url.strip_prefix(FILE_SCHEME) {
