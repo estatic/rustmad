@@ -7,10 +7,12 @@ need WIKI_ADDR "wiki jail IP"
 REV=b034dcf61ab299f48b6dce4bad15745e31fc0bca
 SHA=9b05061198af6c9c22365f3d92a9ffd66f5c3ee0aefb89a0c45bcdfc9908eb57
 SRC=/home/builder/src-sw
-pkg_add rust
+prebuilt || pkg_add rust
 user_add sausagewiki /var/db/sausagewiki /usr/sbin/nologin
-user_add builder /home/builder /bin/sh -m
-if ! in_jail test -x /usr/local/bin/sausagewiki; then
+if prebuilt; then
+    install_bin sausagewiki /usr/local/bin/sausagewiki
+elif ! in_jail test -x /usr/local/bin/sausagewiki; then
+    user_add builder /home/builder /bin/sh -m
     as_user builder fetch -o /home/builder/sw.tar.gz "https://github.com/maghoff/sausagewiki/archive/$REV.tar.gz"
     # shellcheck disable=SC2016 # sh inside the jail expands the variables
     in_jail sh -c '[ "$(sha256 -q /home/builder/sw.tar.gz)" = "$1" ]' _ "$SHA" ||
@@ -22,4 +24,4 @@ if ! in_jail test -x /usr/local/bin/sausagewiki; then
 fi
 put /usr/local/etc/rc.d/sausagewiki 755 < "$REPO/deploy/sausagewiki/freebsd/rc.d/sausagewiki"
 svc_up sausagewiki "sausagewiki_address=$WIKI_ADDR" sausagewiki_port=8080
-rust_cleanup "$SRC"
+prebuilt || rust_cleanup "$SRC"

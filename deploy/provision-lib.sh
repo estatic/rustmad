@@ -43,8 +43,13 @@ pkg_repo_setup() {
     # The mount point must be the folder itself, not a link made inside the jail.
     [ "$($AS_ROOT realpath "$_repo_mnt")" = "$_repo_mnt" ] ||
         { echo "provision: $_repo_mnt is a link" >&2; exit 1; }
-    $AS_ROOT mount -t nullfs -o ro "$RUSTMAD_PKG_REPO" "$_repo_mnt" ||
+    # nosymfollow: no link inside the mount is followed. Then the mount table must show the
+    # repository at exactly that path (a link swapped in between would mount elsewhere);
+    # only then is it unmounted at exit.
+    $AS_ROOT mount -t nullfs -o ro,nosymfollow "$RUSTMAD_PKG_REPO" "$_repo_mnt" ||
         { echo "provision: the local package repository was not mounted" >&2; exit 1; }
+    mount -p | awk -v s="$RUSTMAD_PKG_REPO" -v d="$_repo_mnt" '$1 == s && $2 == d { f = 1 } END { exit !f }' ||
+        { echo "provision: the local package repository is not mounted at $_repo_mnt" >&2; exit 1; }
     trap '$AS_ROOT umount "$_repo_mnt" 2>/dev/null || true' EXIT
     echo 'FreeBSD: { enabled: no }' | put /usr/local/etc/pkg/repos/FreeBSD.conf 644
     echo 'rustmad: { url: "file:///var/cache/rustmad-pkg", enabled: yes }' |
@@ -93,6 +98,16 @@ svc_up() {
     else
         in_jail service "$_s" start
     fi
+}
+
+# OS image: prebuilt binaries in RUSTMAD_PREBUILT_DIR (no Rust, no build in the jail).
+prebuilt() { [ -n "${RUSTMAD_PREBUILT_DIR:-}" ]; }
+
+# install_bin <name> <path in the jail> — a prebuilt binary from RUSTMAD_PREBUILT_DIR.
+install_bin() {
+    _bin=$RUSTMAD_PREBUILT_DIR/$1
+    [ -s "$_bin" ] || { echo "provision: prebuilt binary $_bin is missing" >&2; exit 1; }
+    put "$2" 755 < "$_bin"
 }
 
 # cargo_build <folder in the jail> [cargo arguments] — build as builder.

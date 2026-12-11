@@ -138,11 +138,14 @@ check "jail_not_exported" "$(grep -c '^JAIL in the environment$' "$CALLS")" "0"
 check "mesh_rcd" "$(put_of /usr/local/etc/rc.d/rustmad_mesh | grep -c '^rcvar=rustmad_mesh_enable$')" "1"
 
 # OS image: packages from a local repository mounted read-only into the jail.
-for p in mount umount; do fake "$p" "echo \"$p \$*\" >> \"\$CALLS\""; done
+# mount: a log; `mount -p` lists what was mounted (the template checks the mount table).
+fake mount 'if [ "$1" = -p ]; then cat "$TMPDIR/mounted" 2>/dev/null; exit 0; fi
+echo "mount $*" >> "$CALLS"; echo "$5 $6 nullfs $4 0 0" >> "$TMPDIR/mounted"'
+fake umount 'echo "umount $*" >> "$CALLS"' 
 fake pkg 'echo "pkg $*" >> "$CALLS"; case "$*" in *" rquery "*" kiwix-tools") exit 0 ;; *" rquery "*) echo "$7" ;; esac; exit 0'
 mkdir -p "$TMP/jroot/var/cache/rustmad-pkg" "$TMP/repo"
 run proxy KIWIX_ADDR=10.0.0.2 WIKI_ADDR=10.0.0.3 RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
-check "local_repo_mounted_ro" "$(grep -c "^mount -t nullfs -o ro $TMP/repo $TMP/jroot/var/cache/rustmad-pkg\$" "$CALLS")" "1"
+check "local_repo_mounted_ro" "$(grep -c "^mount -t nullfs -o ro,nosymfollow $TMP/repo $TMP/jroot/var/cache/rustmad-pkg\$" "$CALLS")" "1"
 check "local_repo_conf" "$(put_of /usr/local/etc/pkg/repos/rustmad.conf)" 'rustmad: { url: "file:///var/cache/rustmad-pkg", enabled: yes }'
 check "local_repo_freebsd_off" "$(put_of /usr/local/etc/pkg/repos/FreeBSD.conf)" 'FreeBSD: { enabled: no }'
 check "local_repo_used" "$(in_order "mount -t nullfs" 'pkg -j J install -y -r rustmad nginx' "umount $TMP/jroot/var/cache/rustmad-pkg")" "yes"
@@ -150,5 +153,43 @@ run kiwix RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
 check "local_repo_missing_package_named" "$(grep -c 'package kiwix-tools is not in the local repository' "$TMP/out")" "1"
 check "local_repo_missing_no_install" "$(grep -c 'install -y -r rustmad' "$CALLS")" "0"
 check "local_repo_missing_still_unmounts" "$(grep -c '^umount ' "$CALLS")" "1"
+
+# The mount table does not show the repository at the jail path: stop, install nothing.
+fake mount 'if [ "$1" = -p ]; then exit 0; fi; echo "mount $*" >> "$CALLS"'
+run proxy KIWIX_ADDR=10.0.0.2 WIKI_ADDR=10.0.0.3 RUSTMAD_PKG_REPO="$TMP/repo" JAIL_ROOT="$TMP/jroot"
+check "local_repo_mount_verified" "$(grep -c 'is not mounted at' "$TMP/out")" "1"
+check "local_repo_unverified_no_install" "$(grep -c 'install -y -r rustmad' "$CALLS")" "0"
+check "local_repo_unverified_no_umount" "$(grep -c '^umount ' "$CALLS")" "0"
+
+# OS image: prebuilt binaries — no Rust, no source copy, no build.
+B=$TMP/prebuilt
+mkdir -p "$B"
+for b in rustmad-core rustmad-fetch rustmad-maps rustmad-mesh sausagewiki versatiles; do echo "bin-$b" > "$B/$b"; done
+echo assets-tar > "$B/maps-assets.tar"
+: > "$TMP/core.toml"; : > "$TMP/fetch.toml"; : > "$TMP/maps.toml"; : > "$TMP/mesh.toml"
+no_build() { grep -c 'cargo\|install -y rust\|archive --prefix\|delete -y rust' "$CALLS"; }
+run rustmad-core CORE_TOML="$TMP/core.toml" RUSTMAD_PREBUILT_DIR="$B"
+check "prebuilt_core_no_cargo" "$(no_build)" "0"
+check "prebuilt_core_bin" "$(put_of /usr/local/bin/rustmad-core)" "bin-rustmad-core"
+run rustmad-fetch FETCH_TOML="$TMP/fetch.toml" RUSTMAD_UID=8090 RUSTMAD_PREBUILT_DIR="$B"
+check "prebuilt_fetch_no_cargo" "$(no_build)" "0"
+check "prebuilt_fetch_bin" "$(put_of /usr/local/bin/rustmad-fetch)" "bin-rustmad-fetch"
+check "prebuilt_fetch_curl_kept" "$(grep -c 'install -y curl' "$CALLS")" "1"
+run rustmad-maps MAPS_TOML="$TMP/maps.toml" RUSTMAD_PREBUILT_DIR="$B"
+check "prebuilt_maps_no_cargo" "$(no_build)" "0"
+check "prebuilt_maps_bin" "$(put_of /usr/local/bin/rustmad-maps)" "bin-rustmad-maps"
+check "prebuilt_maps_versatiles" "$(put_of /usr/local/bin/versatiles)" "bin-versatiles"
+check "prebuilt_maps_assets_unpacked" "$(grep -c 'jexec -U rustmad J tar -xf - -C /var/db/rustmad-maps' "$CALLS")" "1"
+check "prebuilt_maps_no_download" "$(grep -c 'fetch-assets' "$CALLS")" "0"
+run rustmad-mesh MESH_TOML="$TMP/mesh.toml" RUSTMAD_PREBUILT_DIR="$B"
+check "prebuilt_mesh_no_cargo" "$(no_build)" "0"
+check "prebuilt_mesh_bin" "$(put_of /usr/local/bin/rustmad-mesh)" "bin-rustmad-mesh"
+run sausagewiki WIKI_ADDR=10.0.0.5 RUSTMAD_PREBUILT_DIR="$B"
+check "prebuilt_wiki_no_cargo" "$(no_build)" "0"
+check "prebuilt_wiki_no_download" "$(grep -c 'sw.tar.gz' "$CALLS")" "0"
+check "prebuilt_wiki_bin" "$(put_of /usr/local/bin/sausagewiki)" "bin-sausagewiki"
+/bin/rm "$B/rustmad-mesh"
+run rustmad-mesh MESH_TOML="$TMP/mesh.toml" RUSTMAD_PREBUILT_DIR="$B"
+check "prebuilt_missing_binary_dies" "$(grep -c "prebuilt binary $B/rustmad-mesh is missing" "$TMP/out")" "1"
 
 finish
