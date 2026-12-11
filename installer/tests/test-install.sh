@@ -20,6 +20,8 @@ fake service 'exit 1'
 # mount: a log; `mount -p` lists the nullfs mounts made so far (the installer checks them).
 fake mount 'if [ "$1" = -p ]; then cat '"$TMP"'/mounted 2>/dev/null; exit 0; fi
 echo "mount $*" >> '"$TMP"'/mount.log
+# mount-misplaced: the mount lands elsewhere (a path changed during the mount).
+[ "$1" = -t ] && [ -f '"$TMP"'/mount-misplaced ] && { echo "$5 /elsewhere nullfs $4 0 0" >> '"$TMP"'/mounted; exit 0; }
 [ "$1" = -t ] && echo "$5 $6 nullfs $4 0 0" >> '"$TMP"'/mounted
 exit 0'
 fake realpath 'echo "$1"'
@@ -29,7 +31,7 @@ fake umount 'echo "umount $*" >> '"$TMP"'/mount.log
 d=$(eval echo "\${$#}"); grep -v " $d " '"$TMP"'/mounted > '"$TMP"'/mounted.new 2>/dev/null; mv '"$TMP"'/mounted.new '"$TMP"'/mounted 2>/dev/null; exit 0'
 : > "$RUSTMAD_FSTAB"
 I="sh $INSTALLER/install.sh"
-reset() { /bin/rm -rf "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
+reset() { /bin/rm -rf "$TMP/mount-misplaced" "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
 shares_n() { if [ -f "$RUSTMAD_STATE_DIR/shares" ]; then grep -c nullfs "$RUSTMAD_STATE_DIR/shares"; else echo 0; fi; }
 conf() { sed -n "s/^$1 = \"\\(.*\\)\"\$/\\1/p" "$RUSTMAD_CONFIG"; }
 
@@ -271,5 +273,14 @@ check "assistant_core_conf_private_tmp" "$(grep 'rustmad-assistant\|zeroclaw_url
 check "assistant_started" "$(grep -c 'jexec rustmad-assistant service zeroclaw start' "$TMP/jexec.log")" "1"
 check "assistant_tokens_not_in_argv" "$(grep -c 'api-secret\|ops-secret' "$TMP/jexec.log")" "0"
 check "assistant_tokens_not_printed" "$(grep -c 'api-secret\|ops-secret' "$TMP/out")" "0"
+
+# The models mount is checked after mounting: a misplaced mount is undone, not journaled.
+reset
+: > "$TMP/mount-misplaced"
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "models_misplaced_exit" "$?" "0"
+check "models_misplaced_not_journaled" "$(grep -c 'rustmad-llm/models' "$RUSTMAD_STATE_DIR/shares" 2>/dev/null || true)" "0"
+check "models_misplaced_unmounted" "$(grep -c '^umount .*var/db/rustmad/models' "$TMP/mount.log")" "1"
+check "models_misplaced_said" "$(grep -c 'models not shared: the mount does not match' "$TMP/out")" "1"
 
 finish

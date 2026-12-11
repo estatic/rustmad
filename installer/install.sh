@@ -173,6 +173,11 @@ share_models() {
         return 0
     fi
     as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "models not shared: mount nullfs failed"; return 0; }
+    if ! as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
+        as_root umount "$_dst" 2>/dev/null
+        log "models not shared: the mount does not match $_src -> $_dst (a path changed during the mount)"
+        return 0
+    fi
     _share_journal "$1" "$2" "$_line"
 }
 
