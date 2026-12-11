@@ -1,0 +1,112 @@
+#!/bin/sh
+# images/freebsd/image.sh <dist dir> <out dir> — the rustmad FreeBSD amd64 image (root, FreeBSD).
+# The official ZFS VM image + the offline distribution + the host packages + the overlay:
+#   <out>/rustmad-<ver>-freebsd-amd64.img.xz  (write to a USB stick or disk)
+#   <out>/rustmad-<ver>-freebsd-amd64.qcow2   (virtual machines)
+#   <out>/rustmad-<ver>-freebsd-amd64.sha256
+# Env: RUSTMAD_VERSION (default: the core crate version), RUSTMAD_FREEBSD_RELEASE
+# (15.0-RELEASE), RUSTMAD_FREEBSD_VM_IMAGE (a local .raw.xz instead of the download),
+# RUSTMAD_IMAGE_MNT (/mnt/img), RUSTMAD_IMAGE_MAX_BYTES (2 GiB: the GitHub release limit).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+[ $# -eq 2 ] || { echo "usage: $0 <dist dir> <out dir>" >&2; exit 2; }
+dist=$(cd "$1" && pwd)
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+[ "${RUSTMAD_IMAGE_NOROOT:-0}" = 1 ] || [ "$(id -u)" = 0 ] || { echo "image: run as root" >&2; exit 1; }
+RELEASE=${RUSTMAD_FREEBSD_RELEASE:-15.0-RELEASE}
+VER=${RUSTMAD_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/crates/rustmad-core/Cargo.toml" | head -n 1)}
+MNT=${RUSTMAD_IMAGE_MNT:-/mnt/img}
+MAX=${RUSTMAD_IMAGE_MAX_BYTES:-2147483648}
+POOL=rustmadimg
+NAME=rustmad-$VER-freebsd-amd64
+# The packages of the image host itself (the jails get theirs at install time).
+HOST_PKGS="dnsmasq cage firefox seatd"
+
+work=$(mktemp -d)
+md=""
+imported=0
+cleanup() {
+    rc=$?
+    if [ "$imported" = 1 ]; then
+        zpool export "$POOL" || { echo "image: zpool export $POOL failed" >&2; rc=1; }
+    fi
+    [ -z "$md" ] || mdconfig -d -u "$md" || rc=1
+    rm -rf "$work"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+echo "== base VM image $RELEASE"
+vm=${RUSTMAD_FREEBSD_VM_IMAGE:-$work/vm.raw.xz}
+if [ -z "${RUSTMAD_FREEBSD_VM_IMAGE:-}" ]; then
+    fetch -o "$vm" "https://download.freebsd.org/releases/VM-IMAGES/$RELEASE/amd64/Latest/FreeBSD-$RELEASE-amd64-zfs.raw.xz"
+fi
+raw=$work/$NAME.img
+xz -d -c "$vm" > "$raw"
+
+echo "== attach and import"
+md=$(mdconfig -a -t vnode -f "$raw")
+# The build VM's own pool is also zroot: a temporary name for this import only (-t), the
+# name on disk stays zroot.
+zpool import -f -t -N -R "$MNT" -d "/dev/$md" zroot "$POOL"
+imported=1
+zfs mount "$POOL/ROOT/default"
+zfs mount -a
+
+echo "== distribution"
+d=$MNT/usr/local/share/rustmad/dist
+mkdir -p "$d/src"
+cp -R "$dist/." "$d/"
+tar -xf "$dist/src.tar" -C "$d/src"
+rm -f "$d/src.tar"
+
+echo "== host packages (from the distribution repository)"
+mkdir -p "$work/repos"
+printf 'FreeBSD: { enabled: no }\nrustmad: { url: "file://%s/pkg", enabled: yes }\n' "$dist" > "$work/repos/rustmad.conf"
+# shellcheck disable=SC2086 # one word per package
+pkg -o REPOS_DIR="$work/repos" -o ABI=FreeBSD:15:amd64 -r "$MNT" install -y $HOST_PKGS
+
+echo "== overlay"
+cp -R "$here/overlay/." "$MNT/"
+[ -z "${RUSTMAD_IMAGE_EXTRA_OVERLAY:-}" ] || cp -R "$RUSTMAD_IMAGE_EXTRA_OVERLAY/." "$MNT/"
+
+echo "== check secrets"
+# No token (64 hex) or private key may ship: each install makes its own.
+found=""
+for p in "$MNT/usr/local/etc" "$MNT/etc" "$MNT/root" "$MNT/boot/efi"; do
+    [ -d "$p" ] || continue
+    f=$(grep -rElI '[0-9a-f]{64}|PRIVATE KEY' "$p" 2>/dev/null || true)
+    found="$found$f"
+done
+if [ -n "$found" ]; then
+    echo "image: a secret in the image (token or private key):" >&2
+    echo "$found" >&2
+    exit 1
+fi
+
+echo "== export"
+zpool export "$POOL"
+imported=0
+mdconfig -d -u "$md"
+md=""
+# The first boot grows the partition and the pool (growfs) to the disk.
+truncate -s 8G "$raw"
+
+echo "== outputs"
+xz -T0 -9 -c "$raw" > "$out/$NAME.img.xz"
+qemu-img convert -c -f raw -O qcow2 "$raw" "$out/$NAME.qcow2"
+too_big=0
+for f in "$out/$NAME.img.xz" "$out/$NAME.qcow2"; do
+    s=$(wc -c < "$f" | tr -d ' ')
+    echo "$(basename "$f"): $s bytes"
+    if [ "$s" -gt "$MAX" ]; then
+        echo "image: $(basename "$f") is over the release limit ($MAX bytes)" >&2
+        too_big=1
+    fi
+done
+[ "$too_big" = 0 ] || exit 1
+(cd "$out" && if command -v sha256 >/dev/null 2>&1; then sha256 -r "$NAME.img.xz" "$NAME.qcow2"; else sha256sum "$NAME.img.xz" "$NAME.qcow2"; fi) > "$out/$NAME.sha256"
+echo "== done: $out"
