@@ -179,3 +179,10 @@ backend_root() { _path "$1"; }
 
 # The jail name in the kernel equals the environment name (block in jail.conf.d).
 backend_jail() { echo "$1"; }
+
+# backend_ifname <env> — the host side of the environment's epair (pf filters on it).
+backend_ifname() {
+    _u=$(_epair "$1")
+    [ -n "$_u" ] || die 1 "jail: no epair in the config of $1"
+    echo "epair${_u}a"
+}

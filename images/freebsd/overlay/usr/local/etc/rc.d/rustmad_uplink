@@ -1,0 +1,19 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_uplink
+# REQUIRE: FILESYSTEMS
+# BEFORE: netif
+#
+# rustmad OS image: DHCP for the real network interfaces (see rustmad-uplink.sh).
+
+. /etc/rc.subr
+
+name=rustmad_uplink
+rcvar=rustmad_uplink_enable
+start_cmd="/bin/sh /usr/local/libexec/rustmad-uplink.sh"
+stop_cmd=":"
+
+load_rc_config $name
+: ${rustmad_uplink_enable:="NO"}
+
+run_rc_command "$1"

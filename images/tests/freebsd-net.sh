@@ -5,12 +5,15 @@ set -u
 O=$(cd "$(dirname "$0")/../freebsd/overlay" 2>/dev/null && pwd) || O=/nonexistent
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fail=1; fi; }
-has() { grep -cxF "$2" "$O/$1" 2>/dev/null || echo 0; }
+has() { if [ -f "$O/$1" ]; then grep -cxF "$2" "$O/$1"; else echo 0; fi; }
 
-R=etc/rc.conf.d/rustmad-net
+# rc.conf.local: read by every rc script (rc.conf.d/<name> is read only by service <name>).
+R=etc/rc.conf.local
 check "rc_bridge" "$(has $R 'cloned_interfaces="bridge1"')" "1"
 check "rc_bridge_addr" "$(has $R 'ifconfig_bridge1="inet 10.77.0.1/24 up"')" "1"
-check "rc_uplink_dhcp" "$(has $R 'ifconfig_DEFAULT="SYNCDHCP group uplink"')" "1"
+# No ifconfig_DEFAULT: it would run DHCP on the host side of every jail epair.
+check "rc_no_default_dhcp" "$(grep -c '^ifconfig_DEFAULT' "$O/$R" 2>/dev/null)" "0"
+check "rc_uplink_script" "$(has $R 'rustmad_uplink_enable="YES"')" "1"
 for v in gateway_enable pf_enable dnsmasq_enable jail_enable; do
     check "rc_$v" "$(has $R "$v=\"YES\"")" "1"
 done
@@ -39,7 +42,15 @@ P=etc/pf.conf
 check "pf_nat_uplink" "$(has $P 'nat on uplink inet from 10.77.0.0/24 to ! 10.77.0.0/24 -> (uplink:0)')" "1"
 check "pf_rdr_web" "$(has $P 'rdr pass on ! bridge1 inet proto tcp to port { 80 443 } -> 10.77.0.10')" "1"
 check "pf_rdr_kiosk" "$(has $P 'rdr pass on lo0 inet proto tcp from any to 127.0.0.1 port 443 -> 10.77.0.10')" "1"
-check "pf_assistant_only_core" "$(has $P 'block in quick inet proto tcp from ! 10.77.0.10 to 10.77.0.11 port 42617')" "1"
+check "pf_no_inbound_to_jails" "$(has $P 'block in quick on uplink inet to 10.77.0.0/24')" "1"
+check "pf_anchor" "$(has $P 'anchor "rustmad"')" "1"
+check "pf_anchor_load" "$(has $P 'load anchor "rustmad" from "/usr/local/etc/rustmad/pf.anchor"')" "1"
+check "pf_anchor_file" "$([ -f "$O/usr/local/etc/rustmad/pf.anchor" ] && echo yes)" "yes"
+# Only the core's epair may reach the assistant gateway (the installer writes the anchor);
+# everyone else is blocked, the source address is not trusted.
+check "pf_assistant_blocked" "$(has $P 'block in quick inet proto tcp to 10.77.0.11 port 42617')" "1"
+check "pf_no_ip_trust" "$(grep -c 'from ! 10.77.0.10' "$O/$P")" "0"
+check "pf_anchor_before_block" "$(awk '/^anchor "rustmad"/ { a = NR } /^block in quick inet proto tcp to 10.77.0.11/ { b = NR } END { print (a && b && a < b) ? "yes" : "no" }' "$O/$P")" "yes"
 
 if command -v pfctl >/dev/null 2>&1 && [ "$(uname)" = FreeBSD ]; then
     check "pf_parses" "$(pfctl -nf "$O/$P" >/dev/null 2>&1 && echo yes)" "yes"

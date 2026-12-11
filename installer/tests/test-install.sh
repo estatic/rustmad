@@ -22,6 +22,8 @@ fake mount 'if [ "$1" = -p ]; then cat '"$TMP"'/mounted 2>/dev/null; exit 0; fi
 echo "mount $*" >> '"$TMP"'/mount.log
 # mount-misplaced: the mount lands elsewhere (a path changed during the mount).
 [ "$1" = -t ] && [ -f '"$TMP"'/mount-misplaced ] && { echo "$5 /elsewhere nullfs $4 0 0" >> '"$TMP"'/mounted; exit 0; }
+# mount-src-swapped: the source resolved elsewhere (a link swapped in during the mount).
+[ "$1" = -t ] && [ -f '"$TMP"'/mount-src-swapped ] && { echo "/swapped $6 nullfs $4 0 0" >> '"$TMP"'/mounted; exit 0; }
 [ "$1" = -t ] && echo "$5 $6 nullfs $4 0 0" >> '"$TMP"'/mounted
 exit 0'
 fake realpath 'echo "$1"'
@@ -31,7 +33,7 @@ fake umount 'echo "umount $*" >> '"$TMP"'/mount.log
 d=$(eval echo "\${$#}"); grep -v " $d " '"$TMP"'/mounted > '"$TMP"'/mounted.new 2>/dev/null; mv '"$TMP"'/mounted.new '"$TMP"'/mounted 2>/dev/null; exit 0'
 : > "$RUSTMAD_FSTAB"
 I="sh $INSTALLER/install.sh"
-reset() { /bin/rm -rf "$TMP/mount-misplaced" "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
+reset() { /bin/rm -rf "$TMP/mount-src-swapped" "$TMP/mount-misplaced" "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
 shares_n() { if [ -f "$RUSTMAD_STATE_DIR/shares" ]; then grep -c nullfs "$RUSTMAD_STATE_DIR/shares"; else echo 0; fi; }
 conf() { sed -n "s/^$1 = \"\\(.*\\)\"\$/\\1/p" "$RUSTMAD_CONFIG"; }
 
@@ -262,7 +264,8 @@ reset
 : > "$TMP/jexec.log"
 fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log
 case "$*" in *"pw groupshow"*) exit 1 ;; *"sed -n s/^api_token"*) echo api-secret ;; *"sed -n s/^agent_ops_token"*) echo ops-secret ;; esac'
-RUSTMAD_IMAGE=1 RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core,llm,assistant --provider=local > "$TMP/out" 2>&1
+fake pfctl 'echo "pfctl $*" >> '"$TMP"'/pfctl.log'
+RUSTMAD_PF_ANCHOR="$TMP/pf.anchor" RUSTMAD_IMAGE=1 RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core,llm,assistant --provider=local > "$TMP/out" 2>&1
 check "assistant_install_exit" "$?" "0"
 check "assistant_provisioned" "$(grep -c '^zeroclaw JAIL=rustmad-assistant' "$PROV")" "1"
 aa=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-assistant")
@@ -270,6 +273,8 @@ check "assistant_url_in_core" "$(grep -c "zeroclaw_url = \"http://$aa:42617\"" "
 check "assistant_config_put" "$(grep -c 'rustmad-assistant .*/home/zeroclaw/.zeroclaw/config.toml' "$TMP/jexec.log")" "1"
 check "assistant_hosts" "$(grep -c 'rustmad-assistant sh -c .*rustmad\\.home' "$TMP/jexec.log")" "1"
 check "assistant_core_conf_private_tmp" "$(grep 'rustmad-assistant\|zeroclaw_url' "$TMP/jexec.log" | grep -F 'grep -q "^zeroclaw_url' | grep -c 'umask 077.*mktemp')" "1"
+check "assistant_pf_anchor" "$(cat "$TMP/pf.anchor" 2>/dev/null)" "pass in quick on mock-rustmad-core inet proto tcp to $aa port 42617"
+check "assistant_pf_loaded" "$(grep -c "^pfctl -a rustmad -f $TMP/pf.anchor\$" "$TMP/pfctl.log" 2>/dev/null)" "1"
 check "assistant_started" "$(grep -c 'jexec rustmad-assistant service zeroclaw start' "$TMP/jexec.log")" "1"
 check "assistant_tokens_not_in_argv" "$(grep -c 'api-secret\|ops-secret' "$TMP/jexec.log")" "0"
 check "assistant_tokens_not_printed" "$(grep -c 'api-secret\|ops-secret' "$TMP/out")" "0"
@@ -288,5 +293,14 @@ reset
 : > "$TMP/mount-misplaced"; : > "$TMP/umount-fails"
 RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
 check "models_stray_mount_exit_1" "$?" "1"
+
+# The source changed during the mount: the new entry is found by comparing mount -p before and after.
+reset
+: > "$TMP/mount-src-swapped"
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "models_swapped_exit" "$?" "0"
+check "models_swapped_unmounted" "$(grep -c '^umount .*/rustmad-core/var/db/rustmad/models$' "$TMP/mount.log")" "1"
+check "models_swapped_gone" "$(grep -c '^/swapped ' "$TMP/mounted")" "0"
+check "models_swapped_not_journaled" "$(cat "$RUSTMAD_STATE_DIR/shares" 2>/dev/null | grep -c 'rustmad-llm/models')" "0"
 
 finish

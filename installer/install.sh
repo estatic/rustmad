@@ -172,17 +172,23 @@ share_models() {
         log "models not shared: a link in the path $_src or $_dst"
         return 0
     fi
-    as_root mount -t nullfs -o ro "$_src" "$_dst" || { log "models not shared: mount nullfs failed"; return 0; }
+    # mount -p before the mount, in a file: BSD awk refuses a newline in -v.
+    _before=$(mktemp) || die 1 "models: mktemp failed"
+    as_root mount -p > "$_before"
+    as_root mount -t nullfs -o ro "$_src" "$_dst" || { rm -f "$_before"; log "models not shared: mount nullfs failed"; return 0; }
     if ! as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
-        # Unmount what the kernel shows for this source (not the path we asked for), then
-        # check again: a stray read-only view of the models must not stay anywhere.
-        as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 != d { print $2 }' |
-            while IFS= read -r _m; do as_root umount "$_m" 2>/dev/null; done
-        as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 != d { f = 1 } END { exit f }' ||
-            die 1 "models: a misplaced mount of $_src stays; unmount it by hand (mount -p)"
+        # A path changed during the mount. Unmount every entry this call added (mount -p
+        # before and after: the source or the target may have resolved elsewhere), then
+        # check again: no new mount may stay.
+        _new=$(as_root mount -p | awk 'FILENAME == ARGV[1] { old[$0] = 1; next } !($0 in old) { print $2 }' "$_before" -)
+        printf '%s\n' "$_new" | while IFS= read -r _m; do [ -z "$_m" ] || as_root umount "$_m" 2>/dev/null; done
+        _left=$(as_root mount -p | awk 'FILENAME == ARGV[1] { old[$0] = 1; next } !($0 in old)' "$_before" -)
+        rm -f "$_before"
+        [ -z "$_left" ] || die 1 "models: a misplaced mount stays ($_left); unmount it by hand (mount -p)"
         log "models not shared: the mount does not match $_src -> $_dst (a path changed during the mount)"
         return 0
     fi
+    rm -f "$_before"
     _share_journal "$1" "$2" "$_line"
 }
 
@@ -708,6 +714,13 @@ install_assistant() {
     # through `cat >` keeps the owner and mode of the original.
     _cjx "$CORE_JAIL" sh -c 'grep -q "^zeroclaw_url = " "$1" && exit 0; umask 077; t=$(mktemp "$1.XXXXXX") || exit 1; if printf "%s\n" "$2" > "$t" && cat "$1" >> "$t" && cat "$t" > "$1"; then rm -f "$t"; exit 0; fi; rm -f "$t"; exit 1' _ \
         "$LIVE_CONF" "zeroclaw_url = \"http://$_za:42617\"" || die 1 "assistant: zeroclaw_url not added to the core config"
+    # The gateway has no pairing: pf lets only the core's interface reach it (the image's
+    # pf.conf blocks the port for everyone else). The source address is not trusted.
+    _zif=$(backend_ifname "$_cv") || exit 1
+    _anchor=${RUSTMAD_PF_ANCHOR:-/usr/local/etc/rustmad/pf.anchor}
+    printf 'pass in quick on %s inet proto tcp to %s port 42617\n' "$_zif" "$_za" |
+        as_root tee "$_anchor" >/dev/null || die 1 "assistant: pf anchor not written"
+    as_root pfctl -a rustmad -f "$_anchor" || die 1 "assistant: pf anchor not loaded (pfctl -a rustmad -f $_anchor)"
     _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
     _cjx "$_zj" service zeroclaw start || die 1 "assistant: the service did not start"
     log "assistant: ready (ZeroClaw at http://$_za:42617)."
