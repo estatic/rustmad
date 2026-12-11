@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_llm_embed
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# llama.cpp embed server for rustmad: waits for a .gguf model in
+# /var/db/rustmad-llm/models/embed, then serves it on port 8081.
+
+. /etc/rc.subr
+
+name=rustmad_llm_embed
+rcvar=rustmad_llm_embed_enable
+
+load_rc_config $name
+
+: ${rustmad_llm_embed_enable:="NO"}
+: ${rustmad_llm_embed_user:="llm"}
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -r -P ${pidfile} -t ${name} /bin/sh /usr/local/libexec/rustmad-llm-wait.sh /var/db/rustmad-llm/models/embed 8081 --embedding"
+
+run_rc_command "$1"

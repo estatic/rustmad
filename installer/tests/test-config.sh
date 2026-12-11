@@ -85,5 +85,10 @@ check "ui_lang_flag" "$(UI_YES=1 UI_LANG=de ui_lang)" "de"
 
 export QDRANT_URL=
 check "needs_qdrant_exit_2" "$( (config_write "$TMP/x.toml") >/dev/null 2>&1; echo $?)" "2"
+# llama.cpp: embeddings on base_url, chat on chat_base_url.
+(QDRANT_URL=http://10.0.0.1:6333 CHAT_PROVIDER_URL=http://10.0.0.9:8080 config_write "$TMP/chat.toml")
+check "chat_base_url" "$(sed -n '/^\[provider\]/,/^\[/p' "$TMP/chat.toml" | grep -c '^chat_base_url = "http://10.0.0.9:8080"$')" "1"
+check "no_chat_base_url_by_default" "$(grep -c '^chat_base_url' "$f")" "0"
+
 finish
 

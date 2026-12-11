@@ -365,7 +365,7 @@ do_install() {
             maps "offline maps (needs an MQTT broker)" off \
             mesh "mesh BBS: answers over Meshtastic" off \
             mqtt "MQTT broker for components (when you have none)" off \
-            llm "local LLM (ollama)" off)
+            llm "local LLM (ollama, or llama.cpp in the OS image)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
     [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "no service selected"
@@ -425,7 +425,8 @@ do_install() {
         _addr=$(addr_of "$ENV_NAME") || exit 1
         eval "ADDR_$_s=\$_addr; ENV_$_s=\$ENV_NAME; NEW_$_s=\$_new"
         case $_s in
-            qdrant | llm | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
+            qdrant | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
+            llm) [ "$_new" = 1 ] && provision llm LLM_ENGINE="${RUSTMAD_LLM_ENGINE:-ollama}" ;;
             mqtt)
                 [ "$_new" = 1 ] && provision mqtt
                 # The components use this broker; mqtt_setup adds the rustmad account in it.
@@ -477,7 +478,13 @@ install_core() {
     _wv=$(find_existing sausagewiki) || exit 1
     [ -n "$_wv" ] && { _wa=$(addr_of "$_wv") || exit 1; WIKI_URL=http://$_wa:8080; }
     if [ "$opt_provider" = local ]; then
-        PROVIDER_URL=http://${ADDR_llm:?}:11434
+        if [ "${RUSTMAD_LLM_ENGINE:-ollama}" = llamacpp ]; then
+            # llama.cpp: embeddings on 8081, chat on 8080 (two servers, one model each).
+            PROVIDER_URL=http://${ADDR_llm:?}:8081
+            CHAT_PROVIDER_URL=http://$ADDR_llm:8080
+        else
+            PROVIDER_URL=http://${ADDR_llm:?}:11434
+        fi
     else
         PROVIDER_URL=$opt_provider_url
     fi

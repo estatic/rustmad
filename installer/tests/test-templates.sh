@@ -211,4 +211,14 @@ for l in "listener 1883 0.0.0.0" "allow_anonymous false" "password_file /usr/loc
 done
 check "mqtt_started" "$(in_order 'jexec J sysrc mosquitto_enable=YES' 'jexec J service mosquitto start')" "yes"
 
+# llama.cpp: two servers (chat 8080, embeddings 8081) that wait for a model; no download.
+run llm LLM_ENGINE=llamacpp
+check "llamacpp_pkg" "$(grep -c 'pkg -j J install -y llama-cpp' "$CALLS")" "1"
+check "llamacpp_no_ollama" "$(grep -c 'ollama' "$CALLS")" "0"
+check "llamacpp_models_dirs" "$(grep -c 'install -d -o llm -m 750 /var/db/rustmad-llm/models/chat /var/db/rustmad-llm/models/embed' "$CALLS")" "1"
+check "llamacpp_wait_script" "$(put_of /usr/local/libexec/rustmad-llm-wait.sh)" "$(cat "$REPO/deploy/llm/freebsd/llm-wait.sh")"
+check "llamacpp_chat_rc" "$(put_of /usr/local/etc/rc.d/rustmad_llm_chat | grep -c 'rustmad-llm-wait.sh /var/db/rustmad-llm/models/chat 8080')" "1"
+check "llamacpp_embed_rc" "$(put_of /usr/local/etc/rc.d/rustmad_llm_embed | grep -c 'rustmad-llm-wait.sh /var/db/rustmad-llm/models/embed 8081 --embedding')" "1"
+check "llamacpp_started" "$(in_order 'jexec J service rustmad_llm_chat start' 'jexec J service rustmad_llm_embed start')" "yes"
+
 finish

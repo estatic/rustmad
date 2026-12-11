@@ -12,7 +12,7 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
 for s in qdrant llm mqtt kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
-    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n[ -z "${FETCH_TOML:-}" ] || cp "$FETCH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" "$TMP/fetch.toml.seen" \
+    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-} ENGINE=${LLM_ENGINE:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n[ -z "${FETCH_TOML:-}" ] || cp "$FETCH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" "$TMP/fetch.toml.seen" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
 done
 fake pkg 'exit 1'
@@ -171,8 +171,8 @@ case "$*" in *"pw groupshow"*) exit 1 ;; esac'
 MQTT_PASSWORD=mq-secret $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
 check "maps_install_exit" "$?" "0"
 check "maps_create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-fetch rustmad-maps "
-check "fetch_uid" "$(grep -c '^rustmad-fetch .*UID=8090$' "$PROV")" "1"
-check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090$' "$PROV")" "1"
+check "fetch_uid" "$(grep -c '^rustmad-fetch .*UID=8090 ENGINE=$' "$PROV")" "1"
+check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090 ENGINE=$' "$PROV")" "1"
 check "fetch_started" "$(grep -c 'service rustmad_fetch start' "$TMP/jexec.log")" "1"
 check "fetch_registered" "$(grep -c 'rustmad-fetch' "$TMP/out")" "1"
 check "rw_share_journal" "$(grep -c 'rustmad-maps rustmad-fetch .*/var/db/rustmad-maps/pbf .*/var/db/rustmad-fetch/data/maps/pbf nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
@@ -241,5 +241,14 @@ check "bundled_mqtt_core_host" "$(sed -n '/^\[mqtt\]/,/^\[/p' "$RUSTMAD_CONFIG" 
 check "bundled_mqtt_maps_host" "$(grep -c "^host = \"$mq\"\$" "$TMP/maps-seen.toml")" "1"
 check "bundled_mqtt_account" "$(grep -c 'jexec rustmad-mqtt service mosquitto reload' "$TMP/jexec.log")" "1"
 check "bundled_mqtt_password_not_printed" "$(grep -c "$(sed -n 's/^password = "\(.*\)"$/\1/p' "$RUSTMAD_CONFIG" | head -1)" "$TMP/out")" "0"
+
+# OS image: the local LLM is llama.cpp (embeddings 8081, chat 8080).
+reset
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "llamacpp_install_exit" "$?" "0"
+check "llamacpp_engine_passed" "$(grep -c '^llm JAIL=.*ENGINE=llamacpp' "$PROV")" "1"
+la=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-llm")
+check "llamacpp_embed_url" "$(sed -n '/^\[provider\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c "^base_url = \"http://$la:8081\"\$")" "1"
+check "llamacpp_chat_url" "$(grep -c "^chat_base_url = \"http://$la:8080\"\$" "$RUSTMAD_CONFIG")" "1"
 
 finish
