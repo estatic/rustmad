@@ -1,0 +1,4 @@
+#!/bin/sh
+# rustmad installer iso: write the rustmad image to a disk instead of bsdinstall.
+# Leaving it (Ctrl-C) gives a shell on the live system.
+/bin/sh /usr/local/bin/rustmad-write-disk.sh || /bin/sh
