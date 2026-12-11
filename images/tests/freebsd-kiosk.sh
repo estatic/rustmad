@@ -12,7 +12,10 @@ fake cage 'echo "cage $*" >> '"$T"'/calls'
 fake curl 'echo "curl $*" >> '"$T"'/calls; [ -f '"$T"'/up ]'
 fake jexec 'echo "jexec $*" >> '"$T"'/calls; printf -- "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"'
 # openssl x509 -noout -ext ...: the fields of the jail certificate ($T/ca-true: a CA).
-fake openssl 'if [ -f '"$T"'/ca-true ]; then printf "X509v3 Basic Constraints: critical\n    CA:TRUE\nX509v3 Subject Alternative Name:\n    DNS:rustmad.home\n"; else printf "X509v3 Basic Constraints: critical\n    CA:FALSE\nX509v3 Subject Alternative Name:\n    DNS:rustmad.home, DNS:kiwix.home, DNS:wiki.home\n"; fi'
+fake openssl 'case "$*" in *-purpose*) if [ -f '"$T"'/ca-true ] || [ -f '"$T"'/purpose-ca ]; then echo "SSL server CA : Yes"; else echo "SSL server : Yes"; echo "SSL server CA : No"; fi; exit 0 ;; esac
+if [ -f '"$T"'/ca-true ]; then printf "X509v3 Basic Constraints: critical\n    CA:TRUE\nX509v3 Subject Alternative Name:\n    DNS:rustmad.home\n";
+elif [ -f '"$T"'/ip-san ]; then printf "X509v3 Basic Constraints: critical\n    CA:FALSE\nX509v3 Subject Alternative Name:\n    DNS:rustmad.home, IP Address:1.2.3.4\n";
+else printf "X509v3 Basic Constraints: critical\n    CA:FALSE\nX509v3 Subject Alternative Name:\n    DNS:rustmad.home, DNS:kiwix.home, DNS:wiki.home\n"; fi'
 fake service 'echo "service $*" >> '"$T"'/calls'
 fake pw 'echo "pw $*" >> '"$T"'/calls'
 run() {
@@ -52,4 +55,14 @@ run
 check "ca_refused_not_pinned" "$([ -f "$T/kiosk/home.crt" ] && echo yes || echo no)" "no"
 check "ca_refused_policy_empty" "$(grep -c '"Install": \[\]' "$T/ff/policies.json")" "1"
 check "ca_refused_said" "$(grep -c 'not a server certificate' "$T/out")" "1"
+# A name that is not a .home DNS name (here an IP address): refused, not skipped.
+rm -rf "$T/kiosk" "$T/ff" "$T/ca-true"; : > "$T/ip-san"
+run
+check "ip_san_refused" "$([ -f "$T/kiosk/home.crt" ] && echo yes || echo no)" "no"
+rm -f "$T/ip-san"
+# The text says CA:FALSE but openssl's own purpose check calls it a CA: refused.
+rm -rf "$T/kiosk" "$T/ff"; : > "$T/purpose-ca"
+run
+check "purpose_ca_refused" "$([ -f "$T/kiosk/home.crt" ] && echo yes || echo no)" "no"
+rm -f "$T/purpose-ca"
 exit "$fail"
