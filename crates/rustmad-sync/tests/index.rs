@@ -109,3 +109,50 @@ async fn peer_index_routes_need_signature() {
         .unwrap();
     assert_eq!(r.status(), 401);
 }
+
+/// A peer that lists one series and then streams one endless line for it.
+async fn endless_peer() -> Conn {
+    use axum::routing::get;
+    let app = axum::Router::new()
+        .route(
+            "/sync/index/info",
+            get(|| async { axum::Json(serde_json::json!({"embed_model": "e", "embed_dim": 4, "collections": ["library"]})) }),
+        )
+        .route(
+            "/sync/index/series",
+            get(|| async { axum::Json(serde_json::json!({"series": ["big"]})) }),
+        )
+        .route(
+            "/sync/index/points",
+            get(|| async {
+                axum::body::Body::from_stream(futures_util::stream::repeat_with(|| {
+                    Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![b'x'; 256 * 1024]))
+                }))
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    Conn {
+        client: reqwest::Client::new(),
+        base: format!("http://{a}"),
+        key: KEY,
+        from: Role::Joiner,
+        offset: 0,
+    }
+}
+
+#[tokio::test]
+async fn an_endless_line_stops_the_series() {
+    let peer = endless_peer().await;
+    let (core, ld) = local("e", vec![]).await;
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        index::sync(&peer, &core, &[]),
+    )
+    .await
+    .expect("must stop at the line limit");
+    let e = r.unwrap_err();
+    assert!(e.contains("too long"), "{e}");
+    assert_eq!(ld.lock().unwrap().posted, 0);
+}

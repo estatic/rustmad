@@ -11,6 +11,10 @@ use std::collections::BTreeSet;
 
 /// Points per import request.
 pub const BATCH: usize = 256;
+/// Bytes per import request (the core takes at most 64 MiB).
+pub const BATCH_BYTES: usize = 16 << 20;
+/// The longest point line a peer may send.
+pub const MAX_LINE: usize = 16 << 20;
 
 /// The own core, reached with `sync_ops_token`.
 #[derive(Clone)]
@@ -160,7 +164,7 @@ impl Import<'_> {
         self.buf.extend_from_slice(l);
         self.buf.push(b'\n');
         self.lines += 1;
-        if self.lines >= BATCH {
+        if self.lines >= BATCH || self.buf.len() >= BATCH_BYTES {
             self.flush(rep).await?;
         }
         Ok(())
@@ -191,10 +195,20 @@ async fn copy_series(
     let mut pending: Vec<u8> = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("peer: {e}"))?;
-        pending.extend_from_slice(&chunk);
-        while let Some(i) = pending.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = pending.drain(..=i).collect();
-            imp.line(&line[..line.len() - 1], rep).await?;
+        // Only the new bytes are searched for line ends.
+        let mut rest: &[u8] = &chunk;
+        while let Some(i) = rest.iter().position(|b| *b == b'\n') {
+            pending.extend_from_slice(&rest[..i]);
+            if pending.len() > MAX_LINE {
+                return Err(format!("peer: a point line in series {series} is too long"));
+            }
+            let line = std::mem::take(&mut pending);
+            imp.line(&line, rep).await?;
+            rest = &rest[i + 1..];
+        }
+        pending.extend_from_slice(rest);
+        if pending.len() > MAX_LINE {
+            return Err(format!("peer: a point line in series {series} is too long"));
         }
     }
     imp.line(&pending, rep).await?;
