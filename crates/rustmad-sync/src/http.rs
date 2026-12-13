@@ -118,12 +118,25 @@ async fn sync_ping(State(s): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({"ok": true, "name": s.cfg.node_name}))
 }
 
-fn kind_dir(s: &AppState, kind: &str) -> Option<std::path::PathBuf> {
-    s.cfg
-        .kinds
-        .iter()
-        .find(|k| k.kind == kind)
-        .map(|k| k.dir.clone())
+fn kind_cfg(s: &AppState, kind: &str) -> Option<crate::config::KindCfg> {
+    s.cfg.kinds.iter().find(|k| k.kind == kind).cloned()
+}
+
+/// The items of a kind: its folder, and for models also an Ollama store (folder wins).
+fn list_kind(
+    k: &crate::config::KindCfg,
+    cache: &std::path::Path,
+) -> std::io::Result<Vec<crate::manifest::Item>> {
+    let mut items = crate::manifest::scan(&k.kind, &k.dir, cache)?;
+    if let (Some(od), "models") = (&k.ollama_dir, k.kind.as_str()) {
+        for it in crate::ollama::items(od, &k.chat_models, &k.embed_models)? {
+            if !items.iter().any(|i| i.id == it.id) {
+                items.push(it);
+            }
+        }
+        items.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    Ok(items)
 }
 
 #[derive(Deserialize)]
@@ -143,21 +156,18 @@ async fn sync_manifest(
     if !crate::manifest::valid_kind(&q.kind) {
         return err(StatusCode::BAD_REQUEST, "kind");
     }
-    let Some(dir) = kind_dir(&s, &q.kind) else {
+    let Some(k) = kind_cfg(&s, &q.kind) else {
         return err(StatusCode::NOT_FOUND, "kind");
     };
     let cache = s.cfg.data_dir.join(format!("hash-cache-{}.json", q.kind));
-    let kind = q.kind.clone();
-    let items =
-        match tokio::task::spawn_blocking(move || crate::manifest::scan(&kind, &dir, &cache)).await
-        {
-            Ok(Ok(i)) => i,
-            Ok(Err(e)) => {
-                eprintln!("rustmad-sync: scan {}: {e}", q.kind);
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "scan");
-            }
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "scan"),
-        };
+    let items = match tokio::task::spawn_blocking(move || list_kind(&k, &cache)).await {
+        Ok(Ok(i)) => i,
+        Ok(Err(e)) => {
+            eprintln!("rustmad-sync: scan {}: {e}", q.kind);
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "scan");
+        }
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "scan"),
+    };
     let limit = q.limit.unwrap_or(1000).clamp(1, 1000);
     let rest: Vec<_> = items
         .into_iter()
@@ -186,13 +196,19 @@ async fn sync_item(
     axum::extract::Query(q): axum::extract::Query<ItemQ>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let Some(dir) = kind_dir(&s, &kind) else {
+    let Some(k) = kind_cfg(&s, &kind) else {
         return err(StatusCode::NOT_FOUND, "kind");
     };
     let Some(rel) = crate::manifest::valid_id(&kind, &q.id) else {
         return err(StatusCode::BAD_REQUEST, "id");
     };
-    let Some(path) = crate::manifest::resolve(&dir, &rel) else {
+    let from_ollama = || {
+        k.ollama_dir
+            .as_deref()
+            .filter(|_| kind == "models")
+            .and_then(|od| crate::ollama::resolve(od, &k.chat_models, &k.embed_models, &q.id))
+    };
+    let Some(path) = crate::manifest::resolve(&k.dir, &rel).or_else(from_ollama) else {
         return err(StatusCode::NOT_FOUND, "id");
     };
     let Ok(mut f) = tokio::fs::File::open(&path).await else {

@@ -6,6 +6,7 @@ pub mod cli;
 pub mod config;
 pub mod http;
 pub mod manifest;
+pub mod ollama;
 pub mod pair;
 pub mod peer;
 pub mod receive;
