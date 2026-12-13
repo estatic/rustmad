@@ -372,3 +372,61 @@ async fn cursor_past_the_last_item_is_refused() {
     let r = rustmad_sync::receive::peer_items(&c, "books").await;
     assert!(r.unwrap_err().contains("bad page"));
 }
+
+/// A peer that answers every manifest request with `body`.
+async fn manifest_answering(body: String) -> rustmad_sync::sign::Conn {
+    let app = axum::Router::new().route(
+        "/sync/manifest",
+        axum::routing::get(move || {
+            let b = body.clone();
+            async move { ([("content-type", "application/json")], b) }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    rustmad_sync::sign::Conn {
+        client: reqwest::Client::new(),
+        base: format!("http://{a}"),
+        key: KEY,
+        from: rustmad_sync::peer::Role::Joiner,
+        offset: 0,
+    }
+}
+
+fn items_json(kind: &str, n: usize) -> Vec<serde_json::Value> {
+    (0..n)
+        .map(|i| serde_json::json!({"kind": kind, "id": format!("b{i:012}"), "size": 1, "sha256": "00"}))
+        .collect()
+}
+
+#[tokio::test]
+async fn page_with_items_of_another_kind_is_refused() {
+    let c = manifest_answering(
+        serde_json::json!({"items": items_json("uploads", 3), "next": null}).to_string(),
+    )
+    .await;
+    let r = rustmad_sync::receive::peer_items(&c, "books").await;
+    assert!(r.unwrap_err().contains("bad page"));
+}
+
+#[tokio::test]
+async fn oversized_last_page_is_refused() {
+    let c = manifest_answering(
+        serde_json::json!({"items": items_json("books", 1001), "next": null}).to_string(),
+    )
+    .await;
+    let r = rustmad_sync::receive::peer_items(&c, "books").await;
+    assert!(r.unwrap_err().contains("bad page"));
+}
+
+#[tokio::test]
+async fn huge_page_body_is_refused() {
+    let c = manifest_answering(format!(
+        "{{\"items\": [], \"next\": null, \"pad\": \"{}\"}}",
+        "x".repeat(8 << 20)
+    ))
+    .await;
+    let r = rustmad_sync::receive::peer_items(&c, "books").await;
+    assert!(r.unwrap_err().contains("too large"));
+}

@@ -45,6 +45,8 @@ fn io_err(e: io::Error) -> ReceiveError {
 
 /// Items asked for per manifest page (the server's maximum).
 pub const PAGE: usize = 1000;
+/// The largest manifest page body (1000 ids of at most 1 KiB, with room).
+pub const MAX_PAGE_BYTES: usize = 4 << 20;
 /// The most items of one kind taken from a peer.
 pub const MAX_ITEMS: usize = 200_000;
 
@@ -77,20 +79,33 @@ pub async fn peer_items(conn: &Conn, kind: &str) -> Result<Vec<Item>, String> {
             items: Vec<Item>,
             next: Option<String>,
         }
-        let p: Page = r.json().await.map_err(|e| format!("peer: {e}"))?;
+        let mut raw: Vec<u8> = Vec::new();
+        let mut body = r.bytes_stream();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| format!("peer: {e}"))?;
+            if raw.len() + chunk.len() > MAX_PAGE_BYTES {
+                return Err(format!("peer: a {kind} list page is too large"));
+            }
+            raw.extend_from_slice(&chunk);
+        }
+        let p: Page = serde_json::from_slice(&raw).map_err(|e| format!("peer: {e}"))?;
+        let bad = || format!("peer: a bad page in the {kind} list");
+        if p.items.len() > PAGE || p.items.iter().any(|i| i.kind != kind) {
+            return Err(bad());
+        }
+        if out.len() + p.items.len() > MAX_ITEMS {
+            return Err(format!("peer: too many {kind} items (over {MAX_ITEMS})"));
+        }
         let Some(next) = p.next else {
-            out.extend(p.items.into_iter().filter(|i| i.kind == kind));
+            out.extend(p.items);
             return Ok(out);
         };
         let last = p.items.last().map(|i| i.id.as_str());
         let grows = after.as_deref().is_none_or(|a| next.as_str() > a);
         if p.items.len() != PAGE || last != Some(next.as_str()) || !grows {
-            return Err(format!("peer: a bad page in the {kind} list"));
+            return Err(bad());
         }
-        out.extend(p.items.into_iter().filter(|i| i.kind == kind));
-        if out.len() > MAX_ITEMS {
-            return Err(format!("peer: too many {kind} items (over {MAX_ITEMS})"));
-        }
+        out.extend(p.items);
         after = Some(next);
     }
 }
