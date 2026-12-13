@@ -43,6 +43,44 @@ fn io_err(e: io::Error) -> ReceiveError {
     }
 }
 
+/// Every item of a kind on the peer (`/sync/manifest`, page by page).
+pub async fn peer_items(conn: &Conn, kind: &str) -> Result<Vec<Item>, String> {
+    let mut out: Vec<Item> = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let mut path = format!(
+            "/sync/manifest?kind={}",
+            utf8_percent_encode(kind, NON_ALPHANUMERIC)
+        );
+        if let Some(a) = &after {
+            path.push_str(&format!(
+                "&after={}",
+                utf8_percent_encode(a, NON_ALPHANUMERIC)
+            ));
+        }
+        let r = conn
+            .req(reqwest::Method::GET, &path, b"")
+            .send()
+            .await
+            .map_err(|e| format!("peer: {e}"))?;
+        if !r.status().is_success() {
+            return Err(format!("peer: HTTP {} for the {kind} list", r.status()));
+        }
+        #[derive(serde::Deserialize)]
+        struct Page {
+            items: Vec<Item>,
+            next: Option<String>,
+        }
+        let p: Page = r.json().await.map_err(|e| format!("peer: {e}"))?;
+        out.extend(p.items.into_iter().filter(|i| i.kind == kind));
+        match p.next {
+            // The id must grow, or a bad peer could loop us.
+            Some(n) if after.as_deref().is_none_or(|a| n.as_str() > a) => after = Some(n),
+            _ => return Ok(out),
+        }
+    }
+}
+
 pub fn item_path(kind: &str, id: &str) -> String {
     format!(
         "/sync/item/{kind}?id={}",

@@ -7,6 +7,7 @@ pub mod config;
 pub mod http;
 pub mod index;
 pub mod manifest;
+pub mod maps;
 pub mod ollama;
 pub mod pair;
 pub mod peer;

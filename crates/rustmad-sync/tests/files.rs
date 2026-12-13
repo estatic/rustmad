@@ -72,7 +72,7 @@ fn scan_refuses_symlink_escape() {
         items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
         ["a.zim"]
     );
-    let items = manifest::scan("maps", &lib, &d.path().join("c.json")).unwrap();
+    let items = manifest::scan("misc", &lib, &d.path().join("c.json")).unwrap();
     assert_eq!(
         items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
         ["a.zim"]

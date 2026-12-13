@@ -28,6 +28,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/sync/index/info", get(index_info))
         .route("/sync/index/series", get(index_series))
         .route("/sync/index/points", get(index_points))
+        .route("/sync/maps/regions", get(maps_regions))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::sign::require_peer,
@@ -330,4 +331,19 @@ async fn index_points(
         enc(series)
     );
     core_proxy(&s, &path).await
+}
+
+/// The own map regions for the peer (`/api/sync/regions` with `maps_token`).
+async fn maps_regions(State(s): State<Arc<AppState>>) -> Response {
+    if s.cfg.maps_url.is_empty() {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "no maps");
+    }
+    let m = crate::maps::Maps::new(s.http.clone(), &s.cfg.maps_url, &s.cfg.maps_token);
+    match m.regions().await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => {
+            eprintln!("rustmad-sync: {e}");
+            err(StatusCode::BAD_GATEWAY, "maps")
+        }
+    }
 }

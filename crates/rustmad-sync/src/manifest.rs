@@ -41,6 +41,16 @@ fn kind_accepts(kind: &str, parts: &[&str]) -> bool {
         "models" => {
             parts.len() == 2 && matches!(parts[0], "chat" | "embed") && ext_is(name, "gguf")
         }
+        // Region files of the maps component; its graph and sea data are built here.
+        "maps" => {
+            parts == ["catalog.json"]
+                || parts.len() == 2
+                    && match parts[0] {
+                        "tiles" => name.ends_with(".pmtiles"),
+                        "pbf" => name.ends_with(".osm.pbf"),
+                        _ => false,
+                    }
+        }
         _ => true,
     }
 }
