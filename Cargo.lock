@@ -3468,6 +3468,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustmad-sync"
+version = "0.1.0"
+dependencies = [
+ "axum 0.8.9",
+ "reqwest",
+ "rustmad-component",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"

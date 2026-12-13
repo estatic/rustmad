@@ -1,0 +1,23 @@
+[package]
+name = "rustmad-sync"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "rustmad sync component: copy a node to a new machine and keep the two in step"
+
+[dependencies]
+rustmad-component = { path = "../rustmad-component" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "fs", "time", "signal", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
