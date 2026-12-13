@@ -50,7 +50,7 @@ fn lowercase_and_spaces_are_accepted() {
     let c = Codes::default();
     let t = Instant::now();
     let code = c.issue(t);
-    let typed = format!(" {} {} ", &code[..4].to_lowercase(), &code[4..]);
+    let typed = format!(" {} {} ", code[..4].to_lowercase(), &code[4..]);
     assert_eq!(c.redeem(&typed, t), Ok(()));
 }
 
