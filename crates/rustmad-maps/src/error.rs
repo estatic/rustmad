@@ -14,6 +14,8 @@ pub enum MapsError {
     Http(String),
     #[error("a job is running")]
     Busy,
+    #[error("conflict: {0}")]
+    Conflict(String),
     #[error("extract: {0}")]
     Extract(String),
     #[error("not enough disk space: need {need} bytes, free {free} bytes")]
@@ -30,7 +32,7 @@ impl IntoResponse for MapsError {
     fn into_response(self) -> Response {
         let code = match self {
             MapsError::Invalid(_) => StatusCode::BAD_REQUEST,
-            MapsError::Busy => StatusCode::CONFLICT,
+            MapsError::Busy | MapsError::Conflict(_) => StatusCode::CONFLICT,
             MapsError::NoSpace { .. } => StatusCode::INSUFFICIENT_STORAGE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };

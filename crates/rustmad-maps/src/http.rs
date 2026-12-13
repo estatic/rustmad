@@ -20,6 +20,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(|| async { Json(serde_json::json!({ "ok": true })) }),
         )
         .route("/api/state", get(api_state))
+        .route("/api/sync/regions", get(api_sync_regions))
+        .route("/api/sync/adopt", post(api_sync_adopt))
         .route("/api/catalog", get(api_catalog))
         .route("/api/catalog/refresh", post(api_refresh))
         .route("/api/selection", get(api_selection).put(api_select))
@@ -448,4 +450,17 @@ fn content_type(path: &str) -> &'static str {
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
+}
+
+async fn api_sync_regions(State(s): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(s.sync_regions())
+}
+
+async fn api_sync_adopt(
+    State(s): State<Arc<AppState>>,
+    body: Result<Json<crate::SyncAdopt>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, MapsError> {
+    let Json(req) = body.map_err(|e| MapsError::Invalid(e.body_text()))?;
+    s.sync_adopt(&req)?;
+    Ok(Json(serde_json::json!({"ok": true})))
 }
