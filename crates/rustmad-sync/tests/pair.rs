@@ -188,8 +188,62 @@ async fn pinned_client_refuses_other_cert() {
     assert!(c.get(&url).send().await.is_err());
 }
 
+/// The test nodes speak plain HTTP: the debug-only test switch allows it.
 fn bin() -> std::process::Command {
-    std::process::Command::new(env!("CARGO_BIN_EXE_rustmad-sync"))
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_rustmad-sync"));
+    c.env("RUSTMAD_SYNC_TEST_HTTP", "1");
+    c
+}
+
+fn bin_strict() -> std::process::Command {
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_rustmad-sync"));
+    c.env_remove("RUSTMAD_SYNC_TEST_HTTP");
+    c
+}
+
+#[tokio::test]
+async fn plain_http_is_refused_and_nothing_is_sent() {
+    let n = serve("home").await;
+    let code = new_code(&n.base).await;
+    let of = n.dir.path().join("p.json");
+    let (base, of2, code2) = (n.base.clone(), of.clone(), code.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        bin_strict()
+            .args(["pair", &base, &code2, "--out"])
+            .arg(&of2)
+            .args(["--name", "laptop", "--self-url", "https://10.0.0.7"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!of.exists());
+    // The code was not sent: it still works.
+    assert!(rustmad_sync::peer::load(&n.state.cfg.peer_file).is_none());
+    let r = reqwest::Client::new()
+        .post(format!("{}/sync/pair", n.base))
+        .json(&serde_json::json!({"code": code, "name": "x", "url": "https://10.0.0.9"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let base = n.base.clone();
+    let out =
+        tokio::task::spawn_blocking(move || bin_strict().args(["check", &base]).output().unwrap())
+            .await
+            .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn target_url_schemes() {
+    use rustmad_sync::cli::target_url;
+    assert_eq!(target_url("10.0.0.5", false), Ok("https://10.0.0.5".into()));
+    assert_eq!(target_url("https://h/", false), Ok("https://h".into()));
+    assert!(target_url("http://h", false).is_err());
+    assert!(target_url("ftp://h", true).is_err());
+    assert_eq!(target_url("http://h", true), Ok("http://h".into()));
 }
 
 /// A plain HTTP server with one JSON answer on every path.

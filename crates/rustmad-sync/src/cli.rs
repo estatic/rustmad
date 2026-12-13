@@ -12,14 +12,24 @@ pub const EXIT_WRONG_CODE: i32 = 5;
 pub const EXIT_CODE_GONE: i32 = 6;
 pub const EXIT_PAIRED: i32 = 7;
 
-/// `10.0.0.5` → `https://10.0.0.5`; a full URL stays.
-pub fn target_url(t: &str) -> String {
+pub const EXIT_USAGE: i32 = 2;
+
+/// `10.0.0.5` → `https://10.0.0.5`. Only `https` is accepted: the pair code and the key
+/// travel in this connection. `allow_http` is the test switch ([`allow_http`]).
+pub fn target_url(t: &str, allow_http: bool) -> Result<String, String> {
     let t = t.trim().trim_end_matches('/');
-    if t.contains("://") {
-        t.to_string()
-    } else {
-        format!("https://{t}")
+    match t.split_once("://") {
+        None => Ok(format!("https://{t}")),
+        Some(("https", _)) => Ok(t.to_string()),
+        Some(("http", _)) if allow_http => Ok(t.to_string()),
+        Some((scheme, _)) => Err(format!("{t}: only https is allowed, not {scheme}")),
     }
+}
+
+/// Plain HTTP for the tests only: a debug build with `RUSTMAD_SYNC_TEST_HTTP=1`.
+/// A release build never allows it.
+pub fn allow_http() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("RUSTMAD_SYNC_TEST_HTTP").is_some_and(|v| v == "1")
 }
 
 /// The discovery answer of `url`, or the exit code that tells why not.
@@ -41,7 +51,13 @@ pub async fn probe(c: &reqwest::Client, url: &str, timeout: Duration) -> Result<
 }
 
 pub async fn check(target: &str) -> i32 {
-    let url = target_url(target);
+    let url = match target_url(target, allow_http()) {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("{e}");
+            return EXIT_USAGE;
+        }
+    };
     let (c, _) = crate::tls::client(None);
     match probe(&c, &url, Duration::from_secs(3)).await {
         Ok(mut v) => {
@@ -70,7 +86,13 @@ pub struct PairArgs {
 }
 
 pub async fn pair(a: PairArgs) -> i32 {
-    let url = target_url(&a.target);
+    let url = match target_url(&a.target, allow_http()) {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("{e}");
+            return EXIT_USAGE;
+        }
+    };
     let (c, seen) = crate::tls::client(None);
     let r = c
         .post(format!("{url}/sync/pair"))
@@ -114,11 +136,17 @@ pub async fn pair(a: PairArgs) -> i32 {
         eprintln!("pair: a bad answer");
         return 1;
     };
+    let cert = *seen.lock().unwrap();
+    // Over https a certificate was seen; without it there is nothing to pin.
+    if cert.is_none() && !url.starts_with("http://") {
+        eprintln!("pair: no certificate to pin");
+        return 1;
+    }
     let p = Peer {
         name: name.to_string(),
         url,
         key,
-        cert_sha256: *seen.lock().unwrap(),
+        cert_sha256: cert,
         paired_at: peer::now_secs(),
     };
     if let Err(e) = peer::save(&a.out, &p) {
