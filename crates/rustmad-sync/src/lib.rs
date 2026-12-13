@@ -2,8 +2,12 @@
 //! (two-way, append only). Peers talk over HTTPS through the proxy; see
 //! `docs/superpowers/specs/2026-12-12-node-sync-design.md`.
 
+pub mod cli;
 pub mod config;
 pub mod http;
+pub mod pair;
+pub mod peer;
+pub mod tls;
 
 use std::sync::Arc;
 
@@ -13,10 +17,36 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct AppState {
     pub cfg: Arc<config::Config>,
+    pub codes: pair::Codes,
+    /// Serializes changes of the peer file.
+    pub peer_lock: tokio::sync::Mutex<()>,
 }
 
 impl AppState {
     pub fn new(cfg: config::Config) -> Self {
-        Self { cfg: Arc::new(cfg) }
+        Self {
+            cfg: Arc::new(cfg),
+            codes: pair::Codes::default(),
+            peer_lock: tokio::sync::Mutex::new(()),
+        }
     }
+}
+
+/// Compare in constant time (lengths are not secret).
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }

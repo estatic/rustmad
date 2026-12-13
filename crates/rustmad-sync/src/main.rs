@@ -1,19 +1,52 @@
 //! `rustmad-sync serve [config]` — the sync service of rustmad.
 
-use rustmad_sync::{config, http, AppState};
+use rustmad_sync::{cli, config, http, AppState};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() {
-    let mut args = std::env::args_os().skip(1);
-    match args.next().as_deref().and_then(|a| a.to_str()) {
-        Some("serve") => serve(args.next().map(PathBuf::from)).await,
-        _ => {
-            eprintln!("usage: rustmad-sync serve [config]");
-            std::process::exit(2);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let code = match a.as_slice() {
+        ["serve"] => return serve(None).await,
+        ["serve", cfg] => return serve(Some(PathBuf::from(cfg))).await,
+        ["check", target] => cli::check(target).await,
+        ["pair", target, code, rest @ ..] => match pair_args(target, code, rest) {
+            Some(p) => cli::pair(p).await,
+            None => usage(),
+        },
+        _ => usage(),
+    };
+    std::process::exit(code);
+}
+
+fn usage() -> i32 {
+    eprintln!(
+        "usage: rustmad-sync serve [config]\n       rustmad-sync check <ip|url>\n       rustmad-sync pair <ip|url> <code> --out <file> --name <own name> --self-url <own url>"
+    );
+    2
+}
+
+fn pair_args(target: &str, code: &str, rest: &[&str]) -> Option<cli::PairArgs> {
+    let (mut out, mut name, mut self_url) = (None, None, None);
+    let mut it = rest.iter();
+    while let Some(k) = it.next() {
+        let v = it.next()?.to_string();
+        match *k {
+            "--out" => out = Some(PathBuf::from(v)),
+            "--name" => name = Some(v),
+            "--self-url" => self_url = Some(v),
+            _ => return None,
         }
     }
+    Some(cli::PairArgs {
+        target: target.to_string(),
+        code: code.to_string(),
+        out: out?,
+        name: name?,
+        self_url: self_url?,
+    })
 }
 
 async fn serve(path: Option<PathBuf>) {
