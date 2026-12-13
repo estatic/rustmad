@@ -29,6 +29,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/sync/index/series", get(index_series))
         .route("/sync/index/points", get(index_points))
         .route("/sync/maps/regions", get(maps_regions))
+        .route("/sync/wiki/pages", get(wiki_pages))
+        .route("/sync/wiki/page", get(wiki_page).put(wiki_put))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::sign::require_peer,
@@ -346,4 +348,74 @@ async fn maps_regions(State(s): State<Arc<AppState>>) -> Response {
             err(StatusCode::BAD_GATEWAY, "maps")
         }
     }
+}
+
+fn own_wiki(s: &AppState) -> Option<crate::wiki::WikiClient> {
+    (!s.cfg.wiki_url.is_empty())
+        .then(|| crate::wiki::WikiClient::new(s.http.clone(), &s.cfg.wiki_url))
+}
+
+fn wiki_answer<T: serde::Serialize>(r: Result<T, String>) -> Response {
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => {
+            eprintln!("rustmad-sync: {e}");
+            err(StatusCode::BAD_GATEWAY, "wiki")
+        }
+    }
+}
+
+async fn wiki_pages(State(s): State<Arc<AppState>>) -> Response {
+    use crate::wiki::Wiki;
+    let Some(w) = own_wiki(&s) else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "no wiki");
+    };
+    wiki_answer(w.list().await)
+}
+
+#[derive(Deserialize)]
+struct SlugQ {
+    #[serde(default)]
+    slug: String,
+}
+
+async fn wiki_page(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<SlugQ>,
+) -> Response {
+    use crate::wiki::Wiki;
+    if !crate::wiki::valid_slug(&q.slug) {
+        return err(StatusCode::BAD_REQUEST, "slug");
+    }
+    let Some(w) = own_wiki(&s) else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "no wiki");
+    };
+    wiki_answer(w.get(&q.slug).await)
+}
+
+async fn wiki_put(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<SlugQ>,
+    body: axum::body::Bytes,
+) -> Response {
+    use crate::wiki::Wiki;
+    if !crate::wiki::valid_slug(&q.slug) {
+        return err(StatusCode::BAD_REQUEST, "slug");
+    }
+    let Ok(mut p) = serde_json::from_slice::<crate::wiki::Put>(&body) else {
+        return err(StatusCode::BAD_REQUEST, "body");
+    };
+    if p.title.trim().is_empty() || p.title.len() > 1000 {
+        return err(StatusCode::BAD_REQUEST, "title");
+    }
+    p.identity = p
+        .identity
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect();
+    let Some(w) = own_wiki(&s) else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "no wiki");
+    };
+    wiki_answer(w.put(&q.slug, &p).await)
 }

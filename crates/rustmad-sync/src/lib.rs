@@ -8,12 +8,14 @@ pub mod http;
 pub mod index;
 pub mod manifest;
 pub mod maps;
+pub mod merge;
 pub mod ollama;
 pub mod pair;
 pub mod peer;
 pub mod receive;
 pub mod sign;
 pub mod tls;
+pub mod wiki;
 
 use std::sync::Arc;
 

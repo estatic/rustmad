@@ -25,6 +25,8 @@ hmac = "0.12"
 tokio-util = { version = "0.7", features = ["io"] }
 futures-util = "0.3"
 percent-encoding = "2"
+diffy = "0.4"
+serde_urlencoded = "0.7.1"
 
 [dev-dependencies]
 tempfile = "3"
