@@ -9,7 +9,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -30,6 +30,7 @@ pub fn routes() -> Router<AppState> {
                 .post(import)
                 .layer(DefaultBodyLimit::max(MAX_IMPORT)),
         )
+        .route("/ops/sync/adopt", post(adopt))
 }
 
 fn fail(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -266,4 +267,30 @@ async fn import(
         }
     }
     Json(json!({"inserted": inserted, "merged": merged})).into_response()
+}
+
+#[derive(Deserialize)]
+struct AdoptReq {
+    name: String,
+    #[serde(default)]
+    indexed: bool,
+}
+
+/// A received upload gets its files-manifest entry (see `FileStore::adopt`).
+async fn adopt(State(s): State<AppState>, Json(r): Json<AdoptReq>) -> Response {
+    use crate::files::FileError;
+    let Some(files) = s.files() else {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "uploads are not configured",
+        );
+    };
+    match files.adopt(&r.name, r.indexed) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(FileError::NotFound) => fail(StatusCode::NOT_FOUND, "no such file"),
+        Err(e @ (FileError::BadName | FileError::BadType)) => {
+            fail(StatusCode::BAD_REQUEST, e.to_string())
+        }
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }

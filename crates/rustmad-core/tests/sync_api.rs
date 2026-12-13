@@ -35,6 +35,7 @@ fn pt(id: u64, v: [f32; 4], series: &[&str]) -> Point {
 struct Node {
     url: String,
     idx: DiskIndex,
+    lib: std::path::PathBuf,
 }
 
 async fn node(name: &str, model: &str, points: Vec<Point>) -> Node {
@@ -51,7 +52,11 @@ async fn node(name: &str, model: &str, points: Vec<Point>) -> Node {
         ..Default::default()
     };
     let search = SearchService::new(Store::Disk(idx.clone()), Embedder::new(&cfg, model));
+    let lib = d.join("library");
+    std::fs::create_dir_all(&lib).unwrap();
+    let files = rustmad_core::files::FileStore::new(lib.clone(), d.join("files.json"));
     let state = AppState::new(Arc::new(search))
+        .with_files(Arc::new(files))
         .with_ops_token(Some(OPS.into()))
         .with_sync_ops_token(Some(SYNC.into()))
         .with_embed_dim(4);
@@ -61,6 +66,7 @@ async fn node(name: &str, model: &str, points: Vec<Point>) -> Node {
     Node {
         url: format!("http://{a}"),
         idx,
+        lib,
     }
 }
 
@@ -252,4 +258,72 @@ async fn bad_lines_are_refused_whole() {
         .await
         .unwrap()
         .is_empty());
+}
+
+async fn adopt(n: &Node, name: &str, indexed: bool) -> reqwest::Response {
+    c().post(format!("{}/ops/sync/adopt", n.url))
+        .bearer_auth(SYNC)
+        .json(&json!({"name": name, "indexed": indexed}))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn files(n: &Node) -> Value {
+    c().get(format!("{}/ops/files", n.url))
+        .bearer_auth(OPS)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn adopt_adds_manifest_entry_without_indexing() {
+    let n = node("adopt", "e", vec![]).await;
+    std::fs::write(n.lib.join("notes.pdf"), b"%PDF").unwrap();
+    std::fs::write(n.lib.join("talk.mp3"), b"ID3").unwrap();
+    assert_eq!(adopt(&n, "notes.pdf", true).await.status(), 200);
+    assert_eq!(adopt(&n, "talk.mp3", false).await.status(), 200);
+    let v = files(&n).await;
+    let f = |name: &str| {
+        v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(f("notes.pdf")["state"], "indexed");
+    assert_eq!(f("notes.pdf")["size"], 4);
+    assert_eq!(f("talk.mp3")["state"], "new");
+    // Adopting again keeps the entry as it is.
+    assert_eq!(adopt(&n, "talk.mp3", true).await.status(), 200);
+    assert_eq!(f_state(&files(&n).await, "talk.mp3"), "new");
+}
+
+fn f_state(v: &Value, name: &str) -> String {
+    v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == name)
+        .unwrap()["state"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn adopt_refuses_missing_and_bad_names() {
+    let n = node("adopt-bad", "e", vec![]).await;
+    assert_eq!(adopt(&n, "absent.pdf", true).await.status(), 404);
+    assert_eq!(adopt(&n, "../x.pdf", true).await.status(), 400);
+    std::fs::create_dir_all(n.lib.join("sub")).unwrap();
+    assert_eq!(adopt(&n, "sub", true).await.status(), 400);
+    std::os::unix::fs::symlink("/etc/hostname", n.lib.join("l.pdf")).unwrap();
+    assert_eq!(adopt(&n, "l.pdf", true).await.status(), 400);
 }

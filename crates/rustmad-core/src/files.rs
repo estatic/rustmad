@@ -337,6 +337,47 @@ impl FileStore {
         })
     }
 
+    /// Node sync: a file that another node copied into the folder gets its entry.
+    /// `indexed` — its points came too (no indexing); else `new` (the queue indexes it).
+    /// An entry that exists stays as it is. Only a regular file (not a symlink).
+    pub fn adopt(&self, name: &str, indexed: bool) -> Result<(), FileError> {
+        if !is_upload_name(name) {
+            return Err(FileError::BadName);
+        }
+        let kind = FileKind::from_name(name).ok_or(FileError::BadType)?;
+        let meta = match std::fs::symlink_metadata(self.dir.join(name)) {
+            Ok(m) => m,
+            Err(_) => return Err(FileError::NotFound),
+        };
+        if !meta.file_type().is_file() {
+            return Err(FileError::BadName);
+        }
+        let _g = self.guard();
+        let mut m = self.load()?;
+        if m.files.iter().any(|f| f.name == name) {
+            return Ok(());
+        }
+        m.files.push(FileEntry {
+            name: name.to_string(),
+            kind,
+            size: meta.len(),
+            uploaded: crate::curate::now_rfc3339(),
+            state: if indexed {
+                FileState::Indexed
+            } else {
+                FileState::New
+            },
+            job: None,
+            error: None,
+            resume: None,
+            resume_uuid: None,
+            resume_failed: None,
+            interrupted: false,
+            force_index: false,
+        });
+        self.save(&m)
+    }
+
     fn update(&self, name: &str, change: impl FnOnce(&mut FileEntry)) -> Result<(), FileError> {
         let entry = self.get(name).ok_or(FileError::NotFound)?;
         let _g = self.guard();
