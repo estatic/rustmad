@@ -87,6 +87,7 @@ async fn pair_stores_peer_mode_600() {
     assert_eq!(p.url, "https://10.0.0.7");
     assert_eq!(p.key_hex(), key);
     assert_eq!(p.cert_sha256, None);
+    assert_eq!(p.role, rustmad_sync::peer::Role::Issuer);
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(&n.state.cfg.peer_file)
         .unwrap()
@@ -307,6 +308,8 @@ async fn cli_pair_writes_peer_file() {
     assert_eq!(mine.name, "home");
     assert_eq!(mine.url, n.base);
     assert_eq!(mine.key_hex(), theirs.key_hex());
+    assert_eq!(mine.role, rustmad_sync::peer::Role::Joiner);
+    assert_eq!(theirs.role, rustmad_sync::peer::Role::Issuer);
     // A wrong code (a fresh node): exit 5, no file.
     let n = serve("home2").await;
     let _ = new_code(&n.base).await;
@@ -324,4 +327,29 @@ async fn cli_pair_writes_peer_file() {
     .unwrap();
     assert_eq!(out.status.code(), Some(5));
     assert!(!of.exists());
+}
+
+#[tokio::test]
+async fn pair_refuses_a_node_with_the_same_name() {
+    let n = serve("rustmad").await;
+    let code = new_code(&n.base).await;
+    let r = reqwest::Client::new()
+        .post(format!("{}/sync/pair", n.base))
+        .json(&serde_json::json!({"code": code, "name": "RustMad", "url": "https://10.0.0.7"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "same-name");
+}
+
+#[test]
+fn config_needs_a_node_name() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("sync.toml");
+    std::fs::write(&p, format!("token = \"{TOKEN}\"\n")).unwrap();
+    assert!(rustmad_sync::config::Config::load(&p).is_err());
+    std::fs::write(&p, format!("token = \"{TOKEN}\"\nnode_name = \"home\"\n")).unwrap();
+    assert!(rustmad_sync::config::Config::load(&p).is_ok());
 }

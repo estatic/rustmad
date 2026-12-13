@@ -4,6 +4,35 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 use std::path::Path;
 
+/// The own side in the pair: the node that gave the code (`Issuer`) or the node that
+/// typed it (`Joiner`). The two sides always differ, so a signed request carries a
+/// direction that cannot be reflected to its sender.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Issuer,
+    Joiner,
+}
+
+impl Role {
+    pub fn other(self) -> Role {
+        match self {
+            Role::Issuer => Role::Joiner,
+            Role::Joiner => Role::Issuer,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Issuer => "issuer",
+            Role::Joiner => "joiner",
+        }
+    }
+    /// The direction of a request this side sends: `issuer->joiner` or `joiner->issuer`.
+    pub fn sending(self) -> String {
+        format!("{}->{}", self.as_str(), self.other().as_str())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     pub name: String,
@@ -12,6 +41,8 @@ pub struct Peer {
     /// SHA-256 of the peer's TLS certificate. None: pinned at the first signed call.
     pub cert_sha256: Option<[u8; 32]>,
     pub paired_at: u64,
+    /// The own role in this pair.
+    pub role: Role,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -22,6 +53,7 @@ struct PeerFile {
     #[serde(default)]
     cert_sha256: Option<String>,
     paired_at: u64,
+    role: Role,
 }
 
 impl Peer {
@@ -45,6 +77,7 @@ pub fn load(path: &Path) -> Option<Peer> {
         name: f.name,
         url: f.url,
         paired_at: f.paired_at,
+        role: f.role,
     })
 }
 
@@ -60,6 +93,7 @@ pub fn save(path: &Path, p: &Peer) -> io::Result<()> {
         key: p.key_hex(),
         cert_sha256: p.cert_sha256.map(|c| crate::hex(&c)),
         paired_at: p.paired_at,
+        role: p.role,
     };
     let tmp = path.with_extension("json.tmp");
     let _ = std::fs::remove_file(&tmp);

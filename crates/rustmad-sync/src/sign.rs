@@ -1,8 +1,9 @@
 //! Signed requests between paired nodes. Header `X-Rustmad-Sync: <ts>:<nonce>:<hex mac>`,
 //! mac = HMAC-SHA256(pair key,
-//! "receiver\nMETHOD\npath?query\nts\nnonce\nhex(sha256(body))").
-//! The receiver's node name stops a request from being reflected to the other node (both
-//! use one key); a nonce seen inside the window is refused (no replay). A request more
+//! "direction\nMETHOD\npath?query\nts\nnonce\nhex(sha256(body))"), direction =
+//! `issuer->joiner` or `joiner->issuer` (the roles in the pair, see [`crate::peer::Role`]):
+//! a request cannot be reflected to its sender, even when both nodes have one name. A
+//! nonce seen inside the window is refused (no replay). A request more
 //! than 300 s off the receiver's clock is refused with `{"error":"clock","now":…}`: a
 //! node without NTP drifts, so the caller can take the offset and sign again.
 
@@ -35,7 +36,7 @@ pub fn body_hash(body: &[u8]) -> [u8; 32] {
 
 pub fn mac(
     key: &[u8; 32],
-    receiver: &str,
+    direction: &str,
     method: &str,
     path_and_query: &str,
     ts: i64,
@@ -43,7 +44,7 @@ pub fn mac(
     body_hash: &[u8; 32],
 ) -> [u8; 32] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("any key size");
-    for part in [receiver, method, path_and_query, &ts.to_string(), nonce] {
+    for part in [direction, method, path_and_query, &ts.to_string(), nonce] {
         m.update(part.as_bytes());
         m.update(b"\n");
     }
@@ -82,8 +83,8 @@ pub struct Conn {
     pub client: reqwest::Client,
     pub base: String,
     pub key: [u8; 32],
-    /// The receiver's node name (part of the mac).
-    pub to: String,
+    /// The own role in the pair (gives the direction in the mac).
+    pub from: crate::peer::Role,
     /// Seconds to add to the own clock (the peer's clock minus ours).
     pub offset: i64,
 }
@@ -95,7 +96,7 @@ impl Conn {
             &self.base,
             &self.key,
             self.offset,
-            &self.to,
+            self.from,
             method,
             path,
             body,
@@ -103,21 +104,29 @@ impl Conn {
     }
 }
 
-/// A signed request to `base` + `path` (path with its query) for the node named `to`.
+/// A signed request to `base` + `path` (path with its query), sent by the side `from`.
 #[allow(clippy::too_many_arguments)]
 pub fn signed(
     c: &reqwest::Client,
     base: &str,
     key: &[u8; 32],
     offset: i64,
-    to: &str,
+    from: crate::peer::Role,
     method: reqwest::Method,
     path: &str,
     body: &[u8],
 ) -> reqwest::RequestBuilder {
     let ts = now() + offset;
     let n = new_nonce();
-    let m = mac(key, to, method.as_str(), path, ts, &n, &body_hash(body));
+    let m = mac(
+        key,
+        &from.sending(),
+        method.as_str(),
+        path,
+        ts,
+        &n,
+        &body_hash(body),
+    );
     let rb = c
         .request(method, format!("{base}{path}"))
         .header(HEADER, format!("{ts}:{n}:{}", crate::hex(&m)));
@@ -172,7 +181,7 @@ pub async fn require_peer(State(s): State<Arc<AppState>>, req: Request, next: Ne
     };
     let want = mac(
         &p.key,
-        &s.cfg.node_name,
+        &p.role.other().sending(),
         &method,
         &pq,
         ts,

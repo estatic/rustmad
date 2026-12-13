@@ -23,6 +23,8 @@ pub fn router(state: Arc<AppState>) -> Router {
     let api = rustmad_component::auth::require_token(api, token, "/health");
     let peer = Router::new()
         .route("/sync/ping", get(sync_ping).post(sync_ping))
+        .route("/sync/manifest", get(sync_manifest))
+        .route("/sync/item/{kind}", get(sync_item))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::sign::require_peer,
@@ -77,6 +79,10 @@ async fn sync_pair(State(s): State<Arc<AppState>>, Json(req): Json<PairReq>) -> 
     if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
         return err(StatusCode::BAD_REQUEST, "name");
     }
+    // Two nodes with one name confuse people (Status, the sync page): refuse it.
+    if name.to_lowercase() == s.cfg.node_name.trim().to_lowercase() {
+        return err(StatusCode::BAD_REQUEST, "same-name");
+    }
     if !req.url.starts_with("https://") || req.url.len() > 256 {
         return err(StatusCode::BAD_REQUEST, "url");
     }
@@ -97,6 +103,7 @@ async fn sync_pair(State(s): State<Arc<AppState>>, Json(req): Json<PairReq>) -> 
         key,
         cert_sha256: None,
         paired_at: peer::now_secs(),
+        role: peer::Role::Issuer,
     };
     if let Err(e) = peer::save(&s.cfg.peer_file, &p) {
         eprintln!("rustmad-sync: peer file: {e}");
@@ -109,4 +116,124 @@ async fn sync_pair(State(s): State<Arc<AppState>>, Json(req): Json<PairReq>) -> 
 /// A signed "are you there": the scheduler checks the peer with it.
 async fn sync_ping(State(s): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({"ok": true, "name": s.cfg.node_name}))
+}
+
+fn kind_dir(s: &AppState, kind: &str) -> Option<std::path::PathBuf> {
+    s.cfg
+        .kinds
+        .iter()
+        .find(|k| k.kind == kind)
+        .map(|k| k.dir.clone())
+}
+
+#[derive(Deserialize)]
+struct ManifestQ {
+    kind: String,
+    #[serde(default)]
+    after: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// One page of the items of a kind, sorted by id.
+async fn sync_manifest(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<ManifestQ>,
+) -> Response {
+    if !crate::manifest::valid_kind(&q.kind) {
+        return err(StatusCode::BAD_REQUEST, "kind");
+    }
+    let Some(dir) = kind_dir(&s, &q.kind) else {
+        return err(StatusCode::NOT_FOUND, "kind");
+    };
+    let cache = s.cfg.data_dir.join(format!("hash-cache-{}.json", q.kind));
+    let kind = q.kind.clone();
+    let items =
+        match tokio::task::spawn_blocking(move || crate::manifest::scan(&kind, &dir, &cache)).await
+        {
+            Ok(Ok(i)) => i,
+            Ok(Err(e)) => {
+                eprintln!("rustmad-sync: scan {}: {e}", q.kind);
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "scan");
+            }
+            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "scan"),
+        };
+    let limit = q.limit.unwrap_or(1000).clamp(1, 1000);
+    let rest: Vec<_> = items
+        .into_iter()
+        .filter(|i| q.after.as_deref().is_none_or(|a| i.id.as_str() > a))
+        .collect();
+    let more = rest.len() > limit;
+    let page: Vec<_> = rest.into_iter().take(limit).collect();
+    let next = if more {
+        page.last().map(|i| i.id.clone())
+    } else {
+        None
+    };
+    Json(json!({"items": page, "next": next})).into_response()
+}
+
+#[derive(Deserialize)]
+struct ItemQ {
+    #[serde(default)]
+    id: String,
+}
+
+/// The bytes of one item; `Range: bytes=N-` gives the rest from N (resume).
+async fn sync_item(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Path(kind): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ItemQ>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let Some(dir) = kind_dir(&s, &kind) else {
+        return err(StatusCode::NOT_FOUND, "kind");
+    };
+    let Some(rel) = crate::manifest::valid_id(&kind, &q.id) else {
+        return err(StatusCode::BAD_REQUEST, "id");
+    };
+    let Some(path) = crate::manifest::resolve(&dir, &rel) else {
+        return err(StatusCode::NOT_FOUND, "id");
+    };
+    let Ok(mut f) = tokio::fs::File::open(&path).await else {
+        return err(StatusCode::NOT_FOUND, "id");
+    };
+    let Ok(md) = f.metadata().await else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "io");
+    };
+    let size = md.len();
+    let start = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes="))
+        .and_then(|v| v.strip_suffix('-'))
+        .and_then(|v| v.parse::<u64>().ok());
+    use tokio::io::AsyncSeekExt;
+    let (status, from) = match start {
+        Some(n) if n <= size => {
+            if f.seek(std::io::SeekFrom::Start(n)).await.is_err() {
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "io");
+            }
+            (StatusCode::PARTIAL_CONTENT, n)
+        }
+        Some(_) => return err(StatusCode::RANGE_NOT_SATISFIABLE, "range"),
+        None => (StatusCode::OK, 0),
+    };
+    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(f));
+    let mut r = (status, body).into_response();
+    let h = r.headers_mut();
+    h.insert(
+        axum::http::header::CONTENT_LENGTH,
+        (size - from).to_string().parse().unwrap(),
+    );
+    h.insert(axum::http::header::ACCEPT_RANGES, "bytes".parse().unwrap());
+    if status == StatusCode::PARTIAL_CONTENT {
+        h.insert(
+            axum::http::header::CONTENT_RANGE,
+            format!("bytes {from}-{}/{size}", size.saturating_sub(1))
+                .parse()
+                .unwrap(),
+        );
+    }
+    r
 }

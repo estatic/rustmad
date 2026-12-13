@@ -3577,8 +3577,10 @@ name = "rustmad-sync"
 version = "0.1.0"
 dependencies = [
  "axum 0.8.9",
+ "futures-util",
  "getrandom 0.2.17",
  "hmac",
+ "percent-encoding",
  "rcgen",
  "reqwest",
  "rustls 0.23.46",
@@ -3589,6 +3591,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls 0.26.6",
+ "tokio-util",
  "toml",
 ]
 

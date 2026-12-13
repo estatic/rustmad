@@ -80,6 +80,9 @@ impl Config {
         let text =
             std::fs::read_to_string(path).map_err(|e| format!("config {}: {e}", path.display()))?;
         let cfg = Self::parse(&text)?;
+        if cfg.node_name.trim().is_empty() {
+            return Err("config: node_name is empty".into());
+        }
         if cfg.token.len() < 32 {
             return Err("config: token must have at least 32 characters".into());
         }

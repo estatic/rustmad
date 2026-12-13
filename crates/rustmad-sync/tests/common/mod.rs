@@ -12,8 +12,14 @@ pub struct Node {
 }
 
 pub async fn serve(name: &str) -> Node {
+    serve_with(name, "").await
+}
+
+/// `extra`: more TOML (for example `[[kinds]]`); `{dir}` is replaced by the temp dir.
+pub async fn serve_with(name: &str, extra: &str) -> Node {
     let d = tempfile::tempdir().unwrap();
-    let mut cfg = Config::parse(&format!("node_name = \"{name}\"")).unwrap();
+    let extra = extra.replace("{dir}", &d.path().display().to_string());
+    let mut cfg = Config::parse(&format!("node_name = \"{name}\"\n{extra}")).unwrap();
     cfg.token = TOKEN.into();
     cfg.data_dir = d.path().join("data");
     cfg.peer_file = d.path().join("data/peer.json");
@@ -27,4 +33,20 @@ pub async fn serve(name: &str) -> Node {
         state,
         dir: d,
     }
+}
+
+pub const KEY: [u8; 32] = [9u8; 32];
+
+/// Pairs the node with a fixed key (no code): for tests of the signed API.
+pub fn pair_fixed(n: &Node) -> rustmad_sync::peer::Peer {
+    let p = rustmad_sync::peer::Peer {
+        name: "laptop".into(),
+        url: "https://10.0.0.7".into(),
+        key: KEY,
+        cert_sha256: None,
+        paired_at: 1,
+        role: rustmad_sync::peer::Role::Issuer,
+    };
+    rustmad_sync::peer::save(&n.state.cfg.peer_file, &p).unwrap();
+    p
 }

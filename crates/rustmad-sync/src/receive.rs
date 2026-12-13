@@ -1,0 +1,158 @@
+//! Receiving one item from the peer: `<dest>/<id>.part`, resumed with `Range`, hash
+//! checked, then linked to its final name. An existing file is never replaced.
+
+use crate::manifest::{self, Item};
+use crate::sign::Conn;
+use futures_util::StreamExt;
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+pub enum ReceiveError {
+    Io(io::Error),
+    Http(String),
+    /// The bytes do not match the listed size or sha256.
+    Hash,
+    /// A different file with this name is here; it stays.
+    Exists,
+    DiskFull,
+    /// The peer listed an id that is not a safe path of its kind.
+    BadId,
+}
+
+impl std::fmt::Display for ReceiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReceiveError::Io(e) => write!(f, "{e}"),
+            ReceiveError::Http(e) => write!(f, "{e}"),
+            ReceiveError::Hash => f.write_str("the file does not match its hash"),
+            ReceiveError::Exists => f.write_str("another file with this name is here"),
+            ReceiveError::DiskFull => f.write_str("disk full"),
+            ReceiveError::BadId => f.write_str("a bad item id"),
+        }
+    }
+}
+
+fn io_err(e: io::Error) -> ReceiveError {
+    if e.kind() == io::ErrorKind::StorageFull {
+        ReceiveError::DiskFull
+    } else {
+        ReceiveError::Io(e)
+    }
+}
+
+pub fn item_path(kind: &str, id: &str) -> String {
+    format!(
+        "/sync/item/{kind}?id={}",
+        utf8_percent_encode(id, NON_ALPHANUMERIC)
+    )
+}
+
+async fn hash_of(p: PathBuf) -> Result<String, ReceiveError> {
+    tokio::task::spawn_blocking(move || manifest::sha256_file(&p))
+        .await
+        .map_err(|e| ReceiveError::Http(e.to_string()))?
+        .map_err(io_err)
+}
+
+/// Fetches `item` into `dest` (the kind's folder). `rate_mbps`: 0 — no limit.
+pub async fn fetch_item(
+    conn: &Conn,
+    item: &Item,
+    dest: &Path,
+    rate_mbps: u64,
+) -> Result<PathBuf, ReceiveError> {
+    let rel = manifest::valid_id(&item.kind, &item.id).ok_or(ReceiveError::BadId)?;
+    let fin = dest.join(&rel);
+    if let Ok(md) = std::fs::symlink_metadata(&fin) {
+        if md.is_file() && md.len() == item.size && hash_of(fin.clone()).await? == item.sha256 {
+            return Ok(fin);
+        }
+        return Err(ReceiveError::Exists);
+    }
+    let part = PathBuf::from(format!("{}.part", fin.display()));
+    if let Some(d) = part.parent() {
+        std::fs::create_dir_all(d).map_err(io_err)?;
+    }
+    let mut start = std::fs::symlink_metadata(&part)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if start > item.size {
+        let _ = std::fs::remove_file(&part);
+        start = 0;
+    }
+    let r = download(conn, item, &part, start, rate_mbps).await;
+    if let Err(e) = r {
+        if matches!(e, ReceiveError::DiskFull) {
+            let _ = std::fs::remove_file(&part);
+        }
+        return Err(e);
+    }
+    let md = std::fs::metadata(&part).map_err(io_err)?;
+    if md.len() != item.size || hash_of(part.clone()).await? != item.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err(ReceiveError::Hash);
+    }
+    // A hard link never replaces an existing name.
+    match std::fs::hard_link(&part, &fin) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&part);
+            Ok(fin)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(&part);
+            Err(ReceiveError::Exists)
+        }
+        Err(e) => Err(io_err(e)),
+    }
+}
+
+async fn download(
+    conn: &Conn,
+    item: &Item,
+    part: &Path,
+    start: u64,
+    rate_mbps: u64,
+) -> Result<(), ReceiveError> {
+    if start == item.size && start > 0 {
+        return Ok(());
+    }
+    let mut rb = conn.req(reqwest::Method::GET, &item_path(&item.kind, &item.id), b"");
+    if start > 0 {
+        rb = rb.header("range", format!("bytes={start}-"));
+    }
+    let resp = rb
+        .send()
+        .await
+        .map_err(|e| ReceiveError::Http(e.to_string()))?;
+    let append = match resp.status().as_u16() {
+        206 if start > 0 => true,
+        200 => false,
+        s => return Err(ReceiveError::Http(format!("HTTP {s} for {}", item.id))),
+    };
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(append)
+        .truncate(!append)
+        .open(part)
+        .map_err(io_err)?;
+    let bps = rate_mbps.saturating_mul(125_000);
+    let t0 = Instant::now();
+    let mut got: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| ReceiveError::Http(e.to_string()))?;
+        f.write_all(&chunk).map_err(io_err)?;
+        got += chunk.len() as u64;
+        if bps > 0 {
+            let due = Duration::from_secs_f64(got as f64 / bps as f64);
+            if let Some(wait) = due.checked_sub(t0.elapsed()) {
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
+    f.sync_all().map_err(io_err)
+}

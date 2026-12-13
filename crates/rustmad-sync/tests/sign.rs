@@ -12,6 +12,7 @@ fn pair(n: &common::Node) -> Peer {
         key: KEY,
         cert_sha256: None,
         paired_at: 1,
+        role: rustmad_sync::peer::Role::Issuer,
     };
     peer::save(&n.state.cfg.peer_file, &p).unwrap();
     p
@@ -35,7 +36,7 @@ async fn signed_request_accepted() {
         &n.base,
         &p.key,
         0,
-        "home",
+        rustmad_sync::peer::Role::Joiner,
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -58,7 +59,7 @@ async fn signed_post_with_body_accepted_and_tampered_body_rejected() {
         &n.base,
         &p.key,
         0,
-        "home",
+        rustmad_sync::peer::Role::Joiner,
         reqwest::Method::POST,
         "/sync/ping",
         b"{\"a\":1}",
@@ -72,7 +73,7 @@ async fn signed_post_with_body_accepted_and_tampered_body_rejected() {
     let nonce = "00112233445566778899aabbccddeeff";
     let mac = sign::mac(
         &p.key,
-        "home",
+        "joiner->issuer",
         "POST",
         "/sync/ping",
         ts,
@@ -102,7 +103,7 @@ async fn stale_signature_rejected() {
         &n.base,
         &p.key,
         -301,
-        "home",
+        rustmad_sync::peer::Role::Joiner,
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -121,7 +122,7 @@ async fn stale_signature_rejected() {
         &n.base,
         &p.key,
         1000,
-        "home",
+        rustmad_sync::peer::Role::Joiner,
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -142,7 +143,7 @@ async fn wrong_key_rejected() {
         &n.base,
         &[1u8; 32],
         0,
-        "home",
+        rustmad_sync::peer::Role::Joiner,
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -164,7 +165,7 @@ async fn query_is_signed() {
     let nonce = "00112233445566778899aabbccddeeff";
     let mac = sign::mac(
         &p.key,
-        "home",
+        "joiner->issuer",
         "GET",
         "/sync/ping?a=1",
         ts,
@@ -192,7 +193,7 @@ async fn no_peer_means_401_everywhere() {
         &n.base,
         &KEY,
         0,
-        "home",
+        rustmad_sync::peer::Role::Joiner,
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -239,7 +240,7 @@ async fn replayed_request_rejected() {
         &n.base,
         &p.key,
         0,
-        "home",
+        rustmad_sync::peer::Role::Joiner,
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -259,13 +260,13 @@ async fn request_signed_for_another_node_rejected() {
     let n = serve("home").await;
     let p = pair(&n);
     let c = reqwest::Client::new();
-    // Signed for "laptop" (a request the home node sent), reflected back to home.
+    // Signed as the home side (a request home sent to the laptop), reflected back to home.
     let r = sign::signed(
         &c,
         &n.base,
         &p.key,
         0,
-        "laptop",
+        rustmad_sync::peer::Role::Issuer,
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -274,4 +275,40 @@ async fn request_signed_for_another_node_rejected() {
     .await
     .unwrap();
     assert_eq!(r.status(), 401);
+}
+
+#[tokio::test]
+async fn same_names_cannot_reflect() {
+    // Both nodes named alike: the direction in the mac still differs.
+    let n = serve("rustmad").await;
+    let p = pair(&n);
+    let c = reqwest::Client::new();
+    let r = sign::signed(
+        &c,
+        &n.base,
+        &p.key,
+        0,
+        rustmad_sync::peer::Role::Issuer,
+        reqwest::Method::GET,
+        "/sync/ping",
+        b"",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 401);
+    let r = sign::signed(
+        &c,
+        &n.base,
+        &p.key,
+        0,
+        rustmad_sync::peer::Role::Joiner,
+        reqwest::Method::GET,
+        "/sync/ping",
+        b"",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 200);
 }

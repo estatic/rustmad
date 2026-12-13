@@ -115,6 +115,10 @@ pub async fn pair(a: PairArgs) -> i32 {
             eprintln!("wrong code");
             return EXIT_WRONG_CODE;
         }
+        (400, Some("same-name")) => {
+            eprintln!("this node has the same name as the home node: give it another host name");
+            return EXIT_USAGE;
+        }
         (401, _) => {
             eprintln!("the code is expired or used: ask a new code on the home node");
             return EXIT_CODE_GONE;
@@ -148,6 +152,7 @@ pub async fn pair(a: PairArgs) -> i32 {
         key,
         cert_sha256: cert,
         paired_at: peer::now_secs(),
+        role: peer::Role::Joiner,
     };
     if let Err(e) = peer::save(&a.out, &p) {
         eprintln!("pair: {}: {e}", a.out.display());

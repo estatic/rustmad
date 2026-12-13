@@ -5,8 +5,10 @@
 pub mod cli;
 pub mod config;
 pub mod http;
+pub mod manifest;
 pub mod pair;
 pub mod peer;
+pub mod receive;
 pub mod sign;
 pub mod tls;
 
