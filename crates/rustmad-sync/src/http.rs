@@ -25,6 +25,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/sync/ping", get(sync_ping).post(sync_ping))
         .route("/sync/manifest", get(sync_manifest))
         .route("/sync/item/{kind}", get(sync_item))
+        .route("/sync/index/info", get(index_info))
+        .route("/sync/index/series", get(index_series))
+        .route("/sync/index/points", get(index_points))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::sign::require_peer,
@@ -252,4 +255,79 @@ async fn sync_item(
         );
     }
     r
+}
+
+/// The own core for the peer's index reads (`/ops/sync/*` with `core_token`), streamed.
+async fn core_proxy(s: &AppState, path: &str) -> Response {
+    if s.cfg.core_url.is_empty() {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "no core");
+    }
+    let core = crate::index::Core::new(s.http.clone(), &s.cfg.core_url, &s.cfg.core_token);
+    let r = match core.req(reqwest::Method::GET, path).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("rustmad-sync: core: {e}");
+            return err(StatusCode::BAD_GATEWAY, "core");
+        }
+    };
+    let status = StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let ctype = r
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
+    let body = axum::body::Body::from_stream(r.bytes_stream());
+    (status, [("content-type", ctype)], body).into_response()
+}
+
+fn enc(v: &str) -> String {
+    percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+async fn index_info(State(s): State<Arc<AppState>>) -> Response {
+    core_proxy(&s, "/ops/sync/info").await
+}
+
+#[derive(Deserialize)]
+struct IndexQ {
+    collection: String,
+    #[serde(default)]
+    series: Option<String>,
+}
+
+async fn index_series(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<IndexQ>,
+) -> Response {
+    if !crate::index::valid_collection(&q.collection) {
+        return err(StatusCode::BAD_REQUEST, "collection");
+    }
+    core_proxy(
+        &s,
+        &format!("/ops/sync/series?collection={}", enc(&q.collection)),
+    )
+    .await
+}
+
+async fn index_points(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<IndexQ>,
+) -> Response {
+    let Some(series) = q
+        .series
+        .as_deref()
+        .filter(|v| !v.is_empty() && v.len() <= 1024)
+    else {
+        return err(StatusCode::BAD_REQUEST, "series");
+    };
+    if !crate::index::valid_collection(&q.collection) {
+        return err(StatusCode::BAD_REQUEST, "collection");
+    }
+    let path = format!(
+        "/ops/sync/points?collection={}&series={}",
+        enc(&q.collection),
+        enc(series)
+    );
+    core_proxy(&s, &path).await
 }

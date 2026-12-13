@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod fake_core;
 use rustmad_sync::config::Config;
 use rustmad_sync::AppState;
 use std::sync::Arc;

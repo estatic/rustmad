@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod config;
 pub mod http;
+pub mod index;
 pub mod manifest;
 pub mod ollama;
 pub mod pair;
@@ -25,6 +26,8 @@ pub struct AppState {
     /// Serializes changes of the peer file.
     pub peer_lock: tokio::sync::Mutex<()>,
     pub nonces: sign::Nonces,
+    /// HTTP client for the own core and components (plain HTTP inside the node).
+    pub http: reqwest::Client,
 }
 
 impl AppState {
@@ -34,6 +37,7 @@ impl AppState {
             codes: pair::Codes::default(),
             peer_lock: tokio::sync::Mutex::new(()),
             nonces: sign::Nonces::default(),
+            http: reqwest::Client::new(),
         }
     }
 }
