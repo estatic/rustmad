@@ -278,3 +278,37 @@ async fn receive_into_subfolder_and_refuses_bad_id() {
         .unwrap_err();
     assert!(matches!(e, ReceiveError::BadId), "{e:?}");
 }
+
+#[tokio::test]
+async fn receive_stops_when_the_peer_sends_more_than_listed() {
+    // A peer that streams without end, whatever the manifest said.
+    let app = axum::Router::new().route(
+        "/sync/item/books",
+        axum::routing::get(|| async {
+            axum::body::Body::from_stream(futures_util::stream::repeat_with(|| {
+                Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![7u8; 64 * 1024]))
+            }))
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let c = sign::Conn {
+        client: reqwest::Client::new(),
+        base: format!("http://{a}"),
+        key: KEY,
+        from: rustmad_sync::peer::Role::Joiner,
+        offset: 0,
+    };
+    let dest = tempfile::tempdir().unwrap();
+    let it = item("a.zim", b"ten bytes!");
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        receive::fetch_item(&c, &it, dest.path(), 0),
+    )
+    .await
+    .expect("the receive must stop at the listed size");
+    assert!(matches!(r, Err(ReceiveError::Hash)), "{r:?}");
+    assert!(!dest.path().join("a.zim.part").exists());
+    assert!(!dest.path().join("a.zim").exists());
+}

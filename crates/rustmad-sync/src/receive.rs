@@ -85,7 +85,7 @@ pub async fn fetch_item(
     }
     let r = download(conn, item, &part, start, rate_mbps).await;
     if let Err(e) = r {
-        if matches!(e, ReceiveError::DiskFull) {
+        if matches!(e, ReceiveError::DiskFull | ReceiveError::Hash) {
             let _ = std::fs::remove_file(&part);
         }
         return Err(e);
@@ -132,6 +132,27 @@ async fn download(
         200 => false,
         s => return Err(ReceiveError::Http(format!("HTTP {s} for {}", item.id))),
     };
+    let from = if append { start } else { 0 };
+    // The headers must agree with the manifest before a byte is written.
+    if let Some(len) = resp.content_length() {
+        if from + len != item.size {
+            return Err(ReceiveError::Hash);
+        }
+    }
+    if append {
+        let want = format!(
+            "bytes {start}-{}/{}",
+            item.size.saturating_sub(1),
+            item.size
+        );
+        let got = resp
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok());
+        if got != Some(want.as_str()) {
+            return Err(ReceiveError::Hash);
+        }
+    }
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -145,6 +166,10 @@ async fn download(
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| ReceiveError::Http(e.to_string()))?;
+        // Never more than the listed size: a peer cannot fill the disk.
+        if from + got + chunk.len() as u64 > item.size {
+            return Err(ReceiveError::Hash);
+        }
         f.write_all(&chunk).map_err(io_err)?;
         got += chunk.len() as u64;
         if bps > 0 {
