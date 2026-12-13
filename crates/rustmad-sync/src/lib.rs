@@ -7,6 +7,7 @@ pub mod config;
 pub mod http;
 pub mod pair;
 pub mod peer;
+pub mod sign;
 pub mod tls;
 
 use std::sync::Arc;

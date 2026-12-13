@@ -21,12 +21,20 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/pair/code", post(api_pair_code))
         .with_state(state.clone());
     let api = rustmad_component::auth::require_token(api, token, "/health");
+    let peer = Router::new()
+        .route("/sync/ping", get(sync_ping).post(sync_ping))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::sign::require_peer,
+        ))
+        .with_state(state.clone());
     Router::new()
         .route("/health", get(|| async { Json(json!({"ok": true})) }))
         .route(WELL_KNOWN, get(well_known))
         .route("/sync/pair", post(sync_pair))
         .with_state(state)
         .merge(api)
+        .merge(peer)
 }
 
 /// What any LAN device may learn: name, version, protocol. Nothing else.
@@ -96,4 +104,9 @@ async fn sync_pair(State(s): State<Arc<AppState>>, Json(req): Json<PairReq>) -> 
     }
     eprintln!("rustmad-sync: paired with {}", p.name);
     Json(json!({"key": p.key_hex(), "name": s.cfg.node_name})).into_response()
+}
+
+/// A signed "are you there": the scheduler checks the peer with it.
+async fn sync_ping(State(s): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({"ok": true, "name": s.cfg.node_name}))
 }
