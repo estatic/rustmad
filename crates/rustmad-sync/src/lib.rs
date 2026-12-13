@@ -21,6 +21,7 @@ pub struct AppState {
     pub codes: pair::Codes,
     /// Serializes changes of the peer file.
     pub peer_lock: tokio::sync::Mutex<()>,
+    pub nonces: sign::Nonces,
 }
 
 impl AppState {
@@ -29,6 +30,7 @@ impl AppState {
             cfg: Arc::new(cfg),
             codes: pair::Codes::default(),
             peer_lock: tokio::sync::Mutex::new(()),
+            nonces: sign::Nonces::default(),
         }
     }
 }

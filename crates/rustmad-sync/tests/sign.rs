@@ -35,6 +35,7 @@ async fn signed_request_accepted() {
         &n.base,
         &p.key,
         0,
+        "home",
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -57,6 +58,7 @@ async fn signed_post_with_body_accepted_and_tampered_body_rejected() {
         &n.base,
         &p.key,
         0,
+        "home",
         reqwest::Method::POST,
         "/sync/ping",
         b"{\"a\":1}",
@@ -67,16 +69,22 @@ async fn signed_post_with_body_accepted_and_tampered_body_rejected() {
     assert_eq!(r.status(), 200);
     // The same header with another body.
     let ts = sign::now();
+    let nonce = "00112233445566778899aabbccddeeff";
     let mac = sign::mac(
         &p.key,
+        "home",
         "POST",
         "/sync/ping",
         ts,
+        nonce,
         &sign::body_hash(b"{\"a\":1}"),
     );
     let r = c
         .post(format!("{}/sync/ping", n.base))
-        .header(sign::HEADER, format!("{ts}:{}", rustmad_sync::hex(&mac)))
+        .header(
+            sign::HEADER,
+            format!("{ts}:{nonce}:{}", rustmad_sync::hex(&mac)),
+        )
         .body("{\"a\":2}")
         .send()
         .await
@@ -94,6 +102,7 @@ async fn stale_signature_rejected() {
         &n.base,
         &p.key,
         -301,
+        "home",
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -112,6 +121,7 @@ async fn stale_signature_rejected() {
         &n.base,
         &p.key,
         1000,
+        "home",
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -132,6 +142,7 @@ async fn wrong_key_rejected() {
         &n.base,
         &[1u8; 32],
         0,
+        "home",
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -150,10 +161,22 @@ async fn query_is_signed() {
     let p = pair(&n);
     let c = reqwest::Client::new();
     let ts = sign::now();
-    let mac = sign::mac(&p.key, "GET", "/sync/ping?a=1", ts, &sign::body_hash(b""));
+    let nonce = "00112233445566778899aabbccddeeff";
+    let mac = sign::mac(
+        &p.key,
+        "home",
+        "GET",
+        "/sync/ping?a=1",
+        ts,
+        nonce,
+        &sign::body_hash(b""),
+    );
     let r = c
         .get(format!("{}/sync/ping?a=2", n.base))
-        .header(sign::HEADER, format!("{ts}:{}", rustmad_sync::hex(&mac)))
+        .header(
+            sign::HEADER,
+            format!("{ts}:{nonce}:{}", rustmad_sync::hex(&mac)),
+        )
         .send()
         .await
         .unwrap();
@@ -169,6 +192,7 @@ async fn no_peer_means_401_everywhere() {
         &n.base,
         &KEY,
         0,
+        "home",
         reqwest::Method::GET,
         "/sync/ping",
         b"",
@@ -192,10 +216,62 @@ async fn no_peer_means_401_everywhere() {
 #[test]
 fn mac_covers_every_part() {
     let b = sign::body_hash(b"x");
-    let m = sign::mac(&KEY, "GET", "/p", 10, &b);
-    assert_ne!(m, sign::mac(&KEY, "POST", "/p", 10, &b));
-    assert_ne!(m, sign::mac(&KEY, "GET", "/q", 10, &b));
-    assert_ne!(m, sign::mac(&KEY, "GET", "/p", 11, &b));
-    assert_ne!(m, sign::mac(&KEY, "GET", "/p", 10, &sign::body_hash(b"y")));
-    assert!(sign::verify(&KEY, "GET", "/p", 10, &b, &m, 10).is_ok());
+    let n = "aa";
+    let m = sign::mac(&KEY, "home", "GET", "/p", 10, n, &b);
+    assert_ne!(m, sign::mac(&KEY, "laptop", "GET", "/p", 10, n, &b));
+    assert_ne!(m, sign::mac(&KEY, "home", "POST", "/p", 10, n, &b));
+    assert_ne!(m, sign::mac(&KEY, "home", "GET", "/q", 10, n, &b));
+    assert_ne!(m, sign::mac(&KEY, "home", "GET", "/p", 11, n, &b));
+    assert_ne!(m, sign::mac(&KEY, "home", "GET", "/p", 10, "ab", &b));
+    assert_ne!(
+        m,
+        sign::mac(&KEY, "home", "GET", "/p", 10, n, &sign::body_hash(b"y"))
+    );
+}
+
+#[tokio::test]
+async fn replayed_request_rejected() {
+    let n = serve("home").await;
+    let p = pair(&n);
+    let c = reqwest::Client::new();
+    let req = sign::signed(
+        &c,
+        &n.base,
+        &p.key,
+        0,
+        "home",
+        reqwest::Method::GET,
+        "/sync/ping",
+        b"",
+    )
+    .build()
+    .unwrap();
+    let again = req.try_clone().unwrap();
+    assert_eq!(c.execute(req).await.unwrap().status(), 200);
+    let r = c.execute(again).await.unwrap();
+    assert_eq!(r.status(), 401);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "replay");
+}
+
+#[tokio::test]
+async fn request_signed_for_another_node_rejected() {
+    let n = serve("home").await;
+    let p = pair(&n);
+    let c = reqwest::Client::new();
+    // Signed for "laptop" (a request the home node sent), reflected back to home.
+    let r = sign::signed(
+        &c,
+        &n.base,
+        &p.key,
+        0,
+        "laptop",
+        reqwest::Method::GET,
+        "/sync/ping",
+        b"",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 401);
 }
