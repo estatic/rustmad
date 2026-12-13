@@ -78,3 +78,35 @@ fn names_without_html() {
         "Województwo świętokrzyskie (Świętokrzyskie Voivodeship)"
     );
 }
+
+/// A stored catalog may come from another node (node sync): every region is checked again.
+#[test]
+fn load_drops_bad_regions_of_a_stored_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("maps.toml");
+    std::fs::write(
+        &p,
+        format!(
+            "token = \"{}\"\ndir = \"{}\"\n",
+            "t".repeat(32),
+            dir.path().display()
+        ),
+    )
+    .unwrap();
+    let cfg = rustmad_maps::config::Config::load(&p).unwrap();
+    let good = "https://download.geofabrik.de/europe/monaco-latest.osm.pbf";
+    let stored = serde_json::json!([
+        {"id": "monaco", "parent": null, "name": "Monaco", "pbf_url": good, "bbox": [7.4, 43.7, 7.5, 43.8]},
+        {"id": "evil", "parent": null, "name": "Evil", "pbf_url": "http://10.0.0.1/x.pbf", "bbox": [0.0, 0.0, 1.0, 1.0]},
+        {"id": "../up", "parent": null, "name": "Up", "pbf_url": good, "bbox": [0.0, 0.0, 1.0, 1.0]},
+        {"id": "dots", "parent": null, "name": "Dots", "pbf_url": "https://download.geofabrik.de/../x.pbf", "bbox": [0.0, 0.0, 1.0, 1.0]},
+        {"id": "far", "parent": null, "name": "Far", "pbf_url": good, "bbox": [0.0, 0.0, 1.0, 500.0]},
+        {"id": "html", "parent": null, "name": "<img src=x onerror=alert(1)>Mon", "pbf_url": good, "bbox": [0.0, 0.0, 1.0, 1.0]},
+        {"id": "kid", "parent": "../x", "name": "Kid", "pbf_url": good, "bbox": [0.0, 0.0, 1.0, 1.0]}
+    ]);
+    std::fs::write(dir.path().join("catalog.json"), stored.to_string()).unwrap();
+    let got = rustmad_maps::catalog::load(&cfg).unwrap();
+    let ids: Vec<&str> = got.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["monaco", "html"]);
+    assert!(!got[1].name.contains('<'), "{}", got[1].name);
+}

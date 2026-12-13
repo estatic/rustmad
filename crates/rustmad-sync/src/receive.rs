@@ -43,7 +43,13 @@ fn io_err(e: io::Error) -> ReceiveError {
     }
 }
 
-/// Every item of a kind on the peer (`/sync/manifest`, page by page).
+/// Items asked for per manifest page (the server's maximum).
+pub const PAGE: usize = 1000;
+/// The most items of one kind taken from a peer.
+pub const MAX_ITEMS: usize = 200_000;
+
+/// Every item of a kind on the peer (`/sync/manifest`, page by page). A page with a
+/// cursor must be full and the cursor must be its last id; at most [`MAX_ITEMS`].
 pub async fn peer_items(conn: &Conn, kind: &str) -> Result<Vec<Item>, String> {
     let mut out: Vec<Item> = Vec::new();
     let mut after: Option<String> = None;
@@ -72,12 +78,20 @@ pub async fn peer_items(conn: &Conn, kind: &str) -> Result<Vec<Item>, String> {
             next: Option<String>,
         }
         let p: Page = r.json().await.map_err(|e| format!("peer: {e}"))?;
-        out.extend(p.items.into_iter().filter(|i| i.kind == kind));
-        match p.next {
-            // The id must grow, or a bad peer could loop us.
-            Some(n) if after.as_deref().is_none_or(|a| n.as_str() > a) => after = Some(n),
-            _ => return Ok(out),
+        let Some(next) = p.next else {
+            out.extend(p.items.into_iter().filter(|i| i.kind == kind));
+            return Ok(out);
+        };
+        let last = p.items.last().map(|i| i.id.as_str());
+        let grows = after.as_deref().is_none_or(|a| next.as_str() > a);
+        if p.items.len() != PAGE || last != Some(next.as_str()) || !grows {
+            return Err(format!("peer: a bad page in the {kind} list"));
         }
+        out.extend(p.items.into_iter().filter(|i| i.kind == kind));
+        if out.len() > MAX_ITEMS {
+            return Err(format!("peer: too many {kind} items (over {MAX_ITEMS})"));
+        }
+        after = Some(next);
     }
 }
 

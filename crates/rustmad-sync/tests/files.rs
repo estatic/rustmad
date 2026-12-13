@@ -312,3 +312,63 @@ async fn receive_stops_when_the_peer_sends_more_than_listed() {
     assert!(!dest.path().join("a.zim.part").exists());
     assert!(!dest.path().join("a.zim").exists());
 }
+
+/// A peer whose manifest pages never end; `full`: 1000 items a page, else 1.
+async fn endless_manifest(full: bool, cursor_is_last: bool) -> rustmad_sync::sign::Conn {
+    use axum::extract::Query;
+    use std::collections::HashMap;
+    let app = axum::Router::new().route(
+        "/sync/manifest",
+        axum::routing::get(move |Query(q): Query<HashMap<String, String>>| async move {
+            let start: u64 = q.get("after").map(|a| a[1..].parse::<u64>().unwrap() + 1).unwrap_or(0);
+            let n = if full { 1000 } else { 1 };
+            let items: Vec<_> = (start..start + n)
+                .map(|i| serde_json::json!({"kind": "books", "id": format!("b{i:012}"), "size": 1, "sha256": "00"}))
+                .collect();
+            let last = start + n - 1;
+            let next = if cursor_is_last { format!("b{last:012}") } else { format!("b{:012}", last + 5) };
+            axum::Json(serde_json::json!({"items": items, "next": next}))
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    rustmad_sync::sign::Conn {
+        client: reqwest::Client::new(),
+        base: format!("http://{a}"),
+        key: KEY,
+        from: rustmad_sync::peer::Role::Joiner,
+        offset: 0,
+    }
+}
+
+#[tokio::test]
+async fn endless_manifest_stops_at_the_item_cap() {
+    let c = endless_manifest(true, true).await;
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        rustmad_sync::receive::peer_items(&c, "books"),
+    )
+    .await
+    .expect("must stop");
+    assert!(r.unwrap_err().contains("too many"));
+}
+
+#[tokio::test]
+async fn short_page_with_a_cursor_is_refused() {
+    let c = endless_manifest(false, true).await;
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        rustmad_sync::receive::peer_items(&c, "books"),
+    )
+    .await
+    .expect("must stop");
+    assert!(r.unwrap_err().contains("bad page"));
+}
+
+#[tokio::test]
+async fn cursor_past_the_last_item_is_refused() {
+    let c = endless_manifest(true, false).await;
+    let r = rustmad_sync::receive::peer_items(&c, "books").await;
+    assert!(r.unwrap_err().contains("bad page"));
+}
