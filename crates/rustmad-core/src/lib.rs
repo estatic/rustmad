@@ -28,6 +28,7 @@ pub mod review;
 pub mod search;
 pub mod services;
 pub mod store;
+pub mod sync_api;
 pub mod tasks;
 pub mod themes;
 pub mod token;

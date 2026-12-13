@@ -250,4 +250,30 @@ impl Store {
             }
         }
     }
+
+    pub async fn list_collections(&self) -> Result<Vec<String>, QdrantError> {
+        match self {
+            Store::Qdrant { client, .. } => client.list_collections().await,
+            Store::Disk(d) => d.list_collections(),
+        }
+    }
+
+    /// A page of all points with their payload (`keys`; empty — whole payload).
+    pub async fn scroll_payload(
+        &self,
+        name: &str,
+        limit: u64,
+        offset: Option<PointId>,
+        keys: &[&str],
+    ) -> Result<(Vec<StoredPoint>, Option<PointId>), QdrantError> {
+        match self {
+            Store::Qdrant { client, .. } => {
+                client.scroll(name, json!({}), limit, offset, keys).await
+            }
+            Store::Disk(d) => {
+                let (ids, next) = d.scroll_ids(name, offset, limit as usize).await?;
+                Ok((d.get_points(name, &ids).await?, next))
+            }
+        }
+    }
 }

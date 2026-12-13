@@ -72,6 +72,11 @@ impl Embedder {
         }
     }
 
+    /// The embedding model name (sync: points are copied only between equal models).
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self

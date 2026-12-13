@@ -93,6 +93,15 @@ async fn main() -> ExitCode {
         eprintln!("rustmad-core: agent_ops_token must differ from ops_token and api_token");
         return ExitCode::FAILURE;
     }
+    let sync_ops_token = cfg.sync_ops_token.clone().filter(|t| !t.is_empty());
+    if let Some(t) = &sync_ops_token {
+        if t.len() < 32 || [&ops_token, &api_token, &agent_ops_token].contains(&t) {
+            eprintln!(
+                "rustmad-core: sync_ops_token needs at least 32 characters and must differ from the other tokens"
+            );
+            return ExitCode::FAILURE;
+        }
+    }
 
     // Один `Store` для поиска и индексации: у дискового индекса один писатель.
     let store = match rustmad_core::store::store_from_config(&cfg) {
@@ -136,6 +145,8 @@ async fn main() -> ExitCode {
         .with_ops_token(Some(ops_token))
         .with_open_ops(cfg.ui.open_ops)
         .with_agent_ops_token(Some(agent_ops_token))
+        .with_sync_ops_token(sync_ops_token)
+        .with_embed_dim(cfg.embed_dim)
         .with_allowed_hosts(cfg.allowed_hosts.clone())
         .with_services(targets_from_config(&cfg))
         .with_config_path(path.clone())
