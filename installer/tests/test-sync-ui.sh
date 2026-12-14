@@ -10,6 +10,7 @@ T=$TMP
 # "on" tags, inputbox → the initial text. The answer goes to stderr, as bsddialog does.
 fake bsddialog '
 echo "bsddialog $*" >> '"$T"'/calls
+case "$*" in *--infobox*) exit 0 ;; esac
 q='"$T"'/q
 line=""
 if [ -s "$q" ]; then line=$(head -n 1 "$q"); sed -i 1d "$q"; fi
@@ -86,6 +87,7 @@ check "enter_pair_name" "$(calls 'pair .* --name laptop --self-url https://192.0
 check "enter_install_with_peer" "$(calls "^install --sync-peer-file=$T/sync/peer.json")" "1"
 check "enter_peer_file_mode" "$(stat -c %a "$T/sync/peer.json" 2>/dev/null)" "600"
 check "enter_migration_all" "$(grep '^jexec' "$T/calls")" "jexec -U rustmad rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first"
+check "plan_wait_shown" "$(grep -c -- "--infobox.*hashes its files" "$T/calls")" "1"
 check "enter_mesh_help" "$(calls 'msgbox .*Meshtastic')" "1"
 check "enter_done" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "1"
 check "enter_no_gpu_warning" "$(calls 'without a graphics card')" "0"

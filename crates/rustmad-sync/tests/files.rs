@@ -430,3 +430,37 @@ async fn huge_page_body_is_refused() {
     let r = rustmad_sync::receive::peer_items(&c, "books").await;
     assert!(r.unwrap_err().contains("too large"));
 }
+
+#[tokio::test]
+async fn manifest_answers_hashing_while_a_big_kind_is_hashed() {
+    // manifest_wait_secs = 0: the request never waits for the scan.
+    let n = serve_with("home", &format!("manifest_wait_secs = 0\n{KINDS}")).await;
+    pair_fixed(&n);
+    put(&n.dir.path().join("library/a.zim"), &vec![7u8; 8 << 20]);
+    let r = get_signed(&n.base, "/sync/manifest?kind=books").await;
+    assert_eq!(r.status(), 503);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "hashing");
+    // The scan goes on without the request: the list comes later.
+    let t = std::time::Instant::now();
+    loop {
+        let r = get_signed(&n.base, "/sync/manifest?kind=books").await;
+        if r.status() == 200 {
+            let v: serde_json::Value = r.json().await.unwrap();
+            assert_eq!(v["items"][0]["id"], "a.zim");
+            break;
+        }
+        assert_eq!(r.status(), 503);
+        assert!(t.elapsed().as_secs() < 10, "no list");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn peer_items_waits_while_the_peer_hashes() {
+    let n = serve_with("home", &format!("manifest_wait_secs = 0\n{KINDS}")).await;
+    pair_fixed(&n);
+    put(&n.dir.path().join("library/a.zim"), &vec![7u8; 8 << 20]);
+    let items = receive::peer_items(&conn(&n), "books").await.unwrap();
+    assert_eq!(items.len(), 1);
+}

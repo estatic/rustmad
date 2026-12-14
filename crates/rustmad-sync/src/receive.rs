@@ -52,6 +52,38 @@ pub const MAX_ITEMS: usize = 200_000;
 
 /// Every item of a kind on the peer (`/sync/manifest`, page by page). A page with a
 /// cursor must be full and the cursor must be its last id; at most [`MAX_ITEMS`].
+/// The longest wait for the peer's first hashing of one kind.
+const HASHING_MAX: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+/// One manifest page. While the peer hashes the kind (503 `hashing`) it asks again.
+async fn manifest_page(conn: &Conn, path: &str, kind: &str) -> Result<reqwest::Response, String> {
+    let t = std::time::Instant::now();
+    let mut told = None::<std::time::Instant>;
+    loop {
+        let r = conn
+            .req(reqwest::Method::GET, path, b"")
+            .send()
+            .await
+            .map_err(|e| format!("peer: {e}"))?;
+        if r.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            let v: serde_json::Value = r.json().await.unwrap_or_default();
+            if v["error"] == "hashing" && t.elapsed() < HASHING_MAX {
+                if told.is_none_or(|w| w.elapsed().as_secs() >= 60) {
+                    eprintln!("rustmad-sync: the peer prepares the {kind} list (hashing)...");
+                    told = Some(std::time::Instant::now());
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
+            return Err(format!("peer: HTTP 503 for the {kind} list"));
+        }
+        if !r.status().is_success() {
+            return Err(format!("peer: HTTP {} for the {kind} list", r.status()));
+        }
+        return Ok(r);
+    }
+}
+
 pub async fn peer_items(conn: &Conn, kind: &str) -> Result<Vec<Item>, String> {
     let mut out: Vec<Item> = Vec::new();
     let mut after: Option<String> = None;
@@ -66,14 +98,7 @@ pub async fn peer_items(conn: &Conn, kind: &str) -> Result<Vec<Item>, String> {
                 utf8_percent_encode(a, NON_ALPHANUMERIC)
             ));
         }
-        let r = conn
-            .req(reqwest::Method::GET, &path, b"")
-            .send()
-            .await
-            .map_err(|e| format!("peer: {e}"))?;
-        if !r.status().is_success() {
-            return Err(format!("peer: HTTP {} for the {kind} list", r.status()));
-        }
+        let r = manifest_page(conn, &path, kind).await?;
         #[derive(serde::Deserialize)]
         struct Page {
             items: Vec<Item>,

@@ -36,6 +36,8 @@ pub struct AppState {
     /// HTTP client for the own core and components (plain HTTP inside the node).
     pub http: reqwest::Client,
     pub runner: run::Runner,
+    /// Background scans behind `/sync/manifest`.
+    pub scans: manifest::Scans,
 }
 
 impl AppState {
@@ -47,6 +49,7 @@ impl AppState {
             nonces: sign::Nonces::default(),
             http: reqwest::Client::new(),
             runner: run::Runner::default(),
+            scans: manifest::Scans::default(),
         }
     }
 }

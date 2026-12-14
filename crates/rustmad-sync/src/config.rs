@@ -38,6 +38,10 @@ pub struct Config {
     /// Minutes between scheduled runs; 0 — only on request.
     #[serde(default = "default_schedule")]
     pub schedule_mins: u64,
+    /// Seconds a `/sync/manifest` request waits for the hashing of its kind; after that
+    /// it answers 503 `hashing` and the hashing goes on in the background.
+    #[serde(default = "default_manifest_wait")]
+    pub manifest_wait_secs: u64,
     /// Receive limit in Mbit/s; 0 — none.
     #[serde(default)]
     pub rate_limit_mbps: u64,
@@ -108,6 +112,10 @@ pub struct KindCfg {
 fn default_listen() -> String {
     "0.0.0.0:8098".into()
 }
+fn default_manifest_wait() -> u64 {
+    20
+}
+
 fn default_data_dir() -> PathBuf {
     PathBuf::from("/var/db/rustmad-sync")
 }

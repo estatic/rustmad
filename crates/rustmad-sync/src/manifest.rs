@@ -187,3 +187,42 @@ pub fn scan(kind: &str, dir: &Path, cache: &Path) -> io::Result<Vec<Item>> {
     items.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(items)
 }
+
+/// A finished listing of one kind, or why the scan failed.
+pub type Listing = Result<std::sync::Arc<Vec<Item>>, String>;
+
+/// Scans of the kinds this node lists, one at a time per kind. A scan runs in the
+/// background: it goes on when the request that started it gave up waiting.
+#[derive(Default)]
+pub struct Scans(std::sync::Mutex<HashMap<String, tokio::sync::watch::Receiver<Option<Listing>>>>);
+
+impl Scans {
+    /// The listing of `kind`. A running scan is joined; a finished one is reused for the
+    /// later pages of a listing (`fresh` false); else `scan` starts a new one.
+    pub fn get(
+        &self,
+        kind: &str,
+        fresh: bool,
+        scan: impl FnOnce() -> Listing + Send + 'static,
+    ) -> tokio::sync::watch::Receiver<Option<Listing>> {
+        let mut m = self.0.lock().unwrap();
+        if let Some(rx) = m.get(kind) {
+            let reuse = match &*rx.borrow() {
+                None => true,
+                Some(Ok(_)) => !fresh,
+                Some(Err(_)) => false,
+            };
+            if reuse {
+                return rx.clone();
+            }
+        }
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        tokio::task::spawn_blocking(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(scan))
+                .unwrap_or_else(|_| Err("scan panicked".into()));
+            tx.send_replace(Some(r));
+        });
+        m.insert(kind.to_string(), rx.clone());
+        rx
+    }
+}

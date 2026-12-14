@@ -7,7 +7,9 @@ that you take away without a network.
 ## What it does
 
 - **Migration.** At the first boot of a new node, the installer finds the home node, pairs
-  with it and copies the data you choose.
+  with it and copies the data you choose. The kinds you choose stay the kinds of later syncs.
+  The first time, the home node hashes its files before it lists them: on a big library this
+  takes a long time, and the new node waits.
 - **Two-way sync.** After that, each node takes from the other what it does not have. The
   sync runs every hour (`schedule_mins` in `sync.toml`, `0` — only on request) and on **Sync now**.
 - **Append only.** A sync adds and never deletes. A file deleted on one node stays on the

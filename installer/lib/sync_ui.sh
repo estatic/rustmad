@@ -142,6 +142,7 @@ _sync_gpu() {
 
 # _sync_choose — sets SYNC_KINDS ("" = all offered). Disk and GPU warnings.
 _sync_choose() {
+    _sd --infobox "Asking the home node what it has. The first time, it hashes its files: this can take a long time." 0 0 || true
     _sync_plan=$("$SYNC_BIN" plan "$SYNC_STATE/peer.json" --summary 2>/dev/null)
     _offered=$(printf '%s\n' "$_sync_plan" | awk -F'\t' '$1 == "kind" { print $2 }' | tr '\n' ' ')
     [ -n "$_offered" ] || { _sync_msg "The home node offers nothing to take now."; return 0; }

@@ -177,18 +177,37 @@ async fn sync_manifest(
         return err(StatusCode::NOT_FOUND, "kind");
     };
     let cache = s.cfg.data_dir.join(format!("hash-cache-{}.json", q.kind));
-    let items = match tokio::task::spawn_blocking(move || list_kind(&k, &cache)).await {
-        Ok(Ok(i)) => i,
-        Ok(Err(e)) => {
+    // The first hashing of a big kind takes long (hundreds of GB): it runs in the
+    // background, the request waits a while, then the peer is told to ask again.
+    let mut rx = s.scans.get(&q.kind, q.after.is_none(), move || {
+        list_kind(&k, &cache)
+            .map(Arc::new)
+            .map_err(|e| e.to_string())
+    });
+    let wait = std::time::Duration::from_secs(s.cfg.manifest_wait_secs);
+    let listing = match tokio::time::timeout(wait, rx.wait_for(|v| v.is_some())).await {
+        Ok(Ok(v)) => v.clone(),
+        _ => None,
+    };
+    let items = match listing {
+        Some(Ok(i)) => i,
+        Some(Err(e)) => {
             eprintln!("rustmad-sync: scan {}: {e}", q.kind);
             return err(StatusCode::INTERNAL_SERVER_ERROR, "scan");
         }
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "scan"),
+        None => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": "hashing", "kind": q.kind})),
+            )
+                .into_response()
+        }
     };
     let limit = q.limit.unwrap_or(1000).clamp(1, 1000);
     let rest: Vec<_> = items
-        .into_iter()
+        .iter()
         .filter(|i| q.after.as_deref().is_none_or(|a| i.id.as_str() > a))
+        .cloned()
         .collect();
     let more = rest.len() > limit;
     let page: Vec<_> = rest.into_iter().take(limit).collect();
