@@ -181,3 +181,35 @@ pub async fn run(cfg: &std::path::Path, kinds: Option<Vec<String>>, first: bool)
         0
     }
 }
+
+/// `rustmad-sync discover [--timeout N] [--hosts a,b]`: one JSON line per node found.
+/// `hosts` (a test seam and a manual list) replaces mDNS and the scan. Exit 0, or
+/// [`EXIT_NOT_RUSTMAD`] when nothing was found.
+pub async fn discover(timeout: u64, hosts: Option<Vec<String>>) -> i32 {
+    let t = Duration::from_secs(timeout.clamp(1, 30));
+    let found = match hosts {
+        Some(h) => {
+            let mut urls = Vec::new();
+            for x in h {
+                match target_url(&x, allow_http()) {
+                    Ok(u) => urls.push(u),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return EXIT_USAGE;
+                    }
+                }
+            }
+            crate::discover::scan(&urls, t).await
+        }
+        None => crate::discover::find(t).await,
+    };
+    for v in &found {
+        println!("{v}");
+    }
+    if found.is_empty() {
+        eprintln!("no rustmad node found");
+        EXIT_NOT_RUSTMAD
+    } else {
+        0
+    }
+}

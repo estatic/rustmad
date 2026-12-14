@@ -9,3 +9,5 @@ mosquitto
 llama-cpp
 # Audio and video tools for the library.
 ffmpeg
+# Node discovery: mdnsd and dns-sd (rc.d/rustmad_mdns, rustmad-sync discover).
+mDNSResponder

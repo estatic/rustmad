@@ -12,6 +12,10 @@ async fn main() {
         ["serve"] => return serve(None).await,
         ["serve", cfg] => return serve(Some(PathBuf::from(cfg))).await,
         ["check", target] => cli::check(target).await,
+        ["discover", rest @ ..] => match discover_args(rest) {
+            Some((t, hosts)) => cli::discover(t, hosts).await,
+            None => usage(),
+        },
         ["run", rest @ ..] => match run_args(rest) {
             Some((cfg, kinds, first)) => cli::run(&cfg, kinds, first).await,
             None => usage(),
@@ -27,7 +31,7 @@ async fn main() {
 
 fn usage() -> i32 {
     eprintln!(
-        "usage: rustmad-sync serve [config]\n       rustmad-sync check <ip|url>\n       rustmad-sync run --config <file> [--kinds k1,k2] [--first]\n       rustmad-sync pair <ip|url> <code> --out <file> --name <own name> --self-url <own url>"
+        "usage: rustmad-sync serve [config]\n       rustmad-sync check <ip|url>\n       rustmad-sync discover [--timeout N]\n       rustmad-sync run --config <file> [--kinds k1,k2] [--first]\n       rustmad-sync pair <ip|url> <code> --out <file> --name <own name> --self-url <own url>"
     );
     2
 }
@@ -44,6 +48,19 @@ fn run_args(rest: &[&str]) -> Option<(PathBuf, Option<Vec<String>>, bool)> {
         }
     }
     Some((cfg?, kinds, first))
+}
+
+fn discover_args(rest: &[&str]) -> Option<(u64, Option<Vec<String>>)> {
+    let (mut t, mut hosts) = (3, None);
+    let mut it = rest.iter();
+    while let Some(k) = it.next() {
+        match *k {
+            "--timeout" => t = it.next()?.parse().ok()?,
+            "--hosts" => hosts = Some(it.next()?.split(',').map(str::to_string).collect()),
+            _ => return None,
+        }
+    }
+    Some((t, hosts))
 }
 
 fn pair_args(target: &str, code: &str, rest: &[&str]) -> Option<cli::PairArgs> {

@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod component;
 pub mod config;
+pub mod discover;
 pub mod http;
 pub mod index;
 pub mod manifest;
