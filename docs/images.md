@@ -44,6 +44,10 @@ The installer starts on the screen. It asks for the language, the components and
 from the distribution in the image. This takes some minutes. A failure shows the end of the
 log and asks `Run the installer again? [Y/n]`; a re-run reuses what is already made.
 
+Before the installer, the first boot asks for your home node: it can find it on the local
+network, pair with a code and copy the books, the index, maps, models and the wiki. See
+[sync.md](sync.md).
+
 ### Answers file (no questions)
 
 To install without questions (a machine without a keyboard, many machines), put a file
@@ -66,6 +70,7 @@ PROVIDER_URL=local
 | `INDEX` | `disk` (the image has no Qdrant) |
 | `MESH_NODE_URL` | the HTTP address of your Meshtastic node (only with `mesh`) |
 | `PROVIDER_URL` | `local` (the llama.cpp jail) or an `http(s)://` URL of an OpenAI-compatible server |
+| `SYNC_PEER`, `SYNC_CODE`, `SYNC_KINDS`, `SYNC_MESH_HELP` | take the data of your home node: see [sync.md](sync.md) |
 
 Every line is checked before anything is made: an unknown key or a bad value stops the
 installer with the line number. The file holds no secrets: each install makes its own tokens

@@ -54,6 +54,10 @@ pub struct AppState {
     ops_token: Option<Arc<str>>,
     /// Токен агента для `/mcp/ops`: предлагает действия, не подтверждает их.
     agent_ops_token: Option<Arc<str>>,
+    /// Token of the sync component: opens only `/ops/sync/*`.
+    sync_ops_token: Option<Arc<str>>,
+    /// Vector size of the embedding model (`embed_dim`).
+    embed_dim: u64,
     allowed_hosts: Arc<Vec<String>>,
     themes_dir: Option<Arc<std::path::PathBuf>>,
     default_theme: Arc<str>,
@@ -98,6 +102,8 @@ impl AppState {
             api_token: None,
             ops_token: None,
             agent_ops_token: None,
+            sync_ops_token: None,
+            embed_dim: 0,
             allowed_hosts: Arc::new(Vec::new()),
             themes_dir: None,
             default_theme: Arc::from("terminal"),
@@ -130,6 +136,25 @@ impl AppState {
     pub fn with_agent_ops_token(mut self, token: Option<String>) -> Self {
         self.agent_ops_token = token.filter(|t| !t.is_empty()).map(Arc::from);
         self
+    }
+
+    /// The sync component token: only `/ops/sync/*`, nothing else. None — sync is off (503).
+    pub fn with_sync_ops_token(mut self, token: Option<String>) -> Self {
+        self.sync_ops_token = token.filter(|t| !t.is_empty()).map(Arc::from);
+        self
+    }
+
+    pub fn with_embed_dim(mut self, dim: u64) -> Self {
+        self.embed_dim = dim;
+        self
+    }
+
+    pub(crate) fn search_service(&self) -> &SearchService {
+        &self.search
+    }
+
+    pub(crate) fn embed_dim(&self) -> u64 {
+        self.embed_dim
     }
 
     pub fn with_ops_token(mut self, token: Option<String>) -> Self {
@@ -405,6 +430,7 @@ impl AppState {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
+        .merge(crate::sync_api::routes())
         .route("/", get(crate::ui::search_page))
         .route("/themes", get(themes_list))
         .route("/theme.css", get(theme_css))
@@ -605,6 +631,20 @@ async fn require_token(State(state): State<AppState>, req: Request, next: Next) 
             return error(StatusCode::NOT_FOUND, "not found");
         };
         if !constant_time_eq(bearer(&req).as_bytes(), mesh.token().as_bytes()) {
+            return error(StatusCode::UNAUTHORIZED, "unauthorized");
+        }
+        return next.run(req).await;
+    }
+    // Sync component: its own token, only on `/ops/sync/*`; the ops token and the UI
+    // session do not open it, and it opens nothing else.
+    if req.uri().path().starts_with("/ops/sync/") {
+        let Some(expected) = &state.sync_ops_token else {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "sync is disabled (no sync_ops_token)",
+            );
+        };
+        if !constant_time_eq(bearer(&req).as_bytes(), expected.as_bytes()) {
             return error(StatusCode::UNAUTHORIZED, "unauthorized");
         }
         return next.run(req).await;

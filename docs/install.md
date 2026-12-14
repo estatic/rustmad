@@ -108,6 +108,12 @@ Disk use: an extract is cut from the VersaTiles planet over HTTP ranges, so only
 A complete FreeBSD system with every component, installed offline at the first boot: see
 [images.md](images.md).
 
+## Node sync
+
+A second node (a laptop) can take the data of your home node and keep in step with it: add
+the `sync` service (`--services=…,sync`), or answer the first-boot questions of the OS image.
+See [sync.md](sync.md).
+
 ## Mode 3 — FreeBSD jails
 
 For FreeBSD 15 servers with Sylve or native jails. The installer runs `installer/install.sh --lang=<lang>`; see [installer/README.md](../installer/README.md) for the services (Qdrant or disk index, Kiwix, Sausagewiki, core, nginx proxy with TLS, ZeroClaw) and the flags.

@@ -25,6 +25,9 @@ pub struct Config {
     /// Токен агента (ZeroClaw) для `/mcp/ops`. Нет — файл `agent-ops.token` рядом с конфигом.
     #[serde(default)]
     pub agent_ops_token: Option<String>,
+    /// Token of the sync component (`rustmad-sync`): opens only `/ops/sync/*`. None — off.
+    #[serde(default)]
+    pub sync_ops_token: Option<String>,
     /// Без токена сервер принимает только loopback-`Host` и эти имена (защита от DNS rebinding).
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
@@ -563,6 +566,9 @@ impl Config {
         }
         if let Some(token) = env("RUSTMAD_AGENT_OPS_TOKEN") {
             cfg.agent_ops_token = Some(token);
+        }
+        if let Some(token) = env("RUSTMAD_SYNC_OPS_TOKEN") {
+            cfg.sync_ops_token = Some(token);
         }
         if let Some(hosts) = env("RUSTMAD_ALLOWED_HOSTS") {
             cfg.allowed_hosts = hosts

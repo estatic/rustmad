@@ -519,6 +519,72 @@ impl AppState {
         self.jobs.router().read().unwrap().clone()
     }
 
+    /// Node sync: the regions this node holds (tiles done), with their files.
+    pub fn sync_regions(&self) -> serde_json::Value {
+        let snap = self.jobs.snapshot();
+        let mut regions: Vec<serde_json::Value> = snap
+            .regions
+            .iter()
+            .filter(|r| r.status == job::RegionStatus::Done && !r.removed)
+            .map(|r| {
+                let stem = catalog::file_stem(&r.id);
+                let pbf = format!("pbf/{stem}.osm.pbf");
+                let has_pbf = self.cfg.dir.join(&pbf).is_file();
+                serde_json::json!({
+                    "id": r.id,
+                    "tiles": format!("tiles/{stem}.pmtiles"),
+                    "pbf": if has_pbf { Some(pbf) } else { None },
+                })
+            })
+            .collect();
+        regions.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        serde_json::json!({
+            "max_zoom": snap.max_zoom,
+            "routing": snap.routing,
+            "sea": snap.sea,
+            "running": snap.state == job::JobState::Running,
+            "regions": regions,
+        })
+    }
+
+    /// Node sync: region files of `req.regions` are in place; add them to the selection
+    /// and run the job without network (`Jobs::start_offline`). A node that already
+    /// holds regions at another zoom refuses (409): tiles of two zooms do not mix.
+    pub fn sync_adopt(&self, req: &SyncAdopt) -> Result<(), MapsError> {
+        let snap = self.jobs.snapshot();
+        let held = snap
+            .regions
+            .iter()
+            .any(|r| r.status == job::RegionStatus::Done && !r.removed);
+        if held && snap.max_zoom != req.max_zoom {
+            return Err(MapsError::Conflict(format!(
+                "this node has maps at zoom {}, the other node at {}",
+                snap.max_zoom, req.max_zoom
+            )));
+        }
+        if self.catalog().is_empty() {
+            if let Ok(c) = catalog::load(&self.cfg) {
+                *self.catalog.write().unwrap() = c;
+            }
+        }
+        let old = Selection::load(&self.cfg.dir)?;
+        let mut sel = Selection {
+            regions: old.regions.clone(),
+            max_zoom: req.max_zoom,
+            routing: old.routing || req.routing,
+            sea: old.sea || req.sea,
+        };
+        if !held {
+            sel.regions.clear();
+        }
+        for id in &req.regions {
+            if !sel.regions.contains(id) {
+                sel.regions.push(id.clone());
+            }
+        }
+        self.jobs.start_offline(sel, &self.catalog())
+    }
+
     pub fn catalog(&self) -> Vec<Region> {
         self.catalog.read().unwrap().clone()
     }
@@ -587,4 +653,15 @@ pub fn human_bytes(b: u64) -> String {
     } else {
         format!("{:.0} KB", (f / K).max(1.0))
     }
+}
+
+/// Body of `POST /api/sync/adopt`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SyncAdopt {
+    pub regions: Vec<String>,
+    pub max_zoom: u8,
+    #[serde(default)]
+    pub routing: bool,
+    #[serde(default)]
+    pub sea: bool,
 }

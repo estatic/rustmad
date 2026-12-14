@@ -63,5 +63,6 @@
   - ✅ Part 3b: library articles with coordinates (geo index from ZIM) — near a point, along the route, on the map and in the print sheet; `library_near` for the assistant
   - ✅ Part 3c: navigator agent — chat switch Assistant / Navigator (Alt+N), `library_along` (route + articles on the way, `report` for chokepoints), skill `agent/skills/navigator.md` (Docker installs it). Checked live with qwen3:8b: right tool 6 of 6; the model still invents descriptions of places
   - 📋 Sea charts, dead reckoning
+- 🚧 Node sync (`rustmad-sync`): a new node takes the books, index, maps, models and wiki of the home node at first boot (find by mDNS or a LAN scan, pair with a code), then both sync two-way, append only, wiki pages merged ([docs](docs/sync.md)); a smoke test of a migration in CI; not yet checked on hardware
 - 📋 Radio: work with RTL-SDR receivers
 - 📋 Learning (Kolibri)

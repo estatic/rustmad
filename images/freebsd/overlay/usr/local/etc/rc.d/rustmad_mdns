@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_mdns
+# REQUIRE: NETWORKING mdnsd
+#
+# rustmad OS image: announces this node on the LAN by mDNS (_rustmad._tcp, port 443) under
+# its host name, so a new node finds it (`rustmad-sync discover`). Needs mdnsd
+# (mDNSResponder).
+
+. /etc/rc.subr
+
+name=rustmad_mdns
+rcvar=rustmad_mdns_enable
+pidfile=/var/run/${name}.pid
+start_cmd="${name}_start"
+
+rustmad_mdns_start() {
+    daemon -r -P "$pidfile" -T "$name" dns-sd -R "$(hostname -s)" _rustmad._tcp local 443
+}
+
+load_rc_config $name
+: "${rustmad_mdns_enable:=NO}"
+
+run_rc_command "$1"
