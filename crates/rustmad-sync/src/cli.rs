@@ -173,6 +173,12 @@ pub async fn run(cfg: &std::path::Path, kinds: Option<Vec<String>>, first: bool)
         }
     };
     let state = std::sync::Arc::new(crate::AppState::new(c));
+    if first {
+        // The kinds of the migration stay the default of the scheduled runs.
+        if let Err(e) = crate::run::save_default_kinds(&state.cfg.data_dir, kinds.as_deref()) {
+            eprintln!("rustmad-sync: kinds not saved: {e}");
+        }
+    }
     let rep = crate::run::run_once(&state, kinds, !first).await;
     println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
     if rep.error.is_some() {

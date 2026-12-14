@@ -263,3 +263,33 @@ async fn huge_listed_sizes_do_not_wrap_the_disk_check() {
     assert!(r.error.as_deref().unwrap_or("").contains("disk"), "{r:?}");
     assert!(!a.state.runner.is_busy());
 }
+
+#[tokio::test]
+async fn run_refused_while_another_process_holds_the_lock() {
+    use fs4::fs_std::FileExt;
+    let (a, _b) = two().await;
+    let dir = &a.state.cfg.data_dir;
+    std::fs::create_dir_all(dir).unwrap();
+    let f = std::fs::File::create(dir.join("run.lock")).unwrap();
+    assert!(f.try_lock_exclusive().unwrap());
+    let r = run::run_once(&a.state, None, false).await;
+    assert_eq!(r.error.as_deref(), Some("a sync run is busy"));
+    assert!(a.state.runner.start(a.state.clone(), None, false).is_err());
+    FileExt::unlock(&f).unwrap();
+    let r = run::run_once(&a.state, None, false).await;
+    assert_eq!(r.error, None, "{r:?}");
+}
+
+#[tokio::test]
+async fn kinds_chosen_at_migration_stay_the_default() {
+    let (a, b) = two().await;
+    put(&b, "y.zim", b"yyy");
+    run::save_default_kinds(&a.state.cfg.data_dir, Some(&["wiki".to_string()])).unwrap();
+    let r = run::run_once(&a.state, None, false).await;
+    assert!(r.kinds.iter().all(|k| k.kind != "books"), "{r:?}");
+    assert!(!lib(&a).join("y.zim").exists());
+    run::save_default_kinds(&a.state.cfg.data_dir, None).unwrap();
+    let r = run::run_once(&a.state, None, false).await;
+    assert_eq!(r.error, None, "{r:?}");
+    assert!(lib(&a).join("y.zim").exists());
+}

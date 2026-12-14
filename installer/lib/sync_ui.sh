@@ -233,7 +233,7 @@ sync_answers() {
     return 0
 }
 
-# sync_migrate — the first pull in the sync jail, progress on the console. Code 0 always;
+# sync_migrate — the first pull in the sync jail (as the rustmad user, the owner of the data), progress on the console. Code 0 always;
 # on failure a message: the next sync resumes it.
 sync_migrate() {
     [ -n "$SYNC_PEER_FILE" ] || return 0
@@ -241,7 +241,7 @@ sync_migrate() {
     [ -z "$SYNC_KINDS" ] || set -- "$@" --kinds "$SYNC_KINDS"
     echo "rustmad: taking the data of the home node..."
     _rcf=$SYNC_STATE/migrate.rc
-    { jexec rustmad-sync rustmad-sync "$@" 2>&1; echo $? > "$_rcf"; } | tee -a "${RUSTMAD_CONSOLE:-/dev/console}" > "$SYNC_STATE/migrate.log" 2>/dev/null
+    { jexec -U rustmad rustmad-sync rustmad-sync "$@" 2>&1; echo $? > "$_rcf"; } | tee -a "${RUSTMAD_CONSOLE:-/dev/console}" > "$SYNC_STATE/migrate.log" 2>/dev/null
     _rc=$(cat "$_rcf" 2>/dev/null || echo 1)
     rm -f "$_rcf"
     if [ "$_rc" != 0 ]; then

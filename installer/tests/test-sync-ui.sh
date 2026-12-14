@@ -85,7 +85,7 @@ check "enter_paired" "$(calls 'rustmad-sync pair https://192.0.2.9 ABCD-2345 --o
 check "enter_pair_name" "$(calls 'pair .* --name laptop --self-url https://192.0.2.50')" "1"
 check "enter_install_with_peer" "$(calls "^install --sync-peer-file=$T/sync/peer.json")" "1"
 check "enter_peer_file_mode" "$(stat -c %a "$T/sync/peer.json" 2>/dev/null)" "600"
-check "enter_migration_all" "$(grep '^jexec' "$T/calls")" "jexec rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first"
+check "enter_migration_all" "$(grep '^jexec' "$T/calls")" "jexec -U rustmad rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first"
 check "enter_mesh_help" "$(calls 'msgbox .*Meshtastic')" "1"
 check "enter_done" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "1"
 check "enter_no_gpu_warning" "$(calls 'without a graphics card')" "0"
@@ -129,12 +129,12 @@ printf 'kind\tmodels\t%s\t1\nmodel\tchat\t%s\tchat/qwen-7b.gguf\n' $((7 * GIB)) 
 printf -- '-\n-\n0 ABCD-2345\n' > "$T/q"
 fb
 check "gpu_warning" "$(calls 'msgbox .*chat/qwen-7b.gguf.*without a graphics card')" "1"
-check "gpu_model_kept" "$(grep '^jexec' "$T/calls")" "jexec rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first"
+check "gpu_model_kept" "$(grep '^jexec' "$T/calls")" "jexec -U rustmad rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first"
 
 # Some kinds chosen: only they are migrated.
 reset; printf -- '-\n-\n0 ABCD-2345\n0 books wiki\n' > "$T/q"
 fb
-check "some_kinds" "$(grep '^jexec' "$T/calls")" "jexec rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first --kinds books,wiki"
+check "some_kinds" "$(grep '^jexec' "$T/calls")" "jexec -U rustmad rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first --kinds books,wiki"
 
 # The answers file: no dialog at all.
 reset; printf 'LANG=en\nSYNC_PEER=192.0.2.9\nSYNC_CODE=ABCD-2345\nSYNC_KINDS=books,maps\nSYNC_MESH_HELP=0\n' > "$T/answers"
@@ -143,7 +143,7 @@ check "answers_exit" "$?" "0"
 check "answers_no_dialog" "$(calls bsddialog)" "0"
 check "answers_paired" "$(calls 'rustmad-sync pair 192.0.2.9 ABCD-2345')" "1"
 check "answers_install" "$(calls "^install --answers=$T/answers --sync-peer-file=$T/sync/peer.json")" "1"
-check "answers_kinds" "$(grep '^jexec' "$T/calls")" "jexec rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first --kinds books,maps"
+check "answers_kinds" "$(grep '^jexec' "$T/calls")" "jexec -U rustmad rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first --kinds books,maps"
 
 # SYNC_PEER=auto at first boot: no search, no pairing, the normal install.
 reset; printf 'LANG=en\nSYNC_PEER=auto\nSYNC_CODE=ABCD-2345\n' > "$T/answers"

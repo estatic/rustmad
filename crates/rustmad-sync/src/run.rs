@@ -60,6 +60,8 @@ pub struct Busy;
 
 pub struct Runner {
     busy: AtomicBool,
+    /// `data_dir/run.lock`, held while a run is busy: one run per node, the CLI included.
+    lock: Mutex<Option<std::fs::File>>,
     progress: Mutex<Progress>,
     /// Test hook: the free bytes the disk check sees.
     pub free_override: Mutex<Option<u64>>,
@@ -69,6 +71,7 @@ impl Default for Runner {
     fn default() -> Self {
         Runner {
             busy: AtomicBool::new(false),
+            lock: Mutex::new(None),
             progress: Mutex::new(Progress {
                 state: "idle".into(),
                 ..Default::default()
@@ -87,11 +90,31 @@ impl Runner {
         self.busy.load(Ordering::SeqCst)
     }
 
-    fn take(&self) -> Result<(), Busy> {
+    fn take(&self, data_dir: &std::path::Path) -> Result<(), Busy> {
+        use fs4::fs_std::FileExt;
         self.busy
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .map(|_| ())
-            .map_err(|_| Busy)
+            .map_err(|_| Busy)?;
+        // Another process (the installer's migration, or the daemon) may run on the same data.
+        let f = std::fs::create_dir_all(data_dir)
+            .and_then(|_| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(data_dir.join("run.lock"))
+            })
+            .and_then(|f| f.try_lock_exclusive().map(|ok| ok.then_some(f)));
+        match f {
+            Ok(Some(f)) => {
+                *self.lock.lock().unwrap() = Some(f);
+                Ok(())
+            }
+            _ => {
+                self.busy.store(false, Ordering::SeqCst);
+                Err(Busy)
+            }
+        }
     }
 
     /// Starts a run in the background. `kinds`: None — all.
@@ -101,7 +124,7 @@ impl Runner {
         kinds: Option<Vec<String>>,
         ask_peer: bool,
     ) -> Result<(), Busy> {
-        self.take()?;
+        self.take(&state.cfg.data_dir)?;
         self.begin();
         tokio::spawn(async move {
             run_taken(&state, kinds, ask_peer).await;
@@ -145,7 +168,7 @@ pub async fn run_once(
     kinds: Option<Vec<String>>,
     ask_peer: bool,
 ) -> RunReport {
-    if state.runner.take().is_err() {
+    if state.runner.take(&state.cfg.data_dir).is_err() {
         return RunReport {
             error: Some("a sync run is busy".into()),
             ..Default::default()
@@ -160,6 +183,8 @@ struct Release<'a>(&'a Runner);
 
 impl Drop for Release<'_> {
     fn drop(&mut self) {
+        // Closing the file drops the lock.
+        self.0.lock.lock().unwrap().take();
         self.0.busy.store(false, Ordering::SeqCst);
     }
 }
@@ -254,6 +279,7 @@ fn steps(state: &AppState) -> Vec<String> {
 async fn run_inner(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: bool) -> RunReport {
     let mut rep = RunReport::default();
     let all = steps(state);
+    let kinds = kinds.or_else(|| default_kinds(&state.cfg.data_dir));
     let want: Vec<String> = match kinds {
         None => all.clone(),
         Some(k) => {
@@ -523,4 +549,28 @@ pub async fn schedule(state: Arc<AppState>) {
             eprintln!("sync: schedule: {r}");
         }
     }
+}
+
+const DEFAULT_KINDS: &str = "kinds.json";
+
+/// Keeps the kinds chosen at the migration as the default of later runs
+/// (`None` — all kinds). Written in `data_dir`.
+pub fn save_default_kinds(dir: &std::path::Path, kinds: Option<&[String]>) -> std::io::Result<()> {
+    let p = dir.join(DEFAULT_KINDS);
+    match kinds {
+        None => match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+        Some(k) => {
+            std::fs::create_dir_all(dir)?;
+            std::fs::write(&p, serde_json::to_vec(k).unwrap_or_default())
+        }
+    }
+}
+
+/// The kinds saved by [`save_default_kinds`]; None — all.
+fn default_kinds(dir: &std::path::Path) -> Option<Vec<String>> {
+    let b = std::fs::read(dir.join(DEFAULT_KINDS)).ok()?;
+    serde_json::from_slice(&b).ok()
 }
