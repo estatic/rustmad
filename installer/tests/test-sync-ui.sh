@@ -145,6 +145,12 @@ check "answers_paired" "$(calls 'rustmad-sync pair 192.0.2.9 ABCD-2345')" "1"
 check "answers_install" "$(calls "^install --answers=$T/answers --sync-peer-file=$T/sync/peer.json")" "1"
 check "answers_kinds" "$(grep '^jexec' "$T/calls")" "jexec rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first --kinds books,maps"
 
+# SYNC_PEER=auto at first boot: no search, no pairing, the normal install.
+reset; printf 'LANG=en\nSYNC_PEER=auto\nSYNC_CODE=ABCD-2345\n' > "$T/answers"
+fb
+check "answers_auto_no_discover" "$(calls 'rustmad-sync')" "0"
+check "answers_auto_install_plain" "$(grep '^install' "$T/calls")" "install --answers=$T/answers"
+
 # A failed migration does not fail the install.
 reset; printf -- '-\n-\n0 ABCD-2345\n' > "$T/q"; echo 1 > "$T/run-rc"
 fb
@@ -156,8 +162,11 @@ check "failed_migration_message" "$(grep -c 'Migration stopped.*Settings → Syn
 . "$INSTALLER_LIB/common.sh"
 . "$INSTALLER_LIB/deps.sh"
 . "$INSTALLER_LIB/answers.sh"
-printf 'SYNC_PEER=auto\nSYNC_CODE=ABCD-2345\nSYNC_KINDS=all\nSYNC_MESH_HELP=1\n' > "$T/a1"
+printf 'SYNC_PEER=192.0.2.9\nSYNC_CODE=ABCD-2345\nSYNC_KINDS=all\nSYNC_MESH_HELP=1\n' > "$T/a1"
 check "answers_keys_valid" "$( (answers_load "$T/a1") >/dev/null 2>&1; echo $?)" "0"
+# auto would send the code to whatever node answers first on the LAN: not unattended.
+printf 'SYNC_PEER=auto\n' > "$T/a4"
+check "answers_auto_refused" "$( (answers_load "$T/a4") >/dev/null 2>&1; echo $?)" "2"
 printf 'SYNC_PEER=10.0.0.1;reboot\n' > "$T/a2"
 check "answers_bad_peer" "$( (answers_load "$T/a2") >/dev/null 2>&1; echo $?)" "2"
 printf 'SYNC_KINDS=books,secrets\n' > "$T/a3"

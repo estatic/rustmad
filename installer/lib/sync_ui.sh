@@ -208,7 +208,7 @@ sync_screens() {
     fi
 }
 
-# sync_answers <file> — the same without dialogs: SYNC_PEER (auto | IP | empty = no),
+# sync_answers <file> — the same without dialogs: SYNC_PEER (IP | empty = no),
 # SYNC_CODE, SYNC_KINDS (all | a,b), SYNC_MESH_HELP (0/1). install.sh checks the values.
 sync_answers() {
     _get() { tr -d '\r' < "$1" | sed -n "s/^$2=//p" | head -n 1; }
@@ -216,13 +216,11 @@ sync_answers() {
     [ -n "$_peer" ] || return 0
     _code=$(_get "$1" SYNC_CODE)
     [ -n "$_code" ] || { echo "rustmad: SYNC_PEER without SYNC_CODE: install without the home node"; return 0; }
+    # No search here: the code would go to whatever node answers first on the LAN, and
+    # nothing would show the user which node that was. An explicit address only.
     if [ "$_peer" = auto ]; then
-        _found=$("$SYNC_BIN" discover 2>/dev/null)
-        if [ "$(printf '%s\n' "$_found" | grep -c '"url"')" -ne 1 ]; then
-            echo "rustmad: SYNC_PEER=auto needs exactly one node on the LAN: give its IP; install without the home node"
-            return 0
-        fi
-        _peer=$(printf '%s' "$_found" | json_get url)
+        echo "rustmad: SYNC_PEER=auto is not used without the screens: give the IP of the home node; install without it"
+        return 0
     fi
     if ! _sync_pair "$_peer" "$_code"; then
         echo "rustmad: pairing with $_peer failed: install without the home node"

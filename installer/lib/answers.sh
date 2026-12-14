@@ -2,8 +2,8 @@
 # empty lines; Windows line ends are fine (the file is edited on any computer). Every line is
 # checked before anything is changed; a bad line stops the installer (code 2) with its number.
 # Keys: LANG, SERVICES, MESH_NODE_URL, PROVIDER_URL (a URL or "local"), INDEX; the home node
-# (rustmad-firstboot.sh reads them, here they are only checked): SYNC_PEER (auto or an
-# address), SYNC_CODE, SYNC_KINDS (all or a,b of books uploads index maps models wiki),
+# (rustmad-firstboot.sh reads them, here they are only checked): SYNC_PEER (the address
+# of the home node), SYNC_CODE, SYNC_KINDS (all or a,b of books uploads index maps models wiki),
 # SYNC_MESH_HELP (0 or 1).
 
 # answers_load <file> — check the file, then set the installer options; --yes from here on.
@@ -51,7 +51,8 @@ answers_load() {
                 _a_index=$_v
                 ;;
             SYNC_PEER)
-                case $_v in "" | *[!A-Za-z0-9.:-]*) die 2 "answers line $_n: SYNC_PEER is auto or an IP address" ;; esac
+                # No "auto": unattended, the code would go to the first node that answers.
+                case $_v in "" | auto | *[!A-Za-z0-9.:-]*) die 2 "answers line $_n: SYNC_PEER is the IP address of the home node" ;; esac
                 ;;
             SYNC_CODE)
                 case $_v in "" | *[!A-Za-z0-9\ -]*) die 2 "answers line $_n: SYNC_CODE: letters, digits, - and spaces" ;; esac
