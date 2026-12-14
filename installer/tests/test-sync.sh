@@ -60,6 +60,7 @@ check "peer_file_mode" "$(grep -c 'peer.json 600 rustmad' "$TMP/jexec.log")" "1"
 check "peer_file_copied" "$(cat "$TMP/peer.seen")" '{"name":"home","url":"https://10.0.0.9"}'
 check "proxy_sync_locations" "$(grep -c 'location ^~ /sync/\|location = /.well-known/rustmad' "$TMP/default-https.seen")" "2"
 check "proxy_sync_address" "$(grep -c 'proxy_pass http://[0-9.]*:8098;' "$TMP/default-https.seen")" "2"
+check "proxy_sync_own_rate" "$(grep -c '^limit_req_zone \$binary_remote_addr zone=sync:1m rate=200r/s;\|limit_req zone=sync burst=400 nodelay;' "$TMP/default-https.seen")" "2"
 check "proxy_rest_closed" "$(grep -c 'return 444;' "$TMP/default-https.seen")" "1"
 check "proxy_reloaded" "$(grep -c 'nginx -t' "$TMP/jexec.log")" "1"
 check "sync_registered" "$(grep -c 'component sync' "$TMP/out")" "1"
