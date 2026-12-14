@@ -11,7 +11,7 @@ check "no_duplicates" "$(deps_order qdrant core qdrant)" "qdrant core"
 check "alone" "$(deps_order kiwix)" "kiwix"
 check "unknown_service_exit_2" "$( (deps_order core redis) >/dev/null 2>&1; echo $?)" "2"
 msg=$( (deps_order redis) 2>&1)
-case "$msg" in *"unknown service: redis (available: qdrant llm mqtt kiwix sausagewiki core fetch maps mesh assistant)"*) r=yes ;; *) r="$msg" ;; esac
+case "$msg" in *"unknown service: redis (available: qdrant llm mqtt kiwix sausagewiki core fetch maps mesh sync assistant)"*) r=yes ;; *) r="$msg" ;; esac
 check "unknown_service_message" "$r" "yes"
 check "maps_pulls_fetch" "$(deps_order maps)" "fetch maps"
 check "mesh_alone" "$(deps_order mesh)" "mesh"

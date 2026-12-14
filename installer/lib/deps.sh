@@ -3,8 +3,9 @@
 # maps need fetch (the download queue); mesh (the mesh BBS) needs only the core; llm, kiwix, sausagewiki are optional; the proxy is part of core.
 # mqtt — the bundled broker; it comes before core (the core config holds its address).
 # assistant — ZeroClaw (OS image only); after core and llm.
+# sync — node sync (rustmad-sync); needs the core (its index and library).
 
-SERVICES="qdrant llm mqtt kiwix sausagewiki core fetch maps mesh assistant"
+SERVICES="qdrant llm mqtt kiwix sausagewiki core fetch maps mesh sync assistant"
 
 # deps_order <svc...> — services with dependencies in install order, space-separated.
 # Arguments — words or a comma-separated list. An unknown service — exit with code 2.
@@ -25,6 +26,7 @@ deps_order() {
             _want="$_want core "
             ;;
     esac
+    case "$_want" in *" sync "*) _want="$_want core " ;; esac
     case "$_want" in *" core "*) [ "${INDEX:-qdrant}" = qdrant ] && _want="$_want qdrant " ;; esac
     # Components download through the queue (fetch).
     case "$_want" in *" maps "*) _want="$_want fetch " ;; esac

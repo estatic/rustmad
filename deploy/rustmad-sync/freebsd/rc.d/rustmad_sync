@@ -1,0 +1,44 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_sync
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# The rustmad-sync service (node sync).
+#
+# rc.conf:
+#   rustmad_sync_enable="YES"
+#   rustmad_sync_user="rustmad"                             # default
+#   rustmad_sync_config="/usr/local/etc/rustmad/sync.toml"  # default
+#
+# sync.toml: owner root, group rustmad, mode 640; the token file (token_file): 600 rustmad.
+# Service output goes to syslog with the tag rustmad_sync.
+
+. /etc/rc.subr
+
+name=rustmad_sync
+rcvar=rustmad_sync_enable
+
+load_rc_config $name
+
+: ${rustmad_sync_enable:="NO"}
+: ${rustmad_sync_user:="rustmad"}
+: ${rustmad_sync_config:="/usr/local/etc/rustmad/sync.toml"}
+
+pidfile="/var/run/${name}.pid"
+rustmad_sync_bin="/usr/local/bin/rustmad-sync"
+command="/usr/sbin/daemon"
+command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_sync_bin} serve ${rustmad_sync_config}"
+
+start_precmd="${name}_precmd"
+
+rustmad_sync_precmd()
+{
+    install -o "${rustmad_sync_user}" -m 644 /dev/null "${pidfile}"
+    if [ ! -r "${rustmad_sync_config}" ]; then
+        echo "${name}: config ${rustmad_sync_config} not found"
+        return 1
+    fi
+}
+
+run_rc_command "$1"
