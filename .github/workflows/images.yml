@@ -24,6 +24,7 @@ jobs:
           copyback: true
           prepare: |
             pkg install -y rust git qemu-tools xorriso
+            kldload -n pf
           run: |
             set -e
             sh images/tests/freebsd-net.sh
