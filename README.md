@@ -126,7 +126,7 @@ Secrets (tokens, provider addresses) are never changed through the assistant: ed
 
 Documentation in Russian: [docs/ru/](docs/ru/README.md).
 
-More: [application language](docs/i18n.md), [disk index and migration from Qdrant](docs/disk-index.md), [web import](docs/web-import.md), [component contract](docs/component-contract.md), [security and TLS](docs/security-tls.md), [search quality](docs/search-quality.md), [FreeBSD installer](installer/README.md).
+More: [application language](docs/i18n.md), [disk index and migration from Qdrant](docs/disk-index.md), [web import](docs/web-import.md), [component contract](docs/component-contract.md), [security and TLS](docs/security-tls.md), [search quality](docs/search-quality.md), [node sync](docs/sync.md), [FreeBSD installer](installer/README.md).
 
 ## Roadmap
 
