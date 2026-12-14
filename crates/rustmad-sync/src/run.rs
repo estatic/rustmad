@@ -300,8 +300,6 @@ async fn run_inner(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: 
     let peer_name = crate::peer::load(&state.cfg.peer_file)
         .map(|p| p.name)
         .unwrap_or_default();
-    let mut books: Vec<String> = Vec::new();
-    let mut uploads: Vec<String> = Vec::new();
     for step in &want {
         state.runner.set(|p| {
             p.kind = step.clone();
@@ -311,7 +309,7 @@ async fn run_inner(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: 
             p.eta_secs = None;
         });
         let r = match step.as_str() {
-            "index" => index_step(state, &conn, &books, &uploads)
+            "index" => index_step(state, &conn)
                 .await
                 .map(|s| rep.index = s),
             "maps" => maps_step(state, &conn).await.map(|s| rep.maps = s),
@@ -323,13 +321,16 @@ async fn run_inner(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: 
             }),
             kind => match pull_kind(state, &conn, kind).await {
                 Ok(Some((kr, got))) => {
-                    match kind {
-                        "books" => books = got,
-                        "uploads" => uploads = got,
-                        _ => {}
-                    }
                     rep.kinds.push(kr);
-                    Ok(())
+                    // Kept until the core adopted them, over any number of runs.
+                    if matches!(kind, "books" | "uploads") && !got.is_empty() {
+                        let mut p = Pending::load(&state.cfg.data_dir);
+                        p.add(kind, got);
+                        p.save(&state.cfg.data_dir)
+                            .map_err(|e| format!("adopt list not saved: {e}"))
+                    } else {
+                        Ok(())
+                    }
                 }
                 Ok(None) => Ok(()),
                 Err(e) => Err(e),
@@ -337,6 +338,13 @@ async fn run_inner(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: 
         };
         if let Err(e) = r {
             rep.error = Some(format!("{step}: {e}"));
+            return rep;
+        }
+    }
+    // A run without the index step still hands the received files to the core.
+    if !want.iter().any(|s| s == "index") {
+        if let Err(e) = adopt_new(state).await {
+            rep.error = Some(format!("index: {e}"));
             return rep;
         }
     }
@@ -433,27 +441,90 @@ async fn pull_kind(
     Ok(Some((kr, got)))
 }
 
-async fn index_step(
-    state: &AppState,
-    conn: &Conn,
-    books: &[String],
-    uploads: &[String],
-) -> Result<Option<String>, String> {
-    if state.cfg.core_url.is_empty() {
-        return Ok(None);
+/// Received books and uploads not yet adopted by the core (`data_dir/adopt-pending.json`).
+#[derive(Default, Serialize, serde::Deserialize)]
+struct Pending {
+    books: Vec<String>,
+    uploads: Vec<String>,
+}
+
+const PENDING: &str = "adopt-pending.json";
+
+impl Pending {
+    fn load(dir: &std::path::Path) -> Pending {
+        std::fs::read(dir.join(PENDING))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
-    let core = Core::new(
-        state.http.clone(),
-        &state.cfg.core_url,
-        &state.cfg.core_token,
-    );
-    let r = index::sync(conn, &core, uploads).await?;
+
+    fn add(&mut self, kind: &str, got: Vec<String>) {
+        let v = if kind == "books" { &mut self.books } else { &mut self.uploads };
+        for g in got {
+            if !v.contains(&g) {
+                v.push(g);
+            }
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.books.is_empty() && self.uploads.is_empty()
+    }
+
+    fn save(&self, dir: &std::path::Path) -> std::io::Result<()> {
+        let p = dir.join(PENDING);
+        if self.is_empty() {
+            return match std::fs::remove_file(&p) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        std::fs::create_dir_all(dir)?;
+        let t = dir.join(format!("{PENDING}.tmp"));
+        std::fs::write(&t, serde_json::to_vec(self).unwrap_or_default())?;
+        std::fs::rename(t, p)
+    }
+}
+
+fn core_of(state: &AppState) -> Option<Core> {
+    (!state.cfg.core_url.is_empty()).then(|| {
+        Core::new(
+            state.http.clone(),
+            &state.cfg.core_url,
+            &state.cfg.core_token,
+        )
+    })
+}
+
+/// Adopts the pending files as new (the core indexes them), then clears the list.
+async fn adopt_new(state: &AppState) -> Result<(), String> {
+    let Some(core) = core_of(state) else {
+        return Ok(());
+    };
+    let p = Pending::load(&state.cfg.data_dir);
+    for f in p.books.iter().chain(&p.uploads) {
+        core.adopt(f, false).await?;
+    }
+    Pending::default()
+        .save(&state.cfg.data_dir)
+        .map_err(|e| format!("adopt list not cleared: {e}"))
+}
+
+async fn index_step(state: &AppState, conn: &Conn) -> Result<Option<String>, String> {
+    let Some(core) = core_of(state) else {
+        return Ok(None);
+    };
+    let p = Pending::load(&state.cfg.data_dir);
+    let r = index::sync(conn, &core, &p.uploads).await?;
     // Points of received books come only with the same model: else index them here.
     if r.skipped.is_some() {
-        for b in books {
+        for b in &p.books {
             core.adopt(b, false).await?;
         }
     }
+    Pending::default()
+        .save(&state.cfg.data_dir)
+        .map_err(|e| format!("adopt list not cleared: {e}"))?;
     Ok(Some(match &r.skipped {
         Some(why) => why.clone(),
         None => format!(

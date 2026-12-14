@@ -293,3 +293,51 @@ async fn kinds_chosen_at_migration_stay_the_default() {
     assert_eq!(r.error, None, "{r:?}");
     assert!(lib(&a).join("y.zim").exists());
 }
+
+/// Two paired nodes with books and a core each; the embed models differ (books are adopted).
+async fn two_with_cores(a_core: Option<&str>) -> (Node, Node, common::fake_core::Shared) {
+    use common::fake_core::{self, CORE_TOKEN};
+    let (ua, da) = fake_core::start("e", vec![]).await;
+    let (ub, _db) = fake_core::start("f", vec![]).await;
+    let ua = a_core.map(str::to_string).unwrap_or(ua);
+    let core = |u: &str| format!("core_url = \"{u}\"\ncore_token = \"{CORE_TOKEN}\"\n{BOOKS}");
+    let a = serve_with("a", &core(&ua)).await;
+    let b = serve_with("b", &core(&ub)).await;
+    let key = [7u8; 32];
+    let mk = |name: &str, url: &str, role| Peer {
+        name: name.into(),
+        url: url.into(),
+        key,
+        cert_sha256: None,
+        paired_at: 1,
+        role,
+    };
+    peer::save(&a.state.cfg.peer_file, &mk("b", &b.base, Role::Issuer)).unwrap();
+    peer::save(&b.state.cfg.peer_file, &mk("a", &a.base, Role::Joiner)).unwrap();
+    (a, b, da)
+}
+
+#[tokio::test]
+async fn books_pulled_without_the_index_step_are_still_adopted() {
+    let (a, b, da) = two_with_cores(None).await;
+    put(&b, "y.zim", b"yyy");
+    let r = run::run_once(&a.state, Some(vec!["books".into()]), false).await;
+    assert_eq!(r.error, None, "{r:?}");
+    assert_eq!(da.lock().unwrap().adopted, [("y.zim".to_string(), false)]);
+}
+
+#[tokio::test]
+async fn adopt_left_by_a_failed_index_step_is_done_by_the_next_run() {
+    let (a, b, _) = two_with_cores(Some("http://127.0.0.1:9")).await;
+    put(&b, "y.zim", b"yyy");
+    let r = run::run_once(&a.state, None, false).await;
+    assert!(r.error.as_deref().unwrap_or("").starts_with("index"), "{r:?}");
+    // The core is back: a new service on the same data.
+    let (u, d) = common::fake_core::start("e", vec![]).await;
+    let mut cfg = (*a.state.cfg).clone();
+    cfg.core_url = u;
+    let s = std::sync::Arc::new(rustmad_sync::AppState::new(cfg));
+    let r = run::run_once(&s, None, false).await;
+    assert_eq!(r.error, None, "{r:?}");
+    assert_eq!(d.lock().unwrap().adopted, [("y.zim".to_string(), false)]);
+}
