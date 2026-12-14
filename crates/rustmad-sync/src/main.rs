@@ -87,11 +87,32 @@ async fn serve(path: Option<PathBuf>) {
         }
     };
     eprintln!("rustmad-sync: listening on {listen}");
+    let presence = match cfg.mqtt.clone() {
+        Some(m) => match rustmad_component::presence::start(
+            m.to_presence(),
+            rustmad_sync::component::manifest(&cfg.base_url),
+        )
+        .await
+        {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("rustmad-sync: presence: {e}");
+                std::process::exit(2);
+            }
+        },
+        None => {
+            eprintln!("rustmad-sync: no [mqtt] broker: the core will not show Sync in its menu");
+            None
+        }
+    };
     let state = Arc::new(AppState::new(cfg));
     tokio::spawn(rustmad_sync::run::schedule(state.clone()));
     let served = axum::serve(listener, http::router(state))
         .with_graceful_shutdown(shutdown_signal())
         .await;
+    if let Some(p) = presence {
+        p.shutdown().await;
+    }
     if let Err(e) = served {
         eprintln!("rustmad-sync: {e}");
         std::process::exit(1);

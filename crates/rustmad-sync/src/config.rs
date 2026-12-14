@@ -41,6 +41,46 @@ pub struct Config {
     /// Receive limit in Mbit/s; 0 — none.
     #[serde(default)]
     pub rate_limit_mbps: u64,
+    /// Address the core uses for this component (the manifest's base_url).
+    #[serde(default = "default_base_url")]
+    pub base_url: String,
+    /// The broker for presence (the core shows "Sync" in its menu only with it).
+    #[serde(default)]
+    pub mqtt: Option<MqttConf>,
+}
+
+fn default_base_url() -> String {
+    "http://127.0.0.1:8098".into()
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MqttConf {
+    pub host: String,
+    #[serde(default = "default_mqtt_port")]
+    pub port: u16,
+    #[serde(default = "default_mqtt_user")]
+    pub user: String,
+    pub password: String,
+}
+
+fn default_mqtt_port() -> u16 {
+    1883
+}
+
+fn default_mqtt_user() -> String {
+    "rustmad".into()
+}
+
+impl MqttConf {
+    pub fn to_presence(&self) -> rustmad_component::presence::MqttCfg {
+        rustmad_component::presence::MqttCfg {
+            host: self.host.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            password: self.password.clone(),
+        }
+    }
 }
 
 /// One kind of synced data and its folder.

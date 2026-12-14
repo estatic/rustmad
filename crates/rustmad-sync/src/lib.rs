@@ -3,6 +3,7 @@
 //! `docs/superpowers/specs/2026-12-12-node-sync-design.md`.
 
 pub mod cli;
+pub mod component;
 pub mod config;
 pub mod http;
 pub mod index;

@@ -20,6 +20,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/state", get(api_state))
         .route("/api/pair/code", post(api_pair_code))
         .route("/api/run", post(api_run))
+        .route("/api/pair/forget", post(api_forget))
+        .route("/api/wiki-check/clear", post(api_check_clear))
+        .route("/ui/", get(crate::component::page))
+        .route("/static/{name}", get(crate::component::static_file))
         .with_state(state.clone());
     let api = rustmad_component::auth::require_token(api, token, "/health");
     let peer = Router::new()
@@ -63,6 +67,8 @@ async fn api_state(State(s): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({
         "peer": p.map(|p| json!({"name": p.name, "url": p.url, "paired_at": p.paired_at})),
         "run": run,
+        "next_run": crate::component::next_run(&s),
+        "wiki_check": crate::component::wiki_check(&s),
     }))
 }
 
@@ -444,5 +450,27 @@ async fn sync_run(State(s): State<Arc<AppState>>) -> Response {
     match s.runner.start(s.clone(), None, false) {
         Ok(()) => (StatusCode::ACCEPTED, Json(json!({"ok": true}))).into_response(),
         Err(_) => err(StatusCode::CONFLICT, "busy"),
+    }
+}
+
+/// "Break pair": the peer file goes; data stays on both nodes.
+async fn api_forget(State(s): State<Arc<AppState>>) -> Response {
+    let _g = s.peer_lock.lock().await;
+    match crate::peer::forget(&s.cfg.peer_file) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => {
+            eprintln!("rustmad-sync: forget: {e}");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "forget")
+        }
+    }
+}
+
+async fn api_check_clear(State(s): State<Arc<AppState>>, Json(b): Json<SlugQ>) -> Response {
+    match crate::component::clear_check(&s, &b.slug) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => {
+            eprintln!("rustmad-sync: wiki check: {e}");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "check")
+        }
     }
 }

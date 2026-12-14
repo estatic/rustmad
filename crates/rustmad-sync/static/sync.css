@@ -1,0 +1,5 @@
+#sync .sync-danger { color: #b00020; }
+#sync #sync-code { font-size: 2rem; letter-spacing: .2em; font-family: monospace; }
+#sync .sync-hint { opacity: .8; }
+#sync progress { width: 100%; max-width: 32rem; }
+#sync ul { padding-left: 1.2rem; }
