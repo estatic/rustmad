@@ -195,6 +195,11 @@ pub async fn connect(state: &AppState) -> Result<Conn, String> {
 /// As [`connect`], starting from `offset` seconds (tests).
 pub async fn connect_from(state: &AppState, offset: i64) -> Result<Conn, String> {
     let p = crate::peer::load(&state.cfg.peer_file).ok_or("no paired node")?;
+    conn_to(&p, offset).await
+}
+
+/// A connection to `p` (its pinned certificate), the clock offset learned by a ping.
+pub async fn conn_to(p: &crate::peer::Peer, offset: i64) -> Result<Conn, String> {
     let (client, _) = crate::tls::client(p.cert_sha256);
     let mut c = Conn {
         client,

@@ -14,6 +14,7 @@ pub mod merge;
 pub mod ollama;
 pub mod pair;
 pub mod peer;
+pub mod plan;
 pub mod receive;
 pub mod run;
 pub mod sign;

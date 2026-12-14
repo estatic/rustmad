@@ -12,6 +12,17 @@ async fn main() {
         ["serve"] => return serve(None).await,
         ["serve", cfg] => return serve(Some(PathBuf::from(cfg))).await,
         ["check", target] => cli::check(target).await,
+        ["plan", peer, rest @ ..] => match rest {
+            [] => cli::plan(std::path::Path::new(peer), None).await,
+            ["--kinds", k] => {
+                cli::plan(
+                    std::path::Path::new(peer),
+                    Some(k.split(',').map(str::to_string).collect()),
+                )
+                .await
+            }
+            _ => usage(),
+        },
         ["discover", rest @ ..] => match discover_args(rest) {
             Some((t, hosts)) => cli::discover(t, hosts).await,
             None => usage(),
@@ -31,7 +42,7 @@ async fn main() {
 
 fn usage() -> i32 {
     eprintln!(
-        "usage: rustmad-sync serve [config]\n       rustmad-sync check <ip|url>\n       rustmad-sync discover [--timeout N]\n       rustmad-sync run --config <file> [--kinds k1,k2] [--first]\n       rustmad-sync pair <ip|url> <code> --out <file> --name <own name> --self-url <own url>"
+        "usage: rustmad-sync serve [config]\n       rustmad-sync check <ip|url>\n       rustmad-sync discover [--timeout N]\n       rustmad-sync plan <peer.json> [--kinds k1,k2]\n       rustmad-sync run --config <file> [--kinds k1,k2] [--first]\n       rustmad-sync pair <ip|url> <code> --out <file> --name <own name> --self-url <own url>"
     );
     2
 }
