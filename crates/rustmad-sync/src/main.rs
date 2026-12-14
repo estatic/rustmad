@@ -12,6 +12,10 @@ async fn main() {
         ["serve"] => return serve(None).await,
         ["serve", cfg] => return serve(Some(PathBuf::from(cfg))).await,
         ["check", target] => cli::check(target).await,
+        ["run", rest @ ..] => match run_args(rest) {
+            Some((cfg, kinds, first)) => cli::run(&cfg, kinds, first).await,
+            None => usage(),
+        },
         ["pair", target, code, rest @ ..] => match pair_args(target, code, rest) {
             Some(p) => cli::pair(p).await,
             None => usage(),
@@ -23,9 +27,23 @@ async fn main() {
 
 fn usage() -> i32 {
     eprintln!(
-        "usage: rustmad-sync serve [config]\n       rustmad-sync check <ip|url>\n       rustmad-sync pair <ip|url> <code> --out <file> --name <own name> --self-url <own url>"
+        "usage: rustmad-sync serve [config]\n       rustmad-sync check <ip|url>\n       rustmad-sync run --config <file> [--kinds k1,k2] [--first]\n       rustmad-sync pair <ip|url> <code> --out <file> --name <own name> --self-url <own url>"
     );
     2
+}
+
+fn run_args(rest: &[&str]) -> Option<(PathBuf, Option<Vec<String>>, bool)> {
+    let (mut cfg, mut kinds, mut first) = (None, None, false);
+    let mut it = rest.iter();
+    while let Some(k) = it.next() {
+        match *k {
+            "--config" => cfg = Some(PathBuf::from(it.next()?)),
+            "--kinds" => kinds = Some(it.next()?.split(',').map(str::to_string).collect()),
+            "--first" => first = true,
+            _ => return None,
+        }
+    }
+    Some((cfg?, kinds, first))
 }
 
 fn pair_args(target: &str, code: &str, rest: &[&str]) -> Option<cli::PairArgs> {
@@ -70,6 +88,7 @@ async fn serve(path: Option<PathBuf>) {
     };
     eprintln!("rustmad-sync: listening on {listen}");
     let state = Arc::new(AppState::new(cfg));
+    tokio::spawn(rustmad_sync::run::schedule(state.clone()));
     let served = axum::serve(listener, http::router(state))
         .with_graceful_shutdown(shutdown_signal())
         .await;

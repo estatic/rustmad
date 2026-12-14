@@ -158,3 +158,108 @@ async fn clock_offset_is_learned() {
     let c = run::connect_from(&a.state, 3600).await.unwrap();
     assert!(c.offset.abs() < 5, "{}", c.offset);
 }
+
+#[tokio::test]
+async fn schedule_tick_starts_a_run_when_the_peer_answers() {
+    let (a, _b) = two().await;
+    assert_eq!(run::tick(&a.state).await, "started");
+    wait_idle(&a).await;
+}
+
+#[tokio::test]
+async fn schedule_tick_skips_an_unreachable_or_other_peer() {
+    let a = serve_with("a", BOOKS).await;
+    assert_eq!(run::tick(&a.state).await, "no peer");
+    // A closed port: unreachable.
+    let dead = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    };
+    let p = Peer {
+        name: "b".into(),
+        url: format!("http://{dead}"),
+        key: [7; 32],
+        cert_sha256: None,
+        paired_at: 1,
+        role: Role::Issuer,
+    };
+    peer::save(&a.state.cfg.peer_file, &p).unwrap();
+    assert_eq!(run::tick(&a.state).await, "unreachable");
+    // Another rustmad node answers at the address (a new DHCP lease): not ours.
+    let other = serve_with("someone-else", BOOKS).await;
+    let p = Peer {
+        url: other.base.clone(),
+        ..p
+    };
+    peer::save(&a.state.cfg.peer_file, &p).unwrap();
+    assert_eq!(run::tick(&a.state).await, "another node");
+    assert_eq!(a.state.runner.progress().state, "idle");
+}
+
+#[tokio::test]
+async fn cli_run_pulls_in_the_foreground() {
+    let (_a, b) = two().await;
+    put(&b, "z.zim", b"zz");
+    // A third node, only on disk: a config file and a peer file pointing to b.
+    let d = tempfile::tempdir().unwrap();
+    let cfg = d.path().join("sync.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "node_name = \"new\"\ntoken = \"{}\"\ndata_dir = \"{dir}/data\"\npeer_file = \"{dir}/data/peer.json\"\n[[kinds]]\nkind = \"books\"\ndir = \"{dir}/library\"\n",
+            "t".repeat(32),
+            dir = d.path().display()
+        ),
+    )
+    .unwrap();
+    let pf = Peer {
+        name: "b".into(),
+        url: b.base.clone(),
+        key: [7; 32],
+        cert_sha256: None,
+        paired_at: 1,
+        role: Role::Issuer,
+    };
+    std::fs::create_dir_all(d.path().join("data")).unwrap();
+    peer::save(&d.path().join("data/peer.json"), &pf).unwrap();
+    let code = rustmad_sync::cli::run(&cfg, Some(vec!["books".into()]), true).await;
+    assert_eq!(code, 0);
+    assert_eq!(
+        std::fs::read(d.path().join("library/z.zim")).unwrap(),
+        b"zz"
+    );
+    let code = rustmad_sync::cli::run(&cfg, Some(vec!["nope".into()]), true).await;
+    assert_eq!(code, 1);
+}
+
+#[tokio::test]
+async fn huge_listed_sizes_do_not_wrap_the_disk_check() {
+    let big = u64::MAX / 2 + 1;
+    let app = axum::Router::new()
+        .route("/sync/ping", axum::routing::get(|| async { "{}" }))
+        .route(
+            "/sync/manifest",
+            axum::routing::get(move || async move {
+                axum::Json(serde_json::json!({"items": [
+                    {"kind": "books", "id": "a.zim", "size": big, "sha256": "00"},
+                    {"kind": "books", "id": "b.zim", "size": big, "sha256": "00"}
+                ], "next": null}))
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let a = serve_with("a", BOOKS).await;
+    let p = Peer {
+        name: "b".into(),
+        url: format!("http://{addr}"),
+        key: [7; 32],
+        cert_sha256: None,
+        paired_at: 1,
+        role: Role::Issuer,
+    };
+    peer::save(&a.state.cfg.peer_file, &p).unwrap();
+    let r = run::run_once(&a.state, Some(vec!["books".into()]), false).await;
+    assert!(r.error.as_deref().unwrap_or("").contains("disk"), "{r:?}");
+    assert!(!a.state.runner.is_busy());
+}

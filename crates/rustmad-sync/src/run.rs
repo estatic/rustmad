@@ -155,7 +155,17 @@ pub async fn run_once(
     run_taken(state, kinds, ask_peer).await
 }
 
+/// Clears the busy flag on every exit, a panic included.
+struct Release<'a>(&'a Runner);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::SeqCst);
+    }
+}
+
 async fn run_taken(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: bool) -> RunReport {
+    let _release = Release(&state.runner);
     let rep = run_inner(state, kinds, ask_peer).await;
     let now = crate::peer::now_secs();
     state.runner.set(|p| {
@@ -174,7 +184,6 @@ async fn run_taken(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: 
         Some(e) => eprintln!("sync: run failed: {e}"),
         None => eprintln!("sync: run done"),
     }
-    state.runner.busy.store(false, Ordering::SeqCst);
     rep
 }
 
@@ -334,12 +343,12 @@ async fn pull_kind(
         .into_iter()
         .filter(|i| !have.contains(&i.id))
         .collect();
-    let total: u64 = need.iter().map(|i| i.size).sum();
+    let total: u64 = need.iter().fold(0u64, |a, i| a.saturating_add(i.size));
     let free = state.runner.free(&k.dir);
     if total > 0 && total.saturating_add(RESERVE) > free {
         return Err(format!(
             "not enough disk space: need {} MB, free {} MB",
-            (total + RESERVE) >> 20,
+            total.saturating_add(RESERVE) >> 20,
             free >> 20
         ));
     }
@@ -359,14 +368,15 @@ async fn pull_kind(
                 return Err(format!("{}: {e}", it.id));
             }
         }
-        done += it.size;
+        done = done.saturating_add(it.size).min(total);
         let pct = if total == 0 {
             100.0
         } else {
             done as f64 * 100.0 / total as f64
         };
         let secs = started.elapsed().as_secs_f64();
-        let eta = (done > 0).then(|| ((total - done) as f64 * secs / done as f64) as u64);
+        let eta =
+            (done > 0).then(|| (total.saturating_sub(done) as f64 * secs / done as f64) as u64);
         state.runner.set(|p| {
             p.done_bytes = done;
             p.percent = (pct * 10.0).round() / 10.0;
@@ -471,4 +481,41 @@ async fn wiki_step(
         s.push_str(&format!(", {} left for the next run", r.failed.len()));
     }
     Ok(Some((s, r.conflicts)))
+}
+
+/// One schedule step: start a run when the paired peer answers `/.well-known/rustmad`
+/// within 2 s with its own name. Returns `no peer`, `unreachable`, `another node`,
+/// `busy` or `started`.
+pub async fn tick(state: &Arc<AppState>) -> &'static str {
+    let Some(p) = crate::peer::load(&state.cfg.peer_file) else {
+        return "no peer";
+    };
+    let (client, _) = crate::tls::client(p.cert_sha256);
+    let url = p.url.trim_end_matches('/');
+    match crate::cli::probe(&client, url, std::time::Duration::from_secs(2)).await {
+        Ok(v) if v["name"].as_str() == Some(p.name.as_str()) => {}
+        Ok(_) => return "another node",
+        Err(_) => return "unreachable",
+    }
+    match state.runner.start(state.clone(), None, true) {
+        Ok(()) => "started",
+        Err(Busy) => "busy",
+    }
+}
+
+/// Runs [`tick`] every `schedule_mins` (0: off).
+pub async fn schedule(state: Arc<AppState>) {
+    let mins = state.cfg.schedule_mins;
+    if mins == 0 {
+        return;
+    }
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(mins * 60));
+    every.tick().await;
+    loop {
+        every.tick().await;
+        let r = tick(&state).await;
+        if r != "no peer" {
+            eprintln!("sync: schedule: {r}");
+        }
+    }
 }

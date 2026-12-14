@@ -160,3 +160,24 @@ pub async fn pair(a: PairArgs) -> i32 {
     }
     0
 }
+
+/// `rustmad-sync run --config <cfg> [--kinds a,b] [--first]`: one run in the
+/// foreground (the installer). `first`: only pull, do not ask the peer to pull back.
+/// Prints progress lines on stderr and the report as JSON on stdout. Exit 0 or 1.
+pub async fn run(cfg: &std::path::Path, kinds: Option<Vec<String>>, first: bool) -> i32 {
+    let c = match crate::config::Config::load(cfg) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("rustmad-sync: {e}");
+            return EXIT_USAGE;
+        }
+    };
+    let state = std::sync::Arc::new(crate::AppState::new(c));
+    let rep = crate::run::run_once(&state, kinds, !first).await;
+    println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+    if rep.error.is_some() {
+        1
+    } else {
+        0
+    }
+}
