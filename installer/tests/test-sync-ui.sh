@@ -118,6 +118,12 @@ fb
 check "wrong_code_again" "$(calls 'rustmad-sync pair')" "2"
 check "wrong_code_message" "$(calls 'Wrong code')" "1"
 
+# The pair fails (no answer): the message tells how to pair later (the UI cannot).
+reset; printf -- '-\n-\n0 ABCD-2345\n-\n' > "$T/q"; echo 3 > "$T/pair-rc"
+fb
+check "pair_failed_tells_the_command" "$(calls 'Pairing failed.*rustmad-sync pair')" "1"
+check "pair_failed_no_settings_hint" "$(calls 'pair later in Settings')" "0"
+
 # The disk is too small: "Choose less" is the default; it goes back to the checklist.
 reset; echo $((3 * GIB)) > "$T/avail"; printf -- '-\n-\n0 ABCD-2345\n-\n0\n-\n1\n' > "$T/q"
 fb

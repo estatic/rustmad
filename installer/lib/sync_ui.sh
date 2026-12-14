@@ -120,7 +120,7 @@ On the home node: Settings → Sync → Allow a new node." 0 0 "") || return 1
                 return 1
                 ;;
             *)
-                _sync_msg "Pairing failed. Install without the home node; pair later in Settings → Sync."
+                _sync_msg "Pairing failed. Install without the home node. To pair later, run rustmad-sync pair in the rustmad-sync jail (docs/sync.md, Install)."
                 return 1
                 ;;
         esac
