@@ -41,6 +41,13 @@ pub struct Config {
     /// Receive limit in Mbit/s; 0 — none.
     #[serde(default)]
     pub rate_limit_mbps: u64,
+    /// Files that hold the tokens (the installer writes them; a value inline wins).
+    #[serde(default)]
+    pub token_file: Option<PathBuf>,
+    #[serde(default)]
+    pub core_token_file: Option<PathBuf>,
+    #[serde(default)]
+    pub maps_token_file: Option<PathBuf>,
     /// Address the core uses for this component (the manifest's base_url).
     #[serde(default = "default_base_url")]
     pub base_url: String,
@@ -119,7 +126,24 @@ impl Config {
     pub fn load(path: &Path) -> Result<Config, String> {
         let text =
             std::fs::read_to_string(path).map_err(|e| format!("config {}: {e}", path.display()))?;
-        let cfg = Self::parse(&text)?;
+        let mut cfg = Self::parse(&text)?;
+        let read = |f: &Option<PathBuf>, what: &str| -> Result<Option<String>, String> {
+            match f {
+                None => Ok(None),
+                Some(p) => std::fs::read_to_string(p)
+                    .map(|t| Some(t.trim().to_string()))
+                    .map_err(|e| format!("config: {what} {}: {e}", p.display())),
+            }
+        };
+        if cfg.token.is_empty() {
+            cfg.token = read(&cfg.token_file, "token_file")?.unwrap_or_default();
+        }
+        if cfg.core_token.is_empty() {
+            cfg.core_token = read(&cfg.core_token_file, "core_token_file")?.unwrap_or_default();
+        }
+        if cfg.maps_token.is_empty() {
+            cfg.maps_token = read(&cfg.maps_token_file, "maps_token_file")?.unwrap_or_default();
+        }
         if cfg.node_name.trim().is_empty() {
             return Err("config: node_name is empty".into());
         }
