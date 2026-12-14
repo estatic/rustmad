@@ -93,7 +93,20 @@ async fn main() -> ExitCode {
         eprintln!("rustmad-core: agent_ops_token must differ from ops_token and api_token");
         return ExitCode::FAILURE;
     }
-    let sync_ops_token = cfg.sync_ops_token.clone().filter(|t| !t.is_empty());
+    // The sync component's token: config, else `sync-ops.token` next to it (the installer
+    // writes the file); none — `/ops/sync/*` is off.
+    let sync_file = token_file.with_file_name("sync-ops.token");
+    let sync_ops_token =
+        match rustmad_core::token::optional_token(cfg.sync_ops_token.as_deref(), &sync_file) {
+            Ok(t) => t,
+            Err(err) => {
+                eprintln!(
+                    "rustmad-core: cannot read sync ops token at {}: {err}",
+                    sync_file.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        };
     if let Some(t) = &sync_ops_token {
         if t.len() < 32 || [&ops_token, &api_token, &agent_ops_token].contains(&t) {
             eprintln!(
