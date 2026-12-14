@@ -58,6 +58,19 @@ printf 'ops_token = "%s"\n' "0123abcd" > "$T/rustmad.toml"
 reset; printf 'LANG=en\nSMOKE=1\n' > "$T/answers"
 run < /dev/null > "$T/out" 2>&1
 check "firstboot_smoke_token" "$(grep -c '^RUSTMAD-SMOKE-TOKEN=0123abcd$' "$T/console")" "1"
+# SMOKE=1 with rustmad-smoke/ next to the answers file: its files go into the jails (CI fills
+# the home node of the migration test).
+mkdir -p "$T/bin" "$T/rustmad-smoke/library" "$T/rustmad-smoke/models/chat"
+printf '#!/bin/sh\necho "jexec $*" >> "%s/calls"; cat > /dev/null\n' "$T" > "$T/bin/jexec"; chmod +x "$T/bin/jexec"
+echo zim > "$T/rustmad-smoke/library/tiny.zim"; echo gguf > "$T/rustmad-smoke/models/chat/tiny.gguf"
+reset; printf 'LANG=en\nSMOKE=1\n' > "$T/answers"
+PATH="$T/bin:$PATH" run < /dev/null > "$T/out" 2>&1
+check "firstboot_smoke_book" "$(grep -c '^jexec rustmad-core sh -c .* /var/db/rustmad/library/tiny.zim$' "$T/calls")" "1"
+check "firstboot_smoke_model" "$(grep -c '^jexec rustmad-llm sh -c .* /var/db/rustmad-llm/models/chat/tiny.gguf$' "$T/calls")" "1"
+reset; printf 'LANG=en\n' > "$T/answers"
+PATH="$T/bin:$PATH" run < /dev/null > "$T/out" 2>&1
+check "firstboot_no_smoke_no_fill" "$(grep -c '^jexec' "$T/calls")" "0"
+rm -rf "$T/rustmad-smoke"
 reset; printf 'LANG=en\n' > "$T/answers"
 run < /dev/null > "$T/out" 2>&1
 check "firstboot_no_smoke_no_token" "$(grep -c 'SMOKE-TOKEN\|0123abcd' "$T/console" "$T/out" | awk -F: '{ s += $2 } END { print s }')" "0"
