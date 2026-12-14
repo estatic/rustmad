@@ -110,6 +110,75 @@ sync protocol. Nothing else is public.
 
 ## Install
 
+### What you need
+
+- A **home node**: a rustmad node with your data, installed with the FreeBSD installer or
+  from the OS image, with the `sync` service.
+- A **new node**: a laptop, mini PC or VM for the OS image, or a FreeBSD 15 host for
+  `installer/install.sh`.
+- Both nodes on the same local network. The new node reaches the home node on port 443.
+
+### 1. Add sync to the home node
+
+On the home node host, run:
+
+```sh
+sh installer/install.sh add sync
+```
+
+The OS image has `sync` already when you chose it at the first boot. The installer makes the
+`rustmad-sync` jail and opens the sync routes on the proxy.
+
+### 2. Get a pair code on the home node
+
+Open **Settings → Sync → Allow a new node**. The page shows a code of 8 characters. The code
+works once, for 10 minutes.
+
+### 3a. A new node from the OS image
+
+1. Write the image to a USB stick (see [images.md](images.md)) and boot the new node from it.
+2. The first boot asks **Search the local network for a rustmad node?** Choose **Yes**, or
+   **I will give the IP address** and type the address of the home node.
+3. Choose the home node in the list. Check the name and the address.
+4. Type the pair code from step 2.
+5. Choose what to take (all kinds are on; Enter keeps them). Read the disk and graphics card
+   warnings.
+6. The install goes on. After it, the migration starts: the console shows the progress.
+   The first time, the home node hashes its files before it lists them: on a big library
+   this takes a long time.
+
+For an install without screens, put `SYNC_PEER`, `SYNC_CODE` and `SYNC_KINDS` in the
+answers file (see [Answers file keys](#answers-file-keys)).
+
+### 3b. A new node on a FreeBSD host
+
+1. Install rustmad with the `sync` service:
+
+   ```sh
+   sh installer/install.sh --services=…,sync
+   ```
+
+2. Pair with the home node (the code from step 2; `<own IP>` is the address of this host):
+
+   ```sh
+   jexec -U rustmad rustmad-sync rustmad-sync pair <home IP> <code> \
+       --out /var/db/rustmad-sync/peer.json --name "$(hostname -s)" --self-url https://<own IP>
+   ```
+
+3. Take the data (`--kinds` is optional; without it all kinds are taken):
+
+   ```sh
+   jexec -U rustmad rustmad-sync rustmad-sync run \
+       --config /usr/local/etc/rustmad/sync.toml --first --kinds books,index,wiki
+   ```
+
+### 4. After the migration
+
+The nodes sync every hour and on **Settings → Sync → Sync now**. Later syncs take the kinds
+you chose at the migration. A failed migration goes on with **Sync now**.
+
+### What the installer does
+
 `install.sh --services=…,sync` makes the `rustmad-sync` jail. The installer shares the
 library of the core, the maps folder and the models folder into it (nullfs), writes the
 tokens through stdin only, and opens the sync routes on the proxy. `install.sh remove sync`

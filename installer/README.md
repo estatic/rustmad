@@ -26,7 +26,7 @@ sh installer/install.sh remove kiwix --yes --confirm=kiwix
 | Flag | Meaning |
 |---|---|
 | `--backend=sylve\|jail` | backend; default `sylve` if Sylve is installed and running |
-| `--services=a,b` | services: `qdrant`, `llm`, `kiwix`, `sausagewiki`, `core` |
+| `--services=a,b` | services: `qdrant`, `llm`, `kiwix`, `sausagewiki`, `core`, `sync` ([node sync](../docs/sync.md)) |
 | `--index=disk\|qdrant` | search index ([docs/disk-index.md](../docs/disk-index.md)): `disk` — low memory, slower search; `qdrant` — fast, several GB of RAM. Without the flag — a dialog; with `--yes` — the current index, else `disk`. A change on an existing core starts the migration (see below) |
 | `--provider=local` | local LLM (`ollama` in its own jail) instead of an external one |
 | `--provider-url=`, `--provider-model=` | external LLM provider (OpenAI-compatible) |
