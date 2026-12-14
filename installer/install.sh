@@ -422,6 +422,8 @@ do_install() {
             llm "local LLM (ollama, or llama.cpp in the OS image)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
+    # A paired home node (first boot): the sync jail takes its peer file.
+    [ -n "$opt_sync_peer_file" ] && _sel="$_sel sync"
     [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "no service selected"
     INDEX=""
     MIGRATING=0

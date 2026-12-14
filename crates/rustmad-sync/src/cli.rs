@@ -217,9 +217,9 @@ pub async fn discover(timeout: u64, hosts: Option<Vec<String>>) -> i32 {
 /// All kinds a migration can take, in the order of the first-boot checklist.
 pub const PLAN_KINDS: [&str; 6] = ["books", "uploads", "index", "maps", "models", "wiki"];
 
-/// `rustmad-sync plan <peer.json> [--kinds a,b]`: what the paired node offers (JSON on
-/// stdout). Exit 0, or 1 when the node does not answer.
-pub async fn plan(peer_file: &std::path::Path, kinds: Option<Vec<String>>) -> i32 {
+/// `rustmad-sync plan <peer.json> [--kinds a,b] [--summary]`: what the paired node offers
+/// (JSON on stdout; `--summary`: [`crate::plan::summary`] lines). Exit 0, or 1 when the node does not answer.
+pub async fn plan(peer_file: &std::path::Path, kinds: Option<Vec<String>>, summary: bool) -> i32 {
     let Some(p) = peer::load(peer_file) else {
         eprintln!("plan: no paired node in {}", peer_file.display());
         return EXIT_USAGE;
@@ -232,6 +232,11 @@ pub async fn plan(peer_file: &std::path::Path, kinds: Option<Vec<String>>) -> i3
             return 1;
         }
     };
-    println!("{}", crate::plan::plan(&conn, &kinds).await);
+    let v = crate::plan::plan(&conn, &kinds).await;
+    if summary {
+        print!("{}", crate::plan::summary(&v));
+    } else {
+        println!("{v}");
+    }
     0
 }

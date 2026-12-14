@@ -77,3 +77,31 @@ pub async fn plan(conn: &Conn, kinds: &[String]) -> Value {
     }
     json!({ "kinds": out })
 }
+
+/// The plan as tab-separated lines for the installer (no JSON parser there):
+/// `kind <name> <bytes> <items>` per kind, and `model <role> <bytes> <id>` per model.
+pub fn summary(plan: &Value) -> String {
+    let mut s = String::new();
+    let Some(kinds) = plan["kinds"].as_object() else {
+        return s;
+    };
+    for (k, v) in kinds {
+        let items = v["items"].as_array().map(Vec::len).unwrap_or(0);
+        s.push_str(&format!(
+            "kind\t{k}\t{}\t{items}\n",
+            v["bytes"].as_u64().unwrap_or(0)
+        ));
+        if k == "models" {
+            for m in v["items"].as_array().into_iter().flatten() {
+                let id = m["id"].as_str().unwrap_or("");
+                // Ids are checked paths; a tab or a line end cannot be in one.
+                s.push_str(&format!(
+                    "model\t{}\t{}\t{id}\n",
+                    m["role"].as_str().unwrap_or("chat"),
+                    m["bytes"].as_u64().unwrap_or(0)
+                ));
+            }
+        }
+    }
+    s
+}

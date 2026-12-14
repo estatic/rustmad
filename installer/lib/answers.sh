@@ -1,7 +1,10 @@
 # The answers file of the OS image (install.sh --answers=<file>): KEY=value lines, # comments,
 # empty lines; Windows line ends are fine (the file is edited on any computer). Every line is
 # checked before anything is changed; a bad line stops the installer (code 2) with its number.
-# Keys: LANG, SERVICES, MESH_NODE_URL, PROVIDER_URL (a URL or "local"), INDEX.
+# Keys: LANG, SERVICES, MESH_NODE_URL, PROVIDER_URL (a URL or "local"), INDEX; the home node
+# (rustmad-firstboot.sh reads them, here they are only checked): SYNC_PEER (auto or an
+# address), SYNC_CODE, SYNC_KINDS (all or a,b of books uploads index maps models wiki),
+# SYNC_MESH_HELP (0 or 1).
 
 # answers_load <file> — check the file, then set the installer options; --yes from here on.
 # shellcheck disable=SC2034 # install.sh reads the opt_* variables
@@ -47,11 +50,29 @@ answers_load() {
                 case $_v in disk | qdrant) ;; *) die 2 "answers line $_n: INDEX is disk or qdrant, not $_v" ;; esac
                 _a_index=$_v
                 ;;
+            SYNC_PEER)
+                case $_v in "" | *[!A-Za-z0-9.:-]*) die 2 "answers line $_n: SYNC_PEER is auto or an IP address" ;; esac
+                ;;
+            SYNC_CODE)
+                case $_v in "" | *[!A-Za-z0-9\ -]*) die 2 "answers line $_n: SYNC_CODE: letters, digits, - and spaces" ;; esac
+                [ "${#_v}" -le 16 ] || die 2 "answers line $_n: SYNC_CODE is too long"
+                ;;
+            SYNC_KINDS)
+                [ -n "$_v" ] || die 2 "answers line $_n: SYNC_KINDS is empty"
+                [ "$_v" = all ] || for _s in $(printf '%s' "$_v" | tr ',' ' '); do
+                    case $_s in books | uploads | index | maps | models | wiki) ;;
+                        *) die 2 "answers line $_n: SYNC_KINDS: unknown kind $_s (all, books, uploads, index, maps, models, wiki)" ;;
+                    esac
+                done
+                ;;
+            SYNC_MESH_HELP)
+                case $_v in 0 | 1) ;; *) die 2 "answers line $_n: SYNC_MESH_HELP is 0 or 1" ;; esac
+                ;;
             SMOKE)
                 # The CI smoke test: the first-boot script prints the ops token. Nothing else.
                 [ "$_v" = 1 ] || die 2 "answers line $_n: SMOKE is 1 (CI only)"
                 ;;
-            *) die 2 "answers line $_n: unknown key $_k (keys: LANG SERVICES MESH_NODE_URL PROVIDER_URL INDEX)" ;;
+            *) die 2 "answers line $_n: unknown key $_k (keys: LANG SERVICES MESH_NODE_URL PROVIDER_URL INDEX SYNC_PEER SYNC_CODE SYNC_KINDS SYNC_MESH_HELP)" ;;
         esac
     done < "$1"
     # All lines are good: apply them (command-line flags given before stay unless set here).

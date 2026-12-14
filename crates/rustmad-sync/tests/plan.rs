@@ -55,3 +55,16 @@ fn model_role_from_id() {
         "embed"
     );
 }
+
+#[test]
+fn summary_lines_for_the_shell() {
+    let v = serde_json::json!({"kinds": {
+        "books": {"bytes": 30, "items": [{"id": "a.zim", "title": "a.zim", "bytes": 10}, {"id": "b.zim", "title": "b.zim", "bytes": 20}]},
+        "models": {"bytes": 7516192768u64, "items": [{"id": "chat/qwen-7b.gguf", "role": "chat", "bytes": 7516192768u64}]},
+        "wiki": {"bytes": 0, "items": [{"id": "Main"}]}
+    }});
+    assert_eq!(
+        rustmad_sync::plan::summary(&v),
+        "kind\tbooks\t30\t2\nkind\tmodels\t7516192768\t1\nmodel\tchat\t7516192768\tchat/qwen-7b.gguf\nkind\twiki\t0\t1\n"
+    );
+}

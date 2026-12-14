@@ -3,7 +3,9 @@
 # An answers file on the EFI partition (editable from any computer) → install.sh --answers;
 # none → install.sh with dialogs. On failure: the log tail and "Run the installer again?";
 # a re-run reuses or replaces half-made jails (the installer default). The marker stops
-# later boots from running it again. The console gets RUSTMAD-INSTALL-DONE or
+# later boots from running it again. Before the install: the home node (lib/sync_ui.sh: find,
+# pair, choose); after it, the first migration (a failed one does not fail the install).
+# The console gets RUSTMAD-INSTALL-DONE or
 # RUSTMAD-INSTALL-FAILED (the CI smoke test waits for it).
 set -u
 marker=${RUSTMAD_FIRSTBOOT_MARKER:-/var/db/rustmad-installer/.image-installed}
@@ -12,6 +14,7 @@ envf=${RUSTMAD_IMAGE_ENV:-/usr/local/etc/rustmad/image.env}
 installer=${RUSTMAD_INSTALLER:-/usr/local/share/rustmad/dist/src/installer/install.sh}
 log=${RUSTMAD_FIRSTBOOT_LOG:-/var/log/rustmad-firstboot.log}
 console=${RUSTMAD_CONSOLE:-/dev/console}
+sync_ui=${RUSTMAD_SYNC_UI:-/usr/local/share/rustmad/dist/src/installer/lib/sync_ui.sh}
 
 [ -f "$marker" ] && exit 0
 
@@ -30,18 +33,37 @@ fi
 
 say() { echo "$1"; echo "$1" >> "$console" 2>/dev/null; }
 
+# The home node (node sync): before the installer, once.
+SYNC_PEER_FILE=""
+if [ -f "$sync_ui" ]; then
+    RUSTMAD_CONSOLE=$console
+    export RUSTMAD_CONSOLE
+    # shellcheck source=/dev/null # the installer of the image
+    . "$(dirname "$sync_ui")/common.sh"
+    # shellcheck source=/dev/null
+    . "$sync_ui"
+    if [ -f "$answers" ]; then
+        sync_answers "$answers"
+    else
+        sync_screens
+    fi
+fi
+set --
+[ -z "$SYNC_PEER_FILE" ] || set -- "--sync-peer-file=$SYNC_PEER_FILE"
+
 while :; do
     if [ -f "$answers" ]; then
         echo "rustmad: installing with the answers file $answers (log: $log)"
-        sh "$installer" --answers="$answers" >> "$log" 2>&1
+        sh "$installer" --answers="$answers" "$@" >> "$log" 2>&1
         rc=$?
     else
-        sh "$installer"
+        sh "$installer" "$@"
         rc=$?
     fi
     if [ "$rc" -eq 0 ]; then
         mkdir -p "$(dirname "$marker")"
         : > "$marker"
+        [ -z "$SYNC_PEER_FILE" ] || sync_migrate
         say RUSTMAD-INSTALL-DONE
         # CI smoke test only (SMOKE=1 in the answers file): the ops token on the console.
         if [ -f "$answers" ] && tr -d '\r' < "$answers" | grep -qx 'SMOKE=1'; then

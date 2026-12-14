@@ -71,6 +71,12 @@ check "remove_exit" "$?" "0"
 check "remove_drops_shares" "$(grep -c rustmad-sync "$RUSTMAD_STATE_DIR/shares")" "0"
 check "remove_closes_proxy" "$(grep -c 'ssl_reject_handshake on;' "$TMP/default-https.seen")" "1"
 
+# A peer file alone adds the sync service (first boot: SERVICES of the answers file).
+rm -rf "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR" "$TMP/mounted"
+SYNC_NODE_NAME=laptop $I --yes --backend=mock --index=disk --services=core \
+    --provider-url=http://10.9.9.9:11434 --sync-peer-file="$TMP/peer.json" > "$TMP/out" 2>&1
+check "peer_file_adds_sync" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-sync "
+
 # With maps: a sync-only maps token (not the maps component token), in both jails.
 rm -rf "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR" "$TMP/mounted"
 : > "$TMP/jexec.log"
