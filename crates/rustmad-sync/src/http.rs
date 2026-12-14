@@ -19,11 +19,13 @@ pub fn router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/api/state", get(api_state))
         .route("/api/pair/code", post(api_pair_code))
+        .route("/api/run", post(api_run))
         .with_state(state.clone());
     let api = rustmad_component::auth::require_token(api, token, "/health");
     let peer = Router::new()
         .route("/sync/ping", get(sync_ping).post(sync_ping))
         .route("/sync/manifest", get(sync_manifest))
+        .route("/sync/run", post(sync_run))
         .route("/sync/item/{kind}", get(sync_item))
         .route("/sync/index/info", get(index_info))
         .route("/sync/index/series", get(index_series))
@@ -57,9 +59,11 @@ async fn well_known(State(s): State<Arc<AppState>>) -> Json<Value> {
 
 async fn api_state(State(s): State<Arc<AppState>>) -> Json<Value> {
     let p = peer::load(&s.cfg.peer_file);
-    Json(
-        json!({"peer": p.map(|p| json!({"name": p.name, "url": p.url, "paired_at": p.paired_at}))}),
-    )
+    let run = s.runner.progress();
+    Json(json!({
+        "peer": p.map(|p| json!({"name": p.name, "url": p.url, "paired_at": p.paired_at})),
+        "run": run,
+    }))
 }
 
 /// "Allow a new node" in the UI: a one-time code for 10 minutes.
@@ -129,7 +133,7 @@ fn kind_cfg(s: &AppState, kind: &str) -> Option<crate::config::KindCfg> {
 }
 
 /// The items of a kind: its folder, and for models also an Ollama store (folder wins).
-fn list_kind(
+pub(crate) fn list_kind(
     k: &crate::config::KindCfg,
     cache: &std::path::Path,
 ) -> std::io::Result<Vec<crate::manifest::Item>> {
@@ -418,4 +422,27 @@ async fn wiki_put(
         return err(StatusCode::SERVICE_UNAVAILABLE, "no wiki");
     };
     wiki_answer(w.put(&q.slug, &p).await)
+}
+
+#[derive(Deserialize, Default)]
+struct RunReq {
+    #[serde(default)]
+    kinds: Option<Vec<String>>,
+}
+
+/// "Sync now" in the UI.
+async fn api_run(State(s): State<Arc<AppState>>, body: Option<Json<RunReq>>) -> Response {
+    let kinds = body.and_then(|Json(b)| b.kinds);
+    match s.runner.start(s.clone(), kinds, true) {
+        Ok(()) => (StatusCode::ACCEPTED, Json(json!({"ok": true}))).into_response(),
+        Err(_) => err(StatusCode::CONFLICT, "busy"),
+    }
+}
+
+/// The peer asks this node to pull from it (after its own pull); no ask back.
+async fn sync_run(State(s): State<Arc<AppState>>) -> Response {
+    match s.runner.start(s.clone(), None, false) {
+        Ok(()) => (StatusCode::ACCEPTED, Json(json!({"ok": true}))).into_response(),
+        Err(_) => err(StatusCode::CONFLICT, "busy"),
+    }
 }
