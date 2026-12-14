@@ -10,9 +10,9 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
     RUSTMAD_FSTAB="$TMP/fstab" PROV="$TMP/prov.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
-for s in qdrant llm kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh; do
+for s in qdrant llm mqtt kiwix sausagewiki rustmad-core proxy rustmad-fetch rustmad-maps rustmad-mesh zeroclaw; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
-    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n[ -z "${FETCH_TOML:-}" ] || cp "$FETCH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" "$TMP/fetch.toml.seen" \
+    printf '#!/bin/sh\necho "%s JAIL=$JAIL WIKI_ADDR=${WIKI_ADDR:-} KIWIX_ADDR=${KIWIX_ADDR:-} CORE_TOML=${CORE_TOML:-} ZT=${ZEROCLAW_TOKEN:-none} UID=${RUSTMAD_UID:-} ENGINE=${LLM_ENGINE:-}" >> "%s"\n[ -z "${MAPS_TOML:-}" ] || cp "$MAPS_TOML" "%s"\n[ -z "${MESH_TOML:-}" ] || cp "$MESH_TOML" "%s"\n[ -z "${FETCH_TOML:-}" ] || cp "$FETCH_TOML" "%s"\n' "$s" "$TMP/prov.log" "$TMP/maps-seen.toml" "$TMP/mesh-seen.toml" "$TMP/fetch.toml.seen" \
         > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
 done
 fake pkg 'exit 1'
@@ -20,6 +20,10 @@ fake service 'exit 1'
 # mount: a log; `mount -p` lists the nullfs mounts made so far (the installer checks them).
 fake mount 'if [ "$1" = -p ]; then cat '"$TMP"'/mounted 2>/dev/null; exit 0; fi
 echo "mount $*" >> '"$TMP"'/mount.log
+# mount-misplaced: the mount lands elsewhere (a path changed during the mount).
+[ "$1" = -t ] && [ -f '"$TMP"'/mount-misplaced ] && { echo "$5 /elsewhere nullfs $4 0 0" >> '"$TMP"'/mounted; exit 0; }
+# mount-src-swapped: the source resolved elsewhere (a link swapped in during the mount).
+[ "$1" = -t ] && [ -f '"$TMP"'/mount-src-swapped ] && { echo "/swapped $6 nullfs $4 0 0" >> '"$TMP"'/mounted; exit 0; }
 [ "$1" = -t ] && echo "$5 $6 nullfs $4 0 0" >> '"$TMP"'/mounted
 exit 0'
 fake realpath 'echo "$1"'
@@ -29,7 +33,7 @@ fake umount 'echo "umount $*" >> '"$TMP"'/mount.log
 d=$(eval echo "\${$#}"); grep -v " $d " '"$TMP"'/mounted > '"$TMP"'/mounted.new 2>/dev/null; mv '"$TMP"'/mounted.new '"$TMP"'/mounted 2>/dev/null; exit 0'
 : > "$RUSTMAD_FSTAB"
 I="sh $INSTALLER/install.sh"
-reset() { /bin/rm -rf "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
+reset() { /bin/rm -rf "$TMP/mount-src-swapped" "$TMP/mount-misplaced" "$TMP/mounted" "$TMP/umount-fails" "$TMP/mount.log" "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR"; : > "$RUSTMAD_FSTAB"; }
 shares_n() { if [ -f "$RUSTMAD_STATE_DIR/shares" ]; then grep -c nullfs "$RUSTMAD_STATE_DIR/shares"; else echo 0; fi; }
 conf() { sed -n "s/^$1 = \"\\(.*\\)\"\$/\\1/p" "$RUSTMAD_CONFIG"; }
 
@@ -171,8 +175,8 @@ case "$*" in *"pw groupshow"*) exit 1 ;; esac'
 MQTT_PASSWORD=mq-secret $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
 check "maps_install_exit" "$?" "0"
 check "maps_create_order" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-fetch rustmad-maps "
-check "fetch_uid" "$(grep -c '^rustmad-fetch .*UID=8090$' "$PROV")" "1"
-check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090$' "$PROV")" "1"
+check "fetch_uid" "$(grep -c '^rustmad-fetch .*UID=8090 ENGINE=$' "$PROV")" "1"
+check "maps_uid_same" "$(grep -c '^rustmad-maps .*UID=8090 ENGINE=$' "$PROV")" "1"
 check "fetch_started" "$(grep -c 'service rustmad_fetch start' "$TMP/jexec.log")" "1"
 check "fetch_registered" "$(grep -c 'rustmad-fetch' "$TMP/out")" "1"
 check "rw_share_journal" "$(grep -c 'rustmad-maps rustmad-fetch .*/var/db/rustmad-maps/pbf .*/var/db/rustmad-fetch/data/maps/pbf nullfs rw,late 0 0' "$RUSTMAD_STATE_DIR/shares")" "1"
@@ -228,4 +232,75 @@ reset
 rm -f "$TMP/maps-seen.toml"
 MQTT_PASSWORD=mq-secret SYLVE_MEMORY=2147483648 $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
 check "maps_graph_limit_from_sylve_memory" "$(grep -c '^graph_memory_gb = 1.8$' "$TMP/maps-seen.toml")" "1"
+# OS image: maps without an external broker get the bundled one (jail rustmad-mqtt).
+reset
+fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log
+case "$*" in *"pw groupshow"*) exit 1 ;; *"^password_file"*) echo /usr/local/etc/mosquitto/passwd ;; *"^acl_file"*) echo /usr/local/etc/mosquitto/acl ;; esac'
+RUSTMAD_IMAGE=1 $I --yes --backend=mock --services=core,maps --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+check "bundled_mqtt_exit" "$?" "0"
+check "bundled_mqtt_first" "$(grep '^backend_create' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | head -1)" "rustmad-mqtt"
+check "bundled_mqtt_provisioned" "$(grep -c '^mqtt JAIL=rustmad-mqtt' "$PROV")" "1"
+mq=$(grep '^backend_addr rustmad-mqtt' "$RUSTMAD_MOCK_LOG" >/dev/null && cat "$RUSTMAD_MOCK_DIR/addr/rustmad-mqtt")
+check "bundled_mqtt_core_host" "$(sed -n '/^\[mqtt\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c "^host = \"$mq\"\$")" "1"
+check "bundled_mqtt_maps_host" "$(grep -c "^host = \"$mq\"\$" "$TMP/maps-seen.toml")" "1"
+check "bundled_mqtt_account" "$(grep -c 'jexec rustmad-mqtt service mosquitto reload' "$TMP/jexec.log")" "1"
+check "bundled_mqtt_password_not_printed" "$(grep -c "$(sed -n 's/^password = "\(.*\)"$/\1/p' "$RUSTMAD_CONFIG" | head -1)" "$TMP/out")" "0"
+
+# OS image: the local LLM is llama.cpp (embeddings 8081, chat 8080).
+reset
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "llamacpp_install_exit" "$?" "0"
+check "llamacpp_engine_passed" "$(grep -c '^llm JAIL=.*ENGINE=llamacpp' "$PROV")" "1"
+la=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-llm")
+check "llamacpp_embed_url" "$(sed -n '/^\[provider\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c "^base_url = \"http://$la:8081\"\$")" "1"
+check "llamacpp_chat_url" "$(grep -c "^chat_base_url = \"http://$la:8080\"\$" "$RUSTMAD_CONFIG")" "1"
+mline="$RUSTMAD_MOCK_DIR/root/rustmad-llm/var/db/rustmad-llm/models $RUSTMAD_MOCK_DIR/root/rustmad-core/var/db/rustmad/models nullfs ro,late 0 0"
+check "models_share_journal" "$(grep -cxF "rustmad-llm rustmad-core $mline" "$RUSTMAD_STATE_DIR/shares")" "1"
+check "models_dir_in_config" "$(sed -n '/^\[provider\]/,/^\[/p' "$RUSTMAD_CONFIG" | grep -c '^models_dir = "/var/db/rustmad/models"$')" "1"
+
+# OS image: the assistant jail — config with the core tokens, the proxy name and certificate,
+# zeroclaw_url in the core config, then started.
+reset
+: > "$TMP/jexec.log"
+fake jexec 'echo "jexec $*" >> '"$TMP"'/jexec.log
+case "$*" in *"pw groupshow"*) exit 1 ;; *"sed -n s/^api_token"*) echo api-secret ;; *"sed -n s/^agent_ops_token"*) echo ops-secret ;; esac'
+fake pfctl 'echo "pfctl $*" >> '"$TMP"'/pfctl.log'
+RUSTMAD_PF_ANCHOR="$TMP/pf.anchor" RUSTMAD_IMAGE=1 RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core,llm,assistant --provider=local > "$TMP/out" 2>&1
+check "assistant_install_exit" "$?" "0"
+check "assistant_provisioned" "$(grep -c '^zeroclaw JAIL=rustmad-assistant' "$PROV")" "1"
+aa=$(cat "$RUSTMAD_MOCK_DIR/addr/rustmad-assistant")
+check "assistant_url_in_core" "$(grep -c "zeroclaw_url = \"http://$aa:42617\"" "$TMP/jexec.log")" "1"
+check "assistant_config_put" "$(grep -c 'rustmad-assistant .*/home/zeroclaw/.zeroclaw/config.toml' "$TMP/jexec.log")" "1"
+check "assistant_hosts" "$(grep -c 'rustmad-assistant sh -c .*rustmad\\.home' "$TMP/jexec.log")" "1"
+check "assistant_core_conf_private_tmp" "$(grep 'rustmad-assistant\|zeroclaw_url' "$TMP/jexec.log" | grep -F 'grep -q "^zeroclaw_url' | grep -c 'umask 077.*mktemp')" "1"
+check "assistant_pf_anchor" "$(cat "$TMP/pf.anchor" 2>/dev/null | tr '\n' '|')" "pass in quick on mock-rustmad-core inet proto tcp to $aa port 42617|block in quick inet proto tcp to $aa port 42617|"
+check "assistant_pf_loaded" "$(grep -c "^pfctl -a rustmad -f $TMP/pf.anchor\$" "$TMP/pfctl.log" 2>/dev/null)" "1"
+check "assistant_started" "$(grep -c 'jexec rustmad-assistant service zeroclaw start' "$TMP/jexec.log")" "1"
+check "assistant_tokens_not_in_argv" "$(grep -c 'api-secret\|ops-secret' "$TMP/jexec.log")" "0"
+check "assistant_tokens_not_printed" "$(grep -c 'api-secret\|ops-secret' "$TMP/out")" "0"
+
+# The models mount is checked after mounting: a misplaced mount is undone, not journaled.
+reset
+: > "$TMP/mount-misplaced"
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "models_misplaced_exit" "$?" "0"
+check "models_misplaced_not_journaled" "$(cat "$RUSTMAD_STATE_DIR/shares" 2>/dev/null | grep -c 'rustmad-llm/models')" "0"
+check "models_misplaced_unmounted" "$(grep -c '^umount /elsewhere$' "$TMP/mount.log")" "1"
+check "models_misplaced_gone" "$(grep -c 'rustmad-llm/models' "$TMP/mounted")" "0"
+check "models_misplaced_said" "$(grep -c 'models not shared: the mount does not match' "$TMP/out")" "1"
+# The misplaced mount cannot be removed: stop, do not go on with a stray mount.
+reset
+: > "$TMP/mount-misplaced"; : > "$TMP/umount-fails"
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "models_stray_mount_exit_1" "$?" "1"
+
+# The source changed during the mount: the new entry is found by comparing mount -p before and after.
+reset
+: > "$TMP/mount-src-swapped"
+RUSTMAD_LLM_ENGINE=llamacpp $I --yes --backend=mock --services=core --provider=local > "$TMP/out" 2>&1
+check "models_swapped_exit" "$?" "0"
+check "models_swapped_unmounted" "$(grep -c '^umount .*/rustmad-core/var/db/rustmad/models$' "$TMP/mount.log")" "1"
+check "models_swapped_gone" "$(grep -c '^/swapped ' "$TMP/mounted")" "0"
+check "models_swapped_not_journaled" "$(cat "$RUSTMAD_STATE_DIR/shares" 2>/dev/null | grep -c 'rustmad-llm/models')" "0"
+
 finish

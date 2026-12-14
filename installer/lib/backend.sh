@@ -11,6 +11,7 @@
 #   backend_exec <env> <cmd...>    a command inside the environment
 #   backend_root <env>             the environment root on the host
 #   backend_jail <env>             the jail name in the kernel (for jexec and the provision.sh templates)
+#   backend_ifname <env>           the host-side interface of the environment (pf rules; jail, mock)
 
 BACKENDS="sylve jail mock"
 

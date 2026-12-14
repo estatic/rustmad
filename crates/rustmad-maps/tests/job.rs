@@ -676,3 +676,68 @@ async fn sea_failure_does_not_stop_the_graph() {
     }
     assert_eq!(built.lock().unwrap().len(), 1, "the graph is built anyway");
 }
+
+/// A region file as node sync leaves it: a PMTiles v3 header with its max zoom.
+fn fake_pmtiles(dir: &Path, id: &str, zoom: u8) {
+    let mut b = vec![0u8; 127];
+    b[..7].copy_from_slice(b"PMTiles");
+    b[7] = 3;
+    b[101] = zoom;
+    std::fs::create_dir_all(dir.join("tiles")).unwrap();
+    std::fs::write(dir.join("tiles").join(format!("{id}.pmtiles")), b).unwrap();
+}
+
+#[tokio::test]
+async fn offline_start_uses_files_in_place() {
+    let e = env("");
+    let j = jobs(&e);
+    fake_pmtiles(&e.dir, "monaco", 12);
+    fake_pmtiles(&e.dir, "liechtenstein", 12);
+    std::fs::create_dir_all(e.dir.join("pbf")).unwrap();
+    std::fs::write(e.dir.join("pbf/monaco.osm.pbf"), b"pbf").unwrap();
+    j.start_offline(sel(&["monaco", "liechtenstein"]), &e.catalog)
+        .unwrap();
+    assert_eq!(wait_idle(&j).await, JobState::Done);
+    assert!(calls(&e.dir).is_empty(), "nothing is cut");
+    assert!(e.fake.bodies().is_empty(), "nothing is downloaded");
+    assert!(j
+        .snapshot()
+        .regions
+        .iter()
+        .all(|r| r.status == RegionStatus::Done));
+    // Files in place stay (the clean-up keeps what the job holds).
+    assert!(e.dir.join("tiles/monaco.pmtiles").exists());
+    assert!(e.dir.join("pbf/monaco.osm.pbf").exists());
+    assert_eq!(
+        Selection::load(&e.dir).unwrap().regions,
+        ["monaco", "liechtenstein"]
+    );
+}
+
+#[tokio::test]
+async fn offline_start_refuses_missing_tiles() {
+    let e = env("");
+    let j = jobs(&e);
+    fake_pmtiles(&e.dir, "monaco", 12);
+    fake_pmtiles(&e.dir, "liechtenstein", 14);
+    let r = j.start_offline(sel(&["monaco", "liechtenstein"]), &e.catalog);
+    assert!(
+        matches!(&r, Err(MapsError::Invalid(m)) if m.contains("liechtenstein")),
+        "{r:?}"
+    );
+    assert_eq!(j.snapshot().state, JobState::Idle);
+}
+
+#[tokio::test]
+async fn offline_start_with_routing_needs_road_data() {
+    let e = env("");
+    let j = jobs(&e);
+    fake_pmtiles(&e.dir, "monaco", 12);
+    let mut s = sel(&["monaco"]);
+    s.routing = true;
+    let r = j.start_offline(s, &e.catalog);
+    assert!(
+        matches!(&r, Err(MapsError::Invalid(m)) if m.contains("road data")),
+        "{r:?}"
+    );
+}

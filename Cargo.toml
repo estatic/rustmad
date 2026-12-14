@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rustmad-core", "crates/rustmad-component", "crates/rustmad-install", "crates/rustmad-proc", "crates/rustmad-maps", "crates/rustmad-fetch", "crates/rustmad-mesh"]
+members = ["crates/rustmad-core", "crates/rustmad-component", "crates/rustmad-install", "crates/rustmad-proc", "crates/rustmad-maps", "crates/rustmad-fetch", "crates/rustmad-mesh", "crates/rustmad-sync"]
 
 # Shared package metadata: crates take it with `<key>.workspace = true`.
 [workspace.package]

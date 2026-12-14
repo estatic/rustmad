@@ -1,0 +1,20 @@
+#!/bin/sh
+#
+# PROVIDE: rustmad_kiosk
+# REQUIRE: LOGIN jail rustmad_firstboot
+# KEYWORD: shutdown
+#
+# rustmad OS image: Firefox in cage on a machine with a display (rustmad-kiosk.sh).
+# A machine without /dev/dri/card* (a VM) exits at once.
+
+. /etc/rc.subr
+
+name=rustmad_kiosk
+rcvar=rustmad_kiosk_enable
+start_cmd="/bin/sh /usr/local/libexec/rustmad-kiosk.sh"
+stop_cmd="pkill -u kiosk cage 2>/dev/null; true"
+
+load_rc_config $name
+: ${rustmad_kiosk_enable:="NO"}
+
+run_rc_command "$1"

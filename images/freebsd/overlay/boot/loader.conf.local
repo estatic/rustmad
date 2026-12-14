@@ -1,0 +1,4 @@
+# rustmad OS image: the console on the screen and on the serial port (headless machines,
+# the CI smoke test reads the install result there).
+boot_multicons="YES"
+console="efi,vidconsole,comconsole"

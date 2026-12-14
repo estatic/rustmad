@@ -6,6 +6,7 @@
 #   sh installer/install.sh status          — services and addresses
 # Flags: --lang=en|ru|pl|de --backend=sylve|jail|mock --services=a,b --yes --confirm=<svc> --no-reuse
 #        --provider=external|local --provider-url=URL --provider-model=M --zeroclaw-url=URL
+#        --sync-peer-file=FILE — node sync: a paired node (peer.json from `rustmad-sync pair`);
 #        --mqtt-host=HOST — MQTT broker for components ([mqtt] in rustmad.toml);
 #        --mqtt-jail=JAIL — Mosquitto broker jail: create the rustmad account without a question
 #        --searxng-url=URL — web search: SearXNG ([web] in rustmad.toml); off — turn off
@@ -23,6 +24,8 @@ export INSTALLER_LIB
 . "$INSTALLER_LIB/config.sh"
 . "$INSTALLER_LIB/ui.sh"
 . "$INSTALLER_LIB/components.sh"
+. "$INSTALLER_LIB/zeroclaw.sh"
+. "$INSTALLER_LIB/answers.sh"
 
 DEPLOY=${RUSTMAD_DEPLOY:-$REPO/deploy}
 CONF=${RUSTMAD_CONFIG:-$HOME/.config/rustmad/rustmad.toml}
@@ -38,9 +41,11 @@ opt_provider_url=""
 opt_provider_model=""
 opt_zeroclaw_url=""
 opt_mqtt_host=""
+opt_sync_peer_file=""
 opt_mqtt_jail=""
 opt_index=""
 opt_reuse=1
+opt_answers=""
 UI_YES=0
 for a; do
     case $a in
@@ -52,18 +57,22 @@ for a; do
         --provider-model=*) opt_provider_model=${a#*=} ;;
         --zeroclaw-url=*) opt_zeroclaw_url=${a#*=} ;;
         --mqtt-host=*) opt_mqtt_host=${a#*=} ;;
+        --sync-peer-file=*) opt_sync_peer_file=${a#*=} ;;
         --searxng-url=*) WEB_URL=${a#*=}; export WEB_URL ;;
         --mqtt-jail=*) opt_mqtt_jail=${a#*=} ;;
         --index=*) opt_index=${a#*=} ;;
         --lang=*) UI_LANG=${a#*=}; export UI_LANG ;;
         --yes) UI_YES=1 ;;
         --no-reuse) opt_reuse=0 ;;
+        --answers=*) opt_answers=${a#*=} ;;
         install | add | remove | status) cmd=$a ;;
         -*) die 2 "unknown flag: $a" ;;
         *) [ -z "$arg" ] || die 2 "extra argument: $a"; arg=$a ;;
     esac
 done
 export UI_YES
+# shellcheck disable=SC2034 # answers_load sets the options the install reads
+[ -z "$opt_answers" ] || answers_load "$opt_answers"
 [ -z "$opt_mqtt_jail" ] || [ -n "$opt_mqtt_host" ] || die 2 "--mqtt-jail needs --mqtt-host"
 case $opt_index in "" | disk | qdrant) ;; *) die 2 "--index: disk or qdrant, not $opt_index" ;; esac
 
@@ -95,7 +104,7 @@ fi
 # svc_env <svc> — name of a new environment; svc_legacy <svc> — name of an existing service without the prefix.
 svc_env() { env_name "$1"; }
 svc_legacy() { case $1 in core) echo rustmad ;; *) echo "$1" ;; esac; }
-svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; mesh) echo 8098 ;; *) echo 8080 ;; esac; }
+svc_port() { case $1 in qdrant) echo 6333 ;; llm) echo 11434 ;; mqtt) echo 1883 ;; core) echo 8090 ;; fetch) echo 8097 ;; maps) echo 8096 ;; mesh | sync) echo 8098 ;; *) echo 8080 ;; esac; }
 
 # find_existing <svc> — name of a running or stopped environment of the service (own or legacy).
 find_existing() {
@@ -121,7 +130,11 @@ provision() {
     _t=$1
     shift
     _j=$(backend_jail "$ENV_NAME") || exit 1
-    env -i PATH="$PATH" HOME="${HOME:-/}" JAIL="$_j" REPO="$REPO" AS_ROOT="$PROV_AS_ROOT" "$@" \
+    # OS image: local sources (package repository, prebuilt binaries) and the jail root.
+    _jr=$(backend_root "$ENV_NAME") || exit 1
+    env -i PATH="$PATH" HOME="${HOME:-/}" JAIL="$_j" REPO="$REPO" AS_ROOT="$PROV_AS_ROOT" \
+        JAIL_ROOT="$_jr" RUSTMAD_PKG_REPO="${RUSTMAD_PKG_REPO:-}" \
+        RUSTMAD_PREBUILT_DIR="${RUSTMAD_PREBUILT_DIR:-}" "$@" \
         sh "$DEPLOY/$_t/freebsd/provision.sh" || die 1 "template $_t failed in $ENV_NAME"
 }
 
@@ -152,6 +165,41 @@ share_library() {
     _share_journal "$1" "$2" "$_line"
 }
 
+# share_models <llm env> <core env> — the llama.cpp model folders, read only, into the core
+# jail (Status: "waiting for a model"). Not mounted (only a log line) on a link in a path.
+share_models() {
+    _l=$(backend_root "$1") || exit 1
+    _c=$(backend_root "$2") || exit 1
+    _src=$_l/var/db/rustmad-llm/models
+    _dst=$_c$MODELS_DIR
+    _line="$_src $_dst nullfs ro,late 0 0"
+    grep -qxF "$1 $2 $_line" "$STATE/shares" 2>/dev/null && return 0
+    _cjx "$(backend_jail "$2")" install -d -o root -m 755 "$MODELS_DIR" ||
+        { log "models not shared: the mount point in the core jail was not created"; return 0; }
+    if ! _no_link "$_src" || ! _no_link "$_dst"; then
+        log "models not shared: a link in the path $_src or $_dst"
+        return 0
+    fi
+    # mount -p before the mount, in a file: BSD awk refuses a newline in -v.
+    _before=$(mktemp) || die 1 "models: mktemp failed"
+    as_root mount -p > "$_before"
+    as_root mount -t nullfs -o ro "$_src" "$_dst" || { rm -f "$_before"; log "models not shared: mount nullfs failed"; return 0; }
+    if ! as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
+        # A path changed during the mount. Unmount every entry this call added (mount -p
+        # before and after: the source or the target may have resolved elsewhere), then
+        # check again: no new mount may stay.
+        _new=$(as_root mount -p | awk 'FILENAME == ARGV[1] { old[$0] = 1; next } !($0 in old) { print $2 }' "$_before" -)
+        printf '%s\n' "$_new" | while IFS= read -r _m; do [ -z "$_m" ] || as_root umount "$_m" 2>/dev/null; done
+        _left=$(as_root mount -p | awk 'FILENAME == ARGV[1] { old[$0] = 1; next } !($0 in old)' "$_before" -)
+        rm -f "$_before"
+        [ -z "$_left" ] || die 1 "models: a misplaced mount stays ($_left); unmount it by hand (mount -p)"
+        log "models not shared: the mount does not match $_src -> $_dst (a path changed during the mount)"
+        return 0
+    fi
+    rm -f "$_before"
+    _share_journal "$1" "$2" "$_line"
+}
+
 # _share_journal <env a> <env b> <line> — the journal line and the boot script that mounts it
 # (a host script, before the jails start).
 _share_journal() {
@@ -170,26 +218,34 @@ _share_journal() {
 # service cannot swap them for links); after the mount, `mount -p` must show exactly this
 # pair. A failure is a hard error (downloads need the share).
 share_rw() {
+    _share_mount "$1" "$2" "$4" "/var/db/rustmad-fetch/data/$3" "$3"
+    log "$3: its download folder is shared with the queue (nullfs rw)"
+}
+
+# _share_mount <source env> <target env> <source folder> <target parent> <label> — nullfs rw
+# of <source folder> into the target jail at <target parent>/<last part of source folder>.
+# The mount points belong to root; after the mount, `mount -p` must show exactly this pair.
+# The journal line keeps it over reboots. A failure is a hard error.
+_share_mount() {
     _c=$(backend_root "$1") || exit 1
     _f=$(backend_root "$2") || exit 1
-    _in=/var/db/rustmad-fetch/data/$3
-    _mp=$_in/$(basename "$4")
-    _src=$_c$4
+    _in=$4
+    _mp=$_in/$(basename "$3")
+    _src=$_c$3
     _dst=$_f$_mp
     _line="$_src $_dst nullfs rw,late 0 0"
     grep -qxF "$1 $2 $_line" "$STATE/shares" 2>/dev/null && return 0
     _cjx "$(backend_jail "$2")" install -d -o root -m 755 "$_in" "$_mp" ||
-        die 1 "share $3: the mount point in the download queue jail was not created"
+        die 1 "share $5: the mount point in the jail $2 was not created"
     if ! _no_link "$_src" || ! _no_link "$_dst"; then
-        die 1 "share $3: a link in the path $_src or $_dst"
+        die 1 "share $5: a link in the path $_src or $_dst"
     fi
-    as_root mount -t nullfs -o rw "$_src" "$_dst" || die 1 "share $3: mount nullfs failed"
+    as_root mount -t nullfs -o rw "$_src" "$_dst" || die 1 "share $5: mount nullfs failed"
     if ! as_root mount -p | awk -v s="$_src" -v d="$_dst" '$1 == s && $2 == d { f = 1 } END { exit !f }'; then
         as_root umount "$_dst" 2>/dev/null
-        die 1 "share $3: the mount does not match $_src -> $_dst (a path changed during the mount)"
+        die 1 "share $5: the mount does not match $_src -> $_dst (a path changed during the mount)"
     fi
     _share_journal "$1" "$2" "$_line"
-    log "$3: its download folder is shared with the queue (nullfs rw)"
 }
 
 # unshare_library <env> — remove the mounts involving the environment, and the journal lines.
@@ -336,7 +392,8 @@ do_remove() {
     fi
     _e=$(svc_env "$arg")
     backend_guard "$_e"
-    case $arg in kiwix | core | fetch | maps) unshare_library "$_e" ;; esac
+    case $arg in kiwix | core | fetch | maps | llm | sync) unshare_library "$_e" ;; esac
+    [ "$arg" = sync ] && sync_proxy_close
     backend_destroy "$_e"
     log "service $arg ($_e) removed"
 }
@@ -360,20 +417,26 @@ do_install() {
             core "rustmad-core + nginx" on \
             maps "offline maps (needs an MQTT broker)" off \
             mesh "mesh BBS: answers over Meshtastic" off \
-            llm "local LLM (ollama)" off)
+            mqtt "MQTT broker for components (when you have none)" off \
+            assistant "assistant (ZeroClaw; OS image only)" off \
+            llm "local LLM (ollama, or llama.cpp in the OS image)" off)
     fi
     [ "$opt_provider" = local ] && _sel="$_sel llm"
+    # A paired home node (first boot): the sync jail takes its peer file.
+    [ -n "$opt_sync_peer_file" ] && _sel="$_sel sync"
     [ -n "$(printf '%s' "$_sel" | tr -d ' ,')" ] || die 2 "no service selected"
     INDEX=""
     MIGRATING=0
     case " $(printf '%s' "$_sel" | tr ',' ' ') " in
         *" core "*) choose_index ;;
     esac
+    MQTT_EXTERNAL=${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}
     _order=$(deps_order "$_sel") || exit 2
     # Components need the user's existing MQTT broker: refuse before any jail is created.
     case " $_order " in
+        *" mqtt "*) ;;
         *" maps "* | *" fetch "*)
-            [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ] ||
+            [ -n "$MQTT_EXTERNAL" ] ||
                 die 2 "maps needs an MQTT broker: give --mqtt-host"
             ;;
     esac
@@ -418,7 +481,14 @@ do_install() {
         _addr=$(addr_of "$ENV_NAME") || exit 1
         eval "ADDR_$_s=\$_addr; ENV_$_s=\$ENV_NAME; NEW_$_s=\$_new"
         case $_s in
-            qdrant | llm | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
+            qdrant | kiwix) [ "$_new" = 1 ] && provision "$_s" ;;
+            llm) [ "$_new" = 1 ] && provision llm LLM_ENGINE="${RUSTMAD_LLM_ENGINE:-ollama}" ;;
+            mqtt)
+                [ "$_new" = 1 ] && provision mqtt
+                # The components use this broker; mqtt_setup adds the rustmad account in it.
+                opt_mqtt_host=$_addr
+                opt_mqtt_jail=$(backend_jail "$ENV_NAME") || exit 1
+                ;;
             sausagewiki) [ "$_new" = 1 ] && provision sausagewiki WIKI_ADDR="$_addr" ;;
             core)
                 if [ "$_new" = 1 ]; then
@@ -428,8 +498,10 @@ do_install() {
                 fi
                 ;;
             fetch) [ "$_new" = 1 ] && install_fetch ;;
+            assistant) [ "$_new" = 1 ] && install_assistant ;;
             maps) [ "$_new" = 1 ] && install_maps ;;
             mesh) [ "$_new" = 1 ] && install_mesh ;;
+            sync) [ "$_new" = 1 ] && install_sync ;;
         esac
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
@@ -464,7 +536,15 @@ install_core() {
     _wv=$(find_existing sausagewiki) || exit 1
     [ -n "$_wv" ] && { _wa=$(addr_of "$_wv") || exit 1; WIKI_URL=http://$_wa:8080; }
     if [ "$opt_provider" = local ]; then
-        PROVIDER_URL=http://${ADDR_llm:?}:11434
+        if [ "${RUSTMAD_LLM_ENGINE:-ollama}" = llamacpp ]; then
+            # llama.cpp: embeddings on 8081, chat on 8080 (two servers, one model each).
+            PROVIDER_URL=http://${ADDR_llm:?}:8081
+            CHAT_PROVIDER_URL=http://$ADDR_llm:8080
+            # The core sees the model folders (read only) for "waiting for a model".
+            MODELS_DIR=/var/db/rustmad/models
+        else
+            PROVIDER_URL=http://${ADDR_llm:?}:11434
+        fi
     else
         PROVIDER_URL=$opt_provider_url
     fi
@@ -488,6 +568,10 @@ install_core() {
     if [ -n "$_kv" ] && [ "$_kv" = "$(svc_env kiwix)" ] &&
         grep -qxF "$_kv" "$STATE/created" 2>/dev/null; then
         share_library "$ENV_NAME" "$_kv"
+    fi
+    if [ -n "${MODELS_DIR:-}" ]; then
+        _lv=$(find_existing llm) || exit 1
+        share_models "$_lv" "$ENV_NAME"
     fi
     return 0
 }
@@ -612,6 +696,178 @@ install_mesh() {
     _cjx "$COMPONENT_JAIL" service rustmad_mesh start || die 1 "mesh: the service did not start"
     _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
     log "mesh: open Mesh BBS in rustmad, check the node link, add your nodes, turn the BBS on."
+}
+
+# install_sync — the node sync jail (rustmad-sync): sync.toml (tokens by file), the template
+# (the uid of the jails it writes into), the shares of the core library (and the maps and
+# model folders when they exist) under /var/db/rustmad-sync/kinds, the core's sync-ops token
+# (stdin only, both jails), the peer file (--sync-peer-file), the proxy default server with
+# the sync routes, the core registry entry, start, core restart.
+install_sync() {
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "sync: install the core first"
+    _name=${SYNC_NODE_NAME:-$(hostname -s 2>/dev/null || hostname)}
+    printf '%s' "$_name" | grep -Eqx '[A-Za-z0-9._-]{1,64}' || die 2 "sync: bad node name [$_name] (SYNC_NODE_NAME)"
+    if [ -n "$opt_sync_peer_file" ]; then
+        [ -f "$opt_sync_peer_file" ] || die 2 "sync: no peer file $opt_sync_peer_file"
+    fi
+    if [ -n "${opt_mqtt_host:-$(_toml_sec_get "$CONF" mqtt host)}" ]; then
+        [ -n "${MQTT_HOST:-}" ] && [ -n "${MQTT_PASSWORD:-}" ] || mqtt_setup
+    fi
+    _sa=$(addr_of "$ENV_NAME") || exit 1
+    _ca=$(addr_of "$_cv") || exit 1
+    _wv=$(find_existing sausagewiki) || exit 1
+    _mv=$(find_existing maps) || exit 1
+    _lv=$(find_existing llm) || exit 1
+    _fv=$(find_existing fetch) || exit 1
+    K=/var/db/rustmad-sync/kinds
+    _st=$(mktemp) || die 1 "sync: mktemp"
+    chmod 600 "$_st"
+    {
+        echo "# rustmad-sync — written by installer/install.sh."
+        echo 'listen = "0.0.0.0:8098"'
+        echo "base_url = \"http://$_sa:8098\""
+        echo "node_name = $(_toml_q "$_name")"
+        echo 'token_file = "/usr/local/etc/rustmad/sync.token"'
+        echo 'data_dir = "/var/db/rustmad-sync"'
+        echo 'peer_file = "/var/db/rustmad-sync/peer.json"'
+        echo "core_url = \"http://$_ca:8090\""
+        echo 'core_token_file = "/usr/local/etc/rustmad/sync-core.token"'
+        [ -n "$_wv" ] && echo "wiki_url = \"http://$(addr_of "$_wv"):8080\""
+        if [ -n "$_mv" ]; then
+            echo "maps_url = \"http://$(addr_of "$_mv"):8096\""
+            echo 'maps_token_file = "/usr/local/etc/rustmad/sync-maps.token"'
+        fi
+        printf '\n[[kinds]]\nkind = "books"\ndir = "%s/library"\n' "$K"
+        printf '\n[[kinds]]\nkind = "uploads"\ndir = "%s/library"\n' "$K"
+        [ -n "$_mv" ] && printf '\n[[kinds]]\nkind = "maps"\ndir = "%s/rustmad-maps"\n' "$K"
+        [ -n "$_lv" ] && printf '\n[[kinds]]\nkind = "models"\ndir = "%s/models"\n' "$K"
+        if [ -n "${MQTT_HOST:-}" ]; then
+            echo
+            echo '[mqtt]'
+            echo "host = $(_toml_q "$MQTT_HOST")"
+            echo "port = ${MQTT_PORT:-1883}"
+            echo 'user = "rustmad"'
+            echo "password = $(_toml_q "$MQTT_PASSWORD")"
+        fi
+    } > "$_st"
+    # Received files must belong to the jails that use them: the queue/maps uid, else the core's.
+    if [ -n "$_fv" ]; then _uid=$(_rustmad_uid "$_fv"); else _uid=$(_rustmad_uid "$_cv"); fi
+    provision rustmad-sync SYNC_TOML="$_st" RUSTMAD_UID="$_uid"
+    rm -f "$_st"
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    COMPONENT_JAIL=$(backend_jail "$ENV_NAME") || exit 1
+    _share_mount "$_cv" "$ENV_NAME" /var/db/rustmad/library "$K" library
+    [ -n "$_mv" ] && _share_mount "$_mv" "$ENV_NAME" /var/db/rustmad-maps "$K" maps
+    [ -n "$_lv" ] && _share_mount "$_lv" "$ENV_NAME" /var/db/rustmad-llm/models "$K" models
+    log "sync: the core library$([ -n "$_mv" ] && echo ", maps")$([ -n "$_lv" ] && echo ", models") shared with the sync jail (nullfs rw)"
+    # /ops/sync/* of the core opens with this token only; it goes through stdin, never argv.
+    _tok=$(openssl rand -hex 32)
+    printf '%s' "$_tok" | grep -Eqx '[0-9a-f]{64}' || die 1 "sync: token not created (openssl rand)"
+    printf '%s\n' "$_tok" | _cput "$CORE_JAIL" /usr/local/etc/rustmad/sync-ops.token 640 root:rustmad ||
+        die 1 "sync: token not written into the core jail"
+    printf '%s\n' "$_tok" | _cput "$COMPONENT_JAIL" /usr/local/etc/rustmad/sync-core.token 600 rustmad ||
+        die 1 "sync: token not written into the sync jail"
+    _tok=""
+    if [ -n "$_mv" ]; then
+        # A maps token for sync only (maps opens /api/sync/* with it, nothing else).
+        _mj=$(backend_jail "$_mv") || exit 1
+        _tok=$(openssl rand -hex 32)
+        printf '%s' "$_tok" | grep -Eqx '[0-9a-f]{64}' || die 1 "sync: maps token not created (openssl rand)"
+        printf '%s\n' "$_tok" | _cput "$_mj" /usr/local/etc/rustmad/sync-maps.token 600 rustmad ||
+            die 1 "sync: token not written into the maps jail"
+        printf '%s\n' "$_tok" | _cput "$COMPONENT_JAIL" /usr/local/etc/rustmad/sync-maps.token 600 rustmad ||
+            die 1 "sync: maps token not written into the sync jail"
+        _tok=""
+        # shellcheck disable=SC2016 # sh inside the jail expands the variables
+        _cjx "$_mj" sh -c 'grep -q "^sync_token_file" "$1" || { t=$(mktemp "$1.XXXXXX") && { printf "%s\n" "$2"; cat "$1"; } > "$t" && chmod 640 "$t" && chown root:rustmad "$t" && mv -f "$t" "$1"; }' _ \
+            /usr/local/etc/rustmad/maps.toml 'sync_token_file = "/usr/local/etc/rustmad/sync-maps.token"' ||
+            die 1 "sync: sync_token_file not added to maps.toml"
+        _cjx "$_mj" service rustmad_maps restart || log "restart maps by hand: service rustmad_maps restart"
+    fi
+    if [ -n "$opt_sync_peer_file" ]; then
+        _cput "$COMPONENT_JAIL" /var/db/rustmad-sync/peer.json 600 rustmad < "$opt_sync_peer_file" ||
+            die 1 "sync: the peer file not copied"
+    fi
+    SYNC_ADDR=$_sa sync_proxy_open
+    # shellcheck disable=SC2034 # component_register (lib/components.sh) reads them
+    COMPONENT_TOKEN_FILE=/usr/local/etc/rustmad/sync.token
+    # shellcheck disable=SC2034
+    COMPONENT_TOKEN_OWNER=rustmad
+    component_register sync "http://$_sa:8098"
+    _cjx "$COMPONENT_JAIL" service rustmad_sync start || die 1 "sync: the service did not start"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    log "sync: open Sync in rustmad: pair with another node, then Sync now."
+}
+
+# sync_proxy_open — the proxy default https server gets the sync routes to $SYNC_ADDR:8098
+# (other nodes come by IP); sync_proxy_close — back to the closed default server.
+sync_proxy_open() {
+    sed "s|@SYNC_ADDR@|$SYNC_ADDR|g" "$REPO/deploy/rustmad-sync/freebsd/default-https.conf.in" |
+        _sync_proxy_put
+}
+
+sync_proxy_close() {
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || return 0
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    _sync_proxy_put < "$REPO/deploy/proxy/freebsd/default-https.conf"
+}
+
+_sync_proxy_put() {
+    _cput "$CORE_JAIL" /usr/local/etc/nginx/default-https.conf 644 || die 1 "sync: proxy config not written"
+    _cjx "$CORE_JAIL" nginx -t || die 1 "sync: nginx -t failed"
+    _cjx "$CORE_JAIL" service nginx reload || log "reload nginx by hand: service nginx reload"
+}
+
+# install_assistant — the ZeroClaw jail (OS image): the template, then the config with the core
+# tokens (stdin only), the proxy name and certificate (it calls https://rustmad.home/mcp),
+# zeroclaw_url in the core config; the core is restarted, ZeroClaw started.
+install_assistant() {
+    _cv=$(find_existing core) || exit 1
+    [ -n "$_cv" ] || die 1 "assistant: install the core first"
+    CORE_JAIL=$(backend_jail "$_cv") || exit 1
+    _ca=$(addr_of "$_cv") || exit 1
+    provision zeroclaw
+    _zj=$(backend_jail "$ENV_NAME") || exit 1
+    _za=$(addr_of "$ENV_NAME") || exit 1
+    if [ -n "${ADDR_llm:-}" ] && [ "${RUSTMAD_LLM_ENGINE:-ollama}" = llamacpp ]; then
+        set -- llamacpp "http://$ADDR_llm:8080" local
+    elif [ -n "${ADDR_llm:-}" ]; then
+        set -- ollama "http://$ADDR_llm:11434" "${PROVIDER_MODEL:-qwen3:8b}"
+    else
+        set -- ollama "${PROVIDER_URL:-$(_toml_sec_get "$CONF" provider base_url)}" "${PROVIDER_MODEL:-qwen3:8b}"
+    fi
+    # Tokens: shell variables, exported only to the awk of zeroclaw_config.
+    _zat=$(_cjx "$CORE_JAIL" sed -n 's/^api_token = "\(.*\)"$/\1/p' "$LIVE_CONF")
+    _zot=$(_cjx "$CORE_JAIL" sed -n 's/^agent_ops_token = "\(.*\)"$/\1/p' "$LIVE_CONF")
+    [ -n "$_zat" ] && [ -n "$_zot" ] || die 1 "assistant: core tokens not found in $LIVE_CONF"
+    ZC_API_TOKEN=$_zat ZC_OPS_TOKEN=$_zot zeroclaw_config "$REPO/agent/zeroclaw.toml" "$@" |
+        _cput "$_zj" /home/zeroclaw/.zeroclaw/config.toml 600 zeroclaw || die 1 "assistant: config not written"
+    _zat=""
+    _zot=""
+    _cjx "$CORE_JAIL" cat /usr/local/etc/nginx/tls/home.crt |
+        _cput "$_zj" /usr/local/etc/rustmad/home.crt 644 || die 1 "assistant: proxy certificate not copied"
+    # shellcheck disable=SC2016 # sh inside the jail expands the variables
+    _cjx "$_zj" sh -c 'grep -q "[[:space:]]rustmad\.home\$" /etc/hosts || echo "$1 rustmad.home" >> /etc/hosts' _ "$_ca" ||
+        die 1 "assistant: /etc/hosts not written"
+    # shellcheck disable=SC2016 # sh inside the jail expands the variables
+    # The config holds tokens: the temp copy is private (umask 077, mktemp); writing back
+    # through `cat >` keeps the owner and mode of the original.
+    _cjx "$CORE_JAIL" sh -c 'grep -q "^zeroclaw_url = " "$1" && exit 0; umask 077; t=$(mktemp "$1.XXXXXX") || exit 1; if printf "%s\n" "$2" > "$t" && cat "$1" >> "$t" && cat "$t" > "$1"; then rm -f "$t"; exit 0; fi; rm -f "$t"; exit 1' _ \
+        "$LIVE_CONF" "zeroclaw_url = \"http://$_za:42617\"" || die 1 "assistant: zeroclaw_url not added to the core config"
+    # The gateway has no pairing: pf lets only the core's interface reach it (the image's
+    # pf.conf blocks the port for everyone else). The source address is not trusted.
+    _zif=$(backend_ifname "$_cv") || exit 1
+    _anchor=${RUSTMAD_PF_ANCHOR:-/usr/local/etc/rustmad/pf.anchor}
+    # Pass and block name the same address: the block in pf.conf covers only 10.77.0.11.
+    printf 'pass in quick on %s inet proto tcp to %s port 42617\nblock in quick inet proto tcp to %s port 42617\n' \
+        "$_zif" "$_za" "$_za" |
+        as_root tee "$_anchor" >/dev/null || die 1 "assistant: pf anchor not written"
+    as_root pfctl -a rustmad -f "$_anchor" || die 1 "assistant: pf anchor not loaded (pfctl -a rustmad -f $_anchor)"
+    _cjx "$CORE_JAIL" service rustmad restart || log "restart rustmad by hand: service rustmad restart"
+    _cjx "$_zj" service zeroclaw start || die 1 "assistant: the service did not start"
+    log "assistant: ready (ZeroClaw at http://$_za:42617)."
 }
 
 # The uid of `rustmad` in new jails that share files (fetch and the components).

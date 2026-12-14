@@ -295,6 +295,49 @@ impl Jobs {
             .iter()
             .map(|id| self.region_state(id, catalog, sel.max_zoom))
             .collect();
+        self.launch(&sel, regions)
+    }
+
+    /// Node sync: start a job over region files another node copied in place. Nothing
+    /// is cut or downloaded: every region needs its tiles at the selection's zoom, and
+    /// its road data when routing or sea is on. The graph and sea data are built here.
+    pub fn start_offline(
+        self: &Arc<Self>,
+        sel: Selection,
+        catalog: &[Region],
+    ) -> Result<(), MapsError> {
+        sel.validate(catalog)?;
+        let leaves = expand(catalog, &sel.regions);
+        if leaves.is_empty() {
+            return Err(MapsError::Invalid("no regions selected".into()));
+        }
+        if self.is_running() {
+            return Err(MapsError::Busy);
+        }
+        let mut regions = Vec::new();
+        for id in &leaves {
+            let mut r = self.region_state(id, catalog, sel.max_zoom);
+            if r.status != RegionStatus::Done {
+                return Err(MapsError::Invalid(format!(
+                    "no map tiles for {id} at zoom {}",
+                    sel.max_zoom
+                )));
+            }
+            r.pbf_done = self.pbf_path(id).is_file();
+            if (sel.routing || sel.sea) && !r.pbf_done {
+                return Err(MapsError::Invalid(format!("no road data for {id}")));
+            }
+            regions.push(r);
+        }
+        self.launch(&sel, regions)
+    }
+
+    /// Save the selection and run the job over `regions`.
+    fn launch(
+        self: &Arc<Self>,
+        sel: &Selection,
+        regions: Vec<RegionState>,
+    ) -> Result<(), MapsError> {
         let need: u64 = regions
             .iter()
             .filter(|r| r.status != RegionStatus::Done)

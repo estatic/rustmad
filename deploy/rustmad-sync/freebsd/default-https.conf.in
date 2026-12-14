@@ -1,0 +1,27 @@
+# The default https server with node sync (written by installer/install.sh): another node
+# reaches this one by IP (its client pins the certificate, names do not matter). Only the
+# sync routes answer; everything else is closed.
+# A migration sends many small signed calls (wiki pages, index series): its own rate, not
+# the per_ip of the web pages. Defined here, so an older nginx.conf works with this file.
+limit_req_zone $binary_remote_addr zone=sync:1m rate=200r/s;
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name _;
+    location ^~ /sync/ {
+        limit_req zone=sync burst=400 nodelay;
+        client_max_body_size 2m;
+        # Files stream (GB): no buffer, long reads. The URI passes as it is (signed).
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_pass http://@SYNC_ADDR@:8098;
+    }
+    location = /.well-known/rustmad {
+        limit_req zone=per_ip burst=20 nodelay;
+        proxy_pass http://@SYNC_ADDR@:8098;
+    }
+    location / {
+        return 444;
+    }
+}

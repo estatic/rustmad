@@ -213,10 +213,30 @@ pub fn catalog_path(cfg: &Config) -> PathBuf {
     cfg.dir.join("catalog.json")
 }
 
+/// The checks of [`parse_index`] again: a stored catalog may come from another node.
+fn stored_region_ok(r: &Region) -> bool {
+    let [w, s, e, n] = r.bbox;
+    r.pbf_url.starts_with(GEOFABRIK)
+        && !r.pbf_url.contains("..")
+        && is_region_id(&r.id)
+        && r.parent.as_deref().is_none_or(is_region_id)
+        && [w, e].iter().all(|x| (-180.0..=180.0).contains(x))
+        && [s, n].iter().all(|y| (-90.0..=90.0).contains(y))
+}
+
 /// Stored catalog; none yet → empty.
 pub fn load(cfg: &Config) -> Result<Vec<Region>, MapsError> {
     match std::fs::read(catalog_path(cfg)) {
-        Ok(raw) => serde_json::from_slice(&raw)
+        Ok(raw) => serde_json::from_slice::<Vec<Region>>(&raw)
+            .map(|v| {
+                v.into_iter()
+                    .filter(stored_region_ok)
+                    .map(|mut r| {
+                        r.name = plain_name(&r.name);
+                        r
+                    })
+                    .collect()
+            })
             .map_err(|e| MapsError::Invalid(format!("catalog.json: {e}"))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e.into()),

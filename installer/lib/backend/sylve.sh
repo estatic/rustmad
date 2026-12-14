@@ -244,6 +244,9 @@ backend_root() {
 }
 
 # backend_jail <env> — the jail name in the kernel (Sylve gives its own, for example aaaez).
+# backend_ifname — not used with Sylve (the assistant jail is for the OS image only).
+backend_ifname() { die 1 "sylve: no host interface name for $1"; }
+
 backend_jail() {
     _ctid "$1"
     _k=$(_kname "$_CT")

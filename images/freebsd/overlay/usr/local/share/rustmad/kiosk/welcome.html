@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rustmad</title>
+<style>
+  body { font-family: sans-serif; background: #111; color: #eee; display: flex;
+         align-items: center; justify-content: center; height: 100vh; margin: 0; }
+  main { max-width: 36em; line-height: 1.5; }
+  code { background: #333; padding: 0 .3em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>rustmad is starting</h1>
+  <p>This page opens rustmad when it is ready. The first start takes some minutes.</p>
+  <p>Other devices on your network: open <code>https://&lt;this machine's address&gt;/</code>
+     (or <code>https://rustmad.home/</code> when your DNS knows the name).</p>
+  <p>Next: add a model (a <code>.gguf</code> file) in Settings, then add books in Library.</p>
+</main>
+<script>
+  // An opaque answer (no-cors) means the server is up; a network error means not yet.
+  function tryOpen() {
+    fetch("https://rustmad.home/", { mode: "no-cors", cache: "no-store" })
+      .then(function () { location.href = "https://rustmad.home/"; })
+      .catch(function () { setTimeout(tryOpen, 5000); });
+  }
+  tryOpen();
+</script>
+</body>
+</html>

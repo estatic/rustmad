@@ -47,6 +47,19 @@ fn write_private(file: &Path, token: &str) -> io::Result<()> {
     fs::write(file, format!("{token}\n"))
 }
 
+/// A token that may be off: the configured value (when not empty), else the file's first
+/// line, else None (no file or an empty one).
+pub fn optional_token(configured: Option<&str>, file: &Path) -> io::Result<Option<String>> {
+    if let Some(t) = configured.filter(|t| !t.is_empty()) {
+        return Ok(Some(t.to_string()));
+    }
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(Some(t.trim().to_string()).filter(|t| !t.is_empty())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

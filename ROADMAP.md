@@ -38,6 +38,7 @@
 - 📋 Docker Compose check on macOS/Windows (Docker Desktop) and on a native Linux engine
 - 🚧 Local services: systemd user units, launchd agents, PowerShell scripts (unit-tested, not yet run end to end)
 - ✅ CI on GitHub Actions: formatting, clippy, Linux tests, macOS and Windows builds
+- 🚧 Ready OS image, FreeBSD amd64 (`img.xz`, `qcow2`, installer `iso`): offline install at the first boot, built and smoke-tested in CI (not yet run); next: arm64 (Raspberry Pi), Alpine Linux
 - 📋 Prebuilt images on GHCR (amd64/arm64) and release binaries
 - 📋 Transcription (whisper.cpp) in the core Docker image
 - 📋 User data on separate NFS storage
@@ -62,5 +63,6 @@
   - ✅ Part 3b: library articles with coordinates (geo index from ZIM) — near a point, along the route, on the map and in the print sheet; `library_near` for the assistant
   - ✅ Part 3c: navigator agent — chat switch Assistant / Navigator (Alt+N), `library_along` (route + articles on the way, `report` for chokepoints), skill `agent/skills/navigator.md` (Docker installs it). Checked live with qwen3:8b: right tool 6 of 6; the model still invents descriptions of places
   - 📋 Sea charts, dead reckoning
+- 🚧 Node sync (`rustmad-sync`): a new node takes the books, index, maps, models and wiki of the home node at first boot (find by mDNS or a LAN scan, pair with a code), then both sync two-way, append only, wiki pages merged ([docs](docs/sync.md)); a smoke test of a migration in CI; not yet checked on hardware
 - 📋 Radio: work with RTL-SDR receivers
 - 📋 Learning (Kolibri)

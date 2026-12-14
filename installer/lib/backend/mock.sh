@@ -63,3 +63,4 @@ backend_exec() {
 }
 backend_root() { echo "$RUSTMAD_MOCK_DIR/root/$1"; }
 backend_jail() { echo "$1"; }
+backend_ifname() { echo "mock-$1"; }

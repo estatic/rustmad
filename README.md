@@ -31,6 +31,7 @@ rustmad is written in Rust, runs as a few small services, and needs no cloud acc
 | Maps (component) | Offline maps: pick regions in a tree, see the size, download with a progress bar; the map works without the internet. Car routes with settings (avoid motorways, ferries, tunnels, bridges, tracks, towns and villages — four levels each; towns weigh by size and roads farther from them are preferred), blockages with detours, a chokepoint report with fallback crossings. The road graph is built in a separate process within a memory limit: if it does not fit, the job says so and the rest of the system is not affected. |
 | ZIM catalog | The Library tab has **+ Add books**: pick a source (Kiwix catalog with a mirror, ready-made collections, or your own OPDS catalog or folder), tick books, download them through the queue. See [docs/zim-catalog.md](docs/zim-catalog.md). |
 | Mesh BBS (component) | Answers questions sent as direct messages over a Meshtastic network: a short LLM answer from the library, or the found items when the LLM is off. Your nodes (PKI, pinned keys) search the whole library; others get public sources only, or no answer. See [docs/mesh-bbs.md](docs/mesh-bbs.md). |
+| Node sync | A new node (a laptop) takes the data of your home node at its first boot: books, uploads, the search index, maps, models and wiki pages — you choose which. Then the two nodes sync both ways every hour, append only (nothing is deleted); a wiki page changed on both nodes is merged. Pairing by a one-time code; signed requests over TLS. See [docs/sync.md](docs/sync.md). |
 | Components | Extra services (maps, learning, …) plug in through a small contract: menu item, pages, MCP tools, events over MQTT. All downloads go through one queue (`fetch`, page Downloads), one at a time. |
 | Interface | Keyboard-first, themeable (default: green terminal theme); languages: English (default), Russian (Polish and German prepared). |
 
@@ -67,8 +68,19 @@ The installer asks, in order: the language, the deployment mode, the install fol
 | Docker Compose | Linux, macOS, Windows (Docker Desktop) | Docker with the compose plugin, Rust to run the installer, Ollama |
 | Local services | Linux (systemd user units), macOS (launchd), Windows (PowerShell scripts) | Rust, kiwix-tools, Ollama |
 | FreeBSD jails | FreeBSD servers (Sylve or native jails) | FreeBSD 15, `installer/install.sh` (run from a git clone) |
+| Ready OS image (FreeBSD) | a laptop, mini PC or VM: the whole system, installs offline | a USB stick or a VM — see [docs/images.md](docs/images.md) |
 
 Then open **http://localhost:8090/**.
+
+### A second node (node sync)
+
+To give a laptop the data of your home node:
+
+1. On the home node: `sh installer/install.sh add sync`, then **Settings → Sync → Allow a new node** — note the code.
+2. Boot the laptop from the [OS image](docs/images.md). At the first boot, let it search the network (or give the home node's IP), choose the home node and type the code.
+3. Choose what to take (all is on). The install goes on, then the migration copies the data; after that the nodes sync every hour.
+
+On a FreeBSD host without the image, use `rustmad-sync pair` and `rustmad-sync run --first`: see [docs/sync.md](docs/sync.md#install).
 
 Before the first start, pull the models into Ollama:
 
@@ -125,7 +137,7 @@ Secrets (tokens, provider addresses) are never changed through the assistant: ed
 
 Documentation in Russian: [docs/ru/](docs/ru/README.md).
 
-More: [application language](docs/i18n.md), [disk index and migration from Qdrant](docs/disk-index.md), [web import](docs/web-import.md), [component contract](docs/component-contract.md), [security and TLS](docs/security-tls.md), [search quality](docs/search-quality.md), [FreeBSD installer](installer/README.md).
+More: [application language](docs/i18n.md), [disk index and migration from Qdrant](docs/disk-index.md), [web import](docs/web-import.md), [component contract](docs/component-contract.md), [security and TLS](docs/security-tls.md), [search quality](docs/search-quality.md), [node sync](docs/sync.md), [FreeBSD installer](installer/README.md).
 
 ## Roadmap
 

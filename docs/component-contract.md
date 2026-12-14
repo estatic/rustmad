@@ -308,3 +308,31 @@ curl -H "Authorization: Bearer $HELLO_TOKEN" http://127.0.0.1:9000/ui/
 
 Acceptance test of the whole contract (broker, core, `hello`):
 `cargo test -p rustmad-core --test components_e2e`.
+
+## 12. Sync kinds
+
+Node sync ([sync.md](sync.md)) copies files between two paired nodes. A component whose
+files should move with it declares a **kind**:
+
+- **A folder.** All files of the kind live under one folder of the component's jail. The
+  installer shares that folder into the sync jail (nullfs) at
+  `/var/db/rustmad-sync/kinds/<folder name>`.
+- **An id rule.** The id of an item is its path relative to the folder, `/` separated. An id
+  has no absolute part, no `.` or `..`, no hidden part, no `\` and no control character.
+  Files ending in `.part` or `.tmp` are never items. Two nodes hold the same item when the id
+  and the sha256 match.
+- **Append only.** Sync writes a new file under its final name and never overwrites or
+  deletes one. A component must accept files that appear in its folder while it runs.
+- **`sync.toml`.** The kind is one `[[kinds]]` entry:
+
+```toml
+[[kinds]]
+kind = "books"                              # lower case letters, digits, -, at most 32
+dir = "/var/db/rustmad-sync/kinds/library"
+```
+
+The built-in kinds have their own rules: `books` (`*.zim` at the top), `uploads` (other
+files at the top), `models` (`chat/*.gguf`, `embed/*.gguf`), `maps` (`catalog.json`,
+`tiles/*.pmtiles`, `pbf/*.osm.pbf`). Any other kind name takes every file under its folder.
+A component that must do work after new files arrive (maps builds its road graph) offers an
+API the sync service calls; it is protected by its own token, not by the component token.

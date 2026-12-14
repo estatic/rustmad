@@ -1,0 +1,13 @@
+# Extra packages of the FreeBSD image (host and jails), besides the template pkg_add lines.
+# Host: the jail network (dnsmasq), the kiosk (cage, firefox, seatd).
+dnsmasq
+cage
+firefox
+seatd
+# Jails: the bundled broker and the local LLM (also in their templates).
+mosquitto
+llama-cpp
+# Audio and video tools for the library.
+ffmpeg
+# Node discovery: mdnsd and dns-sd (rc.d/rustmad_mdns, rustmad-sync discover).
+mDNSResponder
