@@ -180,3 +180,45 @@ async fn peer_wiki_routes_need_signature() {
         .unwrap();
     assert_eq!(r.status(), 401);
 }
+
+/// A node with its own wiki, and a signed conn to it.
+async fn wiki_node(name: &str) -> (common::Node, Shared, WikiClient, PeerWiki) {
+    let (u, d) = fake_wiki::start().await;
+    let n = serve_with(name, &format!("wiki_url = \"{u}\"\n")).await;
+    pair_fixed(&n);
+    let conn = Conn {
+        client: reqwest::Client::new(),
+        base: n.base.clone(),
+        key: KEY,
+        from: Role::Joiner,
+        offset: 0,
+    };
+    (n, d, WikiClient::new(reqwest::Client::new(), &u), PeerWiki::new(conn))
+}
+
+#[tokio::test]
+async fn edit_after_the_other_node_merged_is_a_copy_not_a_conflict() {
+    let (laptop, ld, lw, to_laptop) = wiki_node("laptop").await;
+    let (home, hd, hw, to_home) = wiki_node("home").await;
+    hd.lock().unwrap().set("x", "a\nb\nc\n");
+    // The laptop pulls the page (only the laptop keeps a base), then edits it.
+    let r = wiki::sync(&lw, &to_home, "laptop", "home", &laptop.state.cfg.data_dir)
+        .await
+        .unwrap();
+    assert_eq!(r.copied, 1);
+    ld.lock().unwrap().set("x", "a\nB\nc\n");
+    // The home node runs next: no base of its own, the laptop's base says what was agreed.
+    let r = wiki::sync(&hw, &to_laptop, "home", "laptop", &home.state.cfg.data_dir)
+        .await
+        .unwrap();
+    assert!(r.conflicts.is_empty(), "{r:?}");
+    assert_eq!(r.copied, 1, "{r:?}");
+    assert_eq!(hd.lock().unwrap().body("x"), "a\nB\nc\n");
+}
+
+#[tokio::test]
+async fn peer_wiki_base_route_needs_signature() {
+    let (n, _d, _w, _c) = wiki_node("home").await;
+    let r = reqwest::get(format!("{}/sync/wiki/base?slug=x", n.base)).await.unwrap();
+    assert_eq!(r.status(), 401);
+}

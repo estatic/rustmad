@@ -37,6 +37,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/sync/maps/regions", get(maps_regions))
         .route("/sync/wiki/pages", get(wiki_pages))
         .route("/sync/wiki/page", get(wiki_page).put(wiki_put))
+        .route("/sync/wiki/base", get(wiki_base))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::sign::require_peer,
@@ -401,6 +402,17 @@ async fn wiki_page(
         return err(StatusCode::SERVICE_UNAVAILABLE, "no wiki");
     };
     wiki_answer(w.get(&q.slug).await)
+}
+
+/// The merge base this node keeps for its page (JSON `null` when none).
+async fn wiki_base(
+    State(s): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<SlugQ>,
+) -> Response {
+    if !crate::wiki::valid_slug(&q.slug) {
+        return err(StatusCode::BAD_REQUEST, "slug");
+    }
+    Json(crate::wiki::read_base(&s.cfg.data_dir, &q.slug)).into_response()
 }
 
 async fn wiki_put(

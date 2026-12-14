@@ -38,6 +38,10 @@ pub trait Wiki {
     fn list(&self) -> impl Future<Output = Result<Vec<String>, String>> + Send;
     fn get(&self, slug: &str) -> impl Future<Output = Result<Page, String>> + Send;
     fn put(&self, slug: &str, p: &Put) -> impl Future<Output = Result<PutResult, String>> + Send;
+    /// The base this side keeps for its page `slug` (only the peer side answers).
+    fn base(&self, _slug: &str) -> impl Future<Output = Result<Option<Base>, String>> + Send {
+        async { Ok(None) }
+    }
 }
 
 /// A sausagewiki slug: `a-z 0-9 -`, at most 200; empty is the front page.
@@ -233,16 +237,46 @@ impl Wiki for PeerWiki {
         }
         Ok(r)
     }
+
+    async fn base(&self, slug: &str) -> Result<Option<Base>, String> {
+        let b: Option<Base> = self
+            .call(
+                reqwest::Method::GET,
+                &format!("/sync/wiki/base?slug={}", enc(slug)),
+                b"",
+            )
+            .await?;
+        Ok(b.filter(|b| valid_slug(&b.peer_slug)))
+    }
 }
 
 /// What both nodes last agreed on for one page (key: the local slug).
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Base {
-    title: String,
-    body: String,
-    local_rev: i32,
-    peer_slug: String,
-    peer_rev: i32,
+pub struct Base {
+    pub title: String,
+    pub body: String,
+    pub local_rev: i32,
+    pub peer_slug: String,
+    pub peer_rev: i32,
+}
+
+impl Base {
+    /// The same agreement seen from the other node.
+    fn mirrored(self, their_slug: &str) -> Base {
+        Base {
+            title: self.title,
+            body: self.body,
+            local_rev: self.peer_rev,
+            peer_slug: their_slug.to_string(),
+            peer_rev: self.local_rev,
+        }
+    }
+}
+
+/// The base kept in `data_dir` for the local page `slug` (the `/sync/wiki/base` answer).
+pub fn read_base(data_dir: &Path, slug: &str) -> Option<Base> {
+    let b = std::fs::read(base_path(&data_dir.join("wiki-base"), slug)).ok()?;
+    serde_json::from_slice(&b).ok()
 }
 
 fn base_path(dir: &Path, slug: &str) -> PathBuf {
@@ -475,8 +509,17 @@ pub async fn sync<L: Wiki, P: Wiki>(
     let mut rep = WikiReport::default();
     for (l, p) in pairs {
         let name = l.clone().or(p.clone()).unwrap_or_default();
-        let base = l.as_ref().and_then(|l| bases.get(l));
-        match cx.page(l.as_deref(), p.as_deref(), base).await {
+        let mut base = l.as_ref().and_then(|l| bases.get(l)).cloned();
+        if let (Some(ls), Some(ps), None) = (&l, &p, &base) {
+            // Only the node that merged keeps a base: take its view of the agreement.
+            // A peer without the route (older) or an error: no base, as before.
+            if let Ok(Some(b)) = peer.base(ps).await {
+                if &b.peer_slug == ls {
+                    base = Some(b.mirrored(ps));
+                }
+            }
+        }
+        match cx.page(l.as_deref(), p.as_deref(), base.as_ref()).await {
             Ok(Outcome::Same) => {}
             Ok(Outcome::Copied) => rep.copied += 1,
             Ok(Outcome::Merged) => rep.merged += 1,
