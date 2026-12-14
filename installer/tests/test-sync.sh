@@ -10,7 +10,7 @@ export RUSTMAD_MOCK_DIR="$TMP/mock" RUSTMAD_MOCK_LOG="$TMP/mock.log" \
     RUSTMAD_DEPLOY="$TMP/deploy" RUSTMAD_CONFIG="$TMP/cfg/rustmad.toml" \
     RUSTMAD_FSTAB="$TMP/fstab" PROV="$TMP/prov.log" \
     RUSTMAD_RCD="$TMP/rcd" RUSTMAD_LIBEXEC="$TMP/libexec"
-for s in qdrant rustmad-core proxy rustmad-sync; do
+for s in qdrant rustmad-core proxy rustmad-sync rustmad-fetch rustmad-maps mqtt; do
     mkdir -p "$RUSTMAD_DEPLOY/$s/freebsd"
     printf '#!/bin/sh\necho "%s JAIL=$JAIL UID=${RUSTMAD_UID:-}" >> "%s"\n[ -z "${SYNC_TOML:-}" ] || { cp "$SYNC_TOML" "%s"; stat -c %%a "$SYNC_TOML" > "%s"; }\n' \
         "$s" "$PROV" "$TMP/sync-seen.toml" "$TMP/sync-mode" > "$RUSTMAD_DEPLOY/$s/freebsd/provision.sh"
@@ -70,4 +70,17 @@ $I remove sync --yes --confirm=sync --backend=mock > "$TMP/out" 2>&1
 check "remove_exit" "$?" "0"
 check "remove_drops_shares" "$(grep -c rustmad-sync "$RUSTMAD_STATE_DIR/shares")" "0"
 check "remove_closes_proxy" "$(grep -c 'ssl_reject_handshake on;' "$TMP/default-https.seen")" "1"
+
+# With maps: a sync-only maps token (not the maps component token), in both jails.
+rm -rf "$RUSTMAD_MOCK_DIR" "$RUSTMAD_MOCK_LOG" "$PROV" "$TMP/cfg" "$RUSTMAD_STATE_DIR" "$TMP/mounted"
+: > "$TMP/jexec.log"
+MQTT_PASSWORD=mq-secret SYNC_NODE_NAME=laptop $I --yes --backend=mock --index=disk --services=core,maps,sync \
+    --provider-url=http://10.9.9.9:11434 --mqtt-host=10.10.0.151 > "$TMP/out" 2>&1
+check "maps_sync_exit" "$?" "0"
+check "maps_kind" "$(grep -c '^kind = "maps"$' "$TMP/sync-seen.toml")" "1"
+check "maps_token_not_copied" "$(grep -c 'cat /usr/local/etc/rustmad/maps.token' "$TMP/jexec.log")" "0"
+check "sync_maps_token_both_jails" "$(grep -c 'sync-maps.token 600 rustmad' "$TMP/jexec.log")" "2"
+check "maps_config_gets_sync_token" "$(grep -c 'sync_token_file = "/usr/local/etc/rustmad/sync-maps.token"' "$TMP/jexec.log")" "1"
+check "maps_restarted" "$(grep -c 'service rustmad_maps restart' "$TMP/jexec.log")" "1"
+check "maps_no_token_in_argv" "$(grep -Ec '[0-9a-f]{64}' "$TMP/jexec.log")" "0"
 finish

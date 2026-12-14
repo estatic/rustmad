@@ -59,7 +59,10 @@ async fn static_files_are_served() {
         .to_str()
         .unwrap()
         .contains("javascript"));
-    assert!(r.text().await.unwrap().contains("/c/sync/api"));
+    let js = r.text().await.unwrap();
+    assert!(js.contains("/c/sync/api"));
+    // Wiki pages live on their own name behind the proxy.
+    assert!(js.contains("\"https://wiki.home/\""));
     assert_eq!(get(&n.base, "/static/sync.css").await.status(), 200);
     assert_eq!(get(&n.base, "/static/..%2Fsecret").await.status(), 404);
 }

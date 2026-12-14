@@ -25,6 +25,11 @@ pub struct Config {
     /// File with the token (FreeBSD installer: written by `component_register`).
     #[serde(default)]
     pub token_file: Option<PathBuf>,
+    /// Node sync's token (rustmad-sync): opens only `/api/sync/*`. None — only `token`.
+    #[serde(default)]
+    pub sync_token_file: Option<PathBuf>,
+    #[serde(skip)]
+    pub sync_token: Option<String>,
     #[serde(default = "default_dir")]
     pub dir: PathBuf,
     #[serde(default = "default_catalog")]
@@ -148,6 +153,18 @@ impl Config {
                     .trim()
                     .to_string();
             }
+        }
+        if let Some(f) = &c.sync_token_file {
+            let t = std::fs::read_to_string(f)
+                .map_err(|e| MapsError::Io(format!("sync_token_file {}: {e}", f.display())))?
+                .trim()
+                .to_string();
+            if t.chars().count() < 32 || t == c.token {
+                return Err(MapsError::Invalid(
+                    "maps.toml: the sync token needs at least 32 characters and must differ from token".into(),
+                ));
+            }
+            c.sync_token = Some(t);
         }
         if c.token.chars().count() < 32 {
             return Err(MapsError::Invalid(

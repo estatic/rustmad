@@ -768,9 +768,20 @@ install_sync() {
         die 1 "sync: token not written into the sync jail"
     _tok=""
     if [ -n "$_mv" ]; then
-        _cjx "$(backend_jail "$_mv")" cat /usr/local/etc/rustmad/maps.token |
-            _cput "$COMPONENT_JAIL" /usr/local/etc/rustmad/sync-maps.token 600 rustmad ||
-            die 1 "sync: the maps token not copied"
+        # A maps token for sync only (maps opens /api/sync/* with it, nothing else).
+        _mj=$(backend_jail "$_mv") || exit 1
+        _tok=$(openssl rand -hex 32)
+        printf '%s' "$_tok" | grep -Eqx '[0-9a-f]{64}' || die 1 "sync: maps token not created (openssl rand)"
+        printf '%s\n' "$_tok" | _cput "$_mj" /usr/local/etc/rustmad/sync-maps.token 600 rustmad ||
+            die 1 "sync: token not written into the maps jail"
+        printf '%s\n' "$_tok" | _cput "$COMPONENT_JAIL" /usr/local/etc/rustmad/sync-maps.token 600 rustmad ||
+            die 1 "sync: maps token not written into the sync jail"
+        _tok=""
+        # shellcheck disable=SC2016 # sh inside the jail expands the variables
+        _cjx "$_mj" sh -c 'grep -q "^sync_token_file" "$1" || { t=$(mktemp "$1.XXXXXX") && { printf "%s\n" "$2"; cat "$1"; } > "$t" && chmod 640 "$t" && chown root:rustmad "$t" && mv -f "$t" "$1"; }' _ \
+            /usr/local/etc/rustmad/maps.toml 'sync_token_file = "/usr/local/etc/rustmad/sync-maps.token"' ||
+            die 1 "sync: sync_token_file not added to maps.toml"
+        _cjx "$_mj" service rustmad_maps restart || log "restart maps by hand: service rustmad_maps restart"
     fi
     if [ -n "$opt_sync_peer_file" ]; then
         _cput "$COMPONENT_JAIL" /var/db/rustmad-sync/peer.json 600 rustmad < "$opt_sync_peer_file" ||

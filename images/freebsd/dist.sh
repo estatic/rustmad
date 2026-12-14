@@ -38,8 +38,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 echo "== rustmad binaries"
-(cd "$repo" && cargo build --release --locked -p rustmad-core -p rustmad-fetch -p rustmad-maps -p rustmad-mesh)
-for b in rustmad-core rustmad-fetch rustmad-maps rustmad-mesh; do
+(cd "$repo" && cargo build --release --locked -p rustmad-core -p rustmad-fetch -p rustmad-maps -p rustmad-mesh -p rustmad-sync)
+for b in rustmad-core rustmad-fetch rustmad-maps rustmad-mesh rustmad-sync; do
     install -m 755 "$repo/target/release/$b" "$out/bin/$b"
 done
 

@@ -17,6 +17,11 @@ pub struct Svc {
 
 /// `slow_cli`: the fake CLI sleeps 1 s (to observe a running job).
 pub async fn serve(slow_cli: bool) -> Svc {
+    serve_extra(slow_cli, "").await
+}
+
+/// As [`serve`], with more lines for maps.toml (`{dir}` is the service folder).
+pub async fn serve_extra(slow_cli: bool, extra: &str) -> Svc {
     let dir = tempfile::tempdir().unwrap().keep();
     let bin = dir.join("fake-versatiles");
     let sleep = if slow_cli { "sleep 1" } else { ":" };
@@ -42,9 +47,10 @@ pub async fn serve(slow_cli: bool) -> Svc {
     std::fs::write(
         &p,
         format!(
-            "token = \"{TOKEN}\"\ndir = \"{}\"\nversatiles = \"{}\"\n",
+            "token = \"{TOKEN}\"\ndir = \"{}\"\nversatiles = \"{}\"\n{}",
             dir.display(),
-            bin.display()
+            bin.display(),
+            extra.replace("{dir}", &dir.display().to_string())
         ),
     )
     .unwrap();

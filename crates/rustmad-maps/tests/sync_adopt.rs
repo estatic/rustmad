@@ -105,3 +105,37 @@ async fn adopt_needs_the_token() {
         .unwrap();
     assert_eq!(r.status(), 401);
 }
+
+const SYNC_TOKEN: &str = "sync-only-token-0123456789abcdef0123456789";
+
+#[tokio::test]
+async fn sync_token_opens_only_the_sync_routes() {
+    let tf = std::env::temp_dir().join(format!("maps-sync-token-{}", std::process::id()));
+    std::fs::write(&tf, format!("{SYNC_TOKEN}\n")).unwrap();
+    let s = common::serve_extra(false, &format!("sync_token_file = \"{}\"\n", tf.display())).await;
+    let c = common::client();
+    let r = c
+        .get(format!("{}/api/sync/regions", s.base))
+        .bearer_auth(SYNC_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = c
+        .get(format!("{}/api/state", s.base))
+        .bearer_auth(SYNC_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let r = c
+        .get(format!("{}/api/selection", s.base))
+        .bearer_auth(SYNC_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    // The component token still opens the sync routes.
+    assert_eq!(s.get("/api/sync/regions").await.status(), 200);
+    let _ = std::fs::remove_file(tf);
+}

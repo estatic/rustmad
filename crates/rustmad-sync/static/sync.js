@@ -66,7 +66,9 @@
     for (const c of s.wiki_check || []) {
       const li = document.createElement("li");
       const a = document.createElement("a");
-      a.href = "/wiki/" + encodeURIComponent(c.slug);
+      a.href = "https://wiki.home/" + encodeURIComponent(c.slug);
+      a.target = "_blank";
+      a.rel = "noopener";
       text(a, c.slug || "/");
       const b = document.createElement("button");
       b.type = "button";

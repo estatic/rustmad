@@ -36,6 +36,7 @@ check "dns_bind" "$(has $M 'bind-interfaces')" "1"
 check "dns_range" "$(has $M 'dhcp-range=10.77.0.50,10.77.0.250,12h')" "1"
 check "dns_core" "$(has $M 'dhcp-host=rustmad-core,10.77.0.10')" "1"
 check "dns_assistant" "$(has $M 'dhcp-host=rustmad-assistant,10.77.0.11')" "1"
+check "dns_sync" "$(has $M 'dhcp-host=rustmad-sync,10.77.0.12')" "1"
 check "dns_domain" "$(has $M 'domain=jail')" "1"
 check "dns_core_name" "$(has $M 'address=/rustmad.home/10.77.0.10')" "1"
 

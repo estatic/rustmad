@@ -20,8 +20,6 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(|| async { Json(serde_json::json!({ "ok": true })) }),
         )
         .route("/api/state", get(api_state))
-        .route("/api/sync/regions", get(api_sync_regions))
-        .route("/api/sync/adopt", post(api_sync_adopt))
         .route("/api/catalog", get(api_catalog))
         .route("/api/catalog/refresh", post(api_refresh))
         .route("/api/selection", get(api_selection).put(api_select))
@@ -48,8 +46,41 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/public/tiles/{z}/{x}/{y}", get(tile))
         .route("/public/assets/{*path}", get(asset))
         .with_state(state.clone())
-        .merge(crate::mcp::router(state));
-    rustmad_component::auth::require_token(app, token, "/health")
+        .merge(crate::mcp::router(state.clone()));
+    let app = rustmad_component::auth::require_token(app, token.clone(), "/health");
+    // Node sync: its own token opens these two routes only (the component token too).
+    let sync = Router::new()
+        .route("/api/sync/regions", get(api_sync_regions))
+        .route("/api/sync/adopt", post(api_sync_adopt))
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new((token, state.cfg.sync_token.clone())),
+            sync_auth,
+        ));
+    sync.merge(app)
+}
+
+async fn sync_auth(
+    State(t): State<Arc<(String, Option<String>)>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let got = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("")
+        .as_bytes();
+    let eq = |want: &str| {
+        want.len() == got.len() && want.bytes().zip(got).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+    };
+    if eq(&t.0) || t.1.as_deref().is_some_and(eq) {
+        next.run(req).await
+    } else {
+        (axum::http::StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+    }
 }
 
 async fn api_state(State(s): State<Arc<AppState>>) -> Json<crate::job::Snapshot> {
