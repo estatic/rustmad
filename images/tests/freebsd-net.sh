@@ -58,7 +58,12 @@ check "pf_no_ip_trust" "$(grep -c 'from ! 10.77.0.10' "$O/$P")" "0"
 check "pf_anchor_before_block" "$(awk '/^anchor "rustmad"/ { a = NR } /^block in quick inet proto tcp to 10.77.0.11/ { b = NR } END { print (a && b && a < b) ? "yes" : "no" }' "$O/$P")" "yes"
 
 if command -v pfctl >/dev/null 2>&1 && [ "$(uname)" = FreeBSD ]; then
-    check "pf_parses" "$(pfctl -nf "$O/$P" >/dev/null 2>&1 && echo yes)" "yes"
+    # The ruleset loads the anchor by its path on the image: point it at the overlay copy.
+    T=$(mktemp)
+    sed "s|\"/usr/local/etc/rustmad/pf.anchor\"|\"$O/usr/local/etc/rustmad/pf.anchor\"|" "$O/$P" > "$T"
+    if pfctl -nf "$T" > "$T.err" 2>&1; then r=yes; else r=no; sed 's/^/  pfctl: /' "$T.err"; fi
+    rm -f "$T" "$T.err"
+    check "pf_parses" "$r" "yes"
 else
     echo "skip pf_parses: no pfctl"
 fi
