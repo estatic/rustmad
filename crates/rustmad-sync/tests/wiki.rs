@@ -193,7 +193,12 @@ async fn wiki_node(name: &str) -> (common::Node, Shared, WikiClient, PeerWiki) {
         from: Role::Joiner,
         offset: 0,
     };
-    (n, d, WikiClient::new(reqwest::Client::new(), &u), PeerWiki::new(conn))
+    (
+        n,
+        d,
+        WikiClient::new(reqwest::Client::new(), &u),
+        PeerWiki::new(conn),
+    )
 }
 
 #[tokio::test]
@@ -219,6 +224,8 @@ async fn edit_after_the_other_node_merged_is_a_copy_not_a_conflict() {
 #[tokio::test]
 async fn peer_wiki_base_route_needs_signature() {
     let (n, _d, _w, _c) = wiki_node("home").await;
-    let r = reqwest::get(format!("{}/sync/wiki/base?slug=x", n.base)).await.unwrap();
+    let r = reqwest::get(format!("{}/sync/wiki/base?slug=x", n.base))
+        .await
+        .unwrap();
     assert_eq!(r.status(), 401);
 }

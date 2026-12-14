@@ -331,7 +331,10 @@ async fn adopt_left_by_a_failed_index_step_is_done_by_the_next_run() {
     let (a, b, _) = two_with_cores(Some("http://127.0.0.1:9")).await;
     put(&b, "y.zim", b"yyy");
     let r = run::run_once(&a.state, None, false).await;
-    assert!(r.error.as_deref().unwrap_or("").starts_with("index"), "{r:?}");
+    assert!(
+        r.error.as_deref().unwrap_or("").starts_with("index"),
+        "{r:?}"
+    );
     // The core is back: a new service on the same data.
     let (u, d) = common::fake_core::start("e", vec![]).await;
     let mut cfg = (*a.state.cfg).clone();

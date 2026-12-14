@@ -309,9 +309,7 @@ async fn run_inner(state: &Arc<AppState>, kinds: Option<Vec<String>>, ask_peer: 
             p.eta_secs = None;
         });
         let r = match step.as_str() {
-            "index" => index_step(state, &conn)
-                .await
-                .map(|s| rep.index = s),
+            "index" => index_step(state, &conn).await.map(|s| rep.index = s),
             "maps" => maps_step(state, &conn).await.map(|s| rep.maps = s),
             "wiki" => wiki_step(state, &conn, &peer_name).await.map(|s| {
                 if let Some((text, check)) = s {
@@ -459,7 +457,11 @@ impl Pending {
     }
 
     fn add(&mut self, kind: &str, got: Vec<String>) {
-        let v = if kind == "books" { &mut self.books } else { &mut self.uploads };
+        let v = if kind == "books" {
+            &mut self.books
+        } else {
+            &mut self.uploads
+        };
         for g in got {
             if !v.contains(&g) {
                 v.push(g);
