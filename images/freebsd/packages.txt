@@ -1,9 +1,5 @@
-# Extra packages of the FreeBSD image (host and jails), besides the template pkg_add lines.
-# Host: the jail network (dnsmasq), the kiosk (cage, firefox, seatd).
-dnsmasq
-cage
-firefox
-seatd
+# Extra packages of the FreeBSD image jails, besides the template pkg_add lines (the host
+# packages are in host-packages.txt).
 # Jails: the bundled broker and the local LLM (also in their templates).
 mosquitto
 llama-cpp

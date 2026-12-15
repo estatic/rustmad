@@ -1,0 +1,7 @@
+# Packages of the FreeBSD image host itself: the jail network (dnsmasq) and the kiosk (cage,
+# firefox, seatd). image.sh installs them from their own repository (dist hostpkg/), which
+# is not shipped in the image: the jails never install them.
+dnsmasq
+cage
+firefox
+seatd

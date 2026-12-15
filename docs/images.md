@@ -36,6 +36,8 @@ shasum -a 256 -c rustmad-<ver>-freebsd-amd64.sha256  # macOS
   or more (8 GiB with the local LLM), a disk of 16 GiB or more. The first boot grows the
   system to the whole disk.
 
+The image is 12 GiB: a disk or USB stick of 12 GiB or more (16 GiB or more for real use).
+
 UEFI and legacy BIOS both boot.
 
 ## First boot

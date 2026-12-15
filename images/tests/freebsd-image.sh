@@ -6,7 +6,7 @@ H=$(cd "$(dirname "$0")/../freebsd" && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fail=1; fi; }
-mkdir -p "$T/bin" "$T/dist/bin" "$T/dist/pkg"
+mkdir -p "$T/bin" "$T/dist/bin" "$T/dist/pkg" "$T/dist/hostpkg"
 fake() { n=$1; shift; printf '#!/bin/sh\n%s\n' "$*" > "$T/bin/$n"; chmod +x "$T/bin/$n"; }
 L=$T/log
 fake mdconfig 'echo "mdconfig $*" >> '"$L"'; case "$1" in -a) echo md9 ;; esac; exit 0'
@@ -14,7 +14,7 @@ fake zpool 'echo "zpool $*" >> '"$L"'; [ "$1" = import ] && mkdir -p "$RUSTMAD_I
 # gpart show -p of the official ZFS VM image: the pool is on a partition, not on the disk.
 fake gpart 'echo "gpart $*" >> '"$L"'; printf "%s\n" "=>  3  10485757  md9  GPT  (5.0G)" "  3  123  md9p1  freebsd-boot  (62K)" "  126  66584  md9p2  efi  (33M)" "  66710  2097152  md9p3  freebsd-swap  (1.0G)" "  2163862  8321898  md9p4  freebsd-zfs  (4.0G)"'
 fake zfs 'echo "zfs $*" >> '"$L"'; exit 0'
-fake pkg 'echo "pkg $*" >> '"$L"'; [ -f '"$T"'/pkg-fails ] && exit 1; exit 0'
+fake pkg 'echo "pkg $*" >> '"$L"'; for a in "$@"; do case $a in REPOS_DIR=*) cat "${a#REPOS_DIR=}"/*.conf >> '"$L"' ;; esac; done; [ -f '"$T"'/pkg-fails ] && exit 1; exit 0'
 fake xz 'echo "xz $*" >> '"$L"'; case " $* " in *" -d "*) echo raw ;; *) echo xz ;; esac'
 fake qemu-img 'echo "qemu-img $*" >> '"$L"'; eval "o=\${$#}"; echo qcow > "$o"'
 fake fetch 'echo "fetch $*" >> '"$L"'; exit 1'
@@ -40,13 +40,18 @@ check "src_unpacked" "$([ -f "$T/mnt/usr/local/share/rustmad/dist/src/dist.sh" ]
 check "overlay_copied" "$([ -f "$T/mnt/etc/pf.conf" ] && [ -f "$T/mnt/usr/local/etc/rc.d/rustmad_firstboot" ] && echo yes)" "yes"
 check "host_pkgs_local_repo" "$(grep -c "^pkg .*-r $T/mnt install -y .*dnsmasq.*cage.*firefox.*seatd" "$L")" "1"
 check "host_pkgs_offline_repo" "$(grep -c '^pkg -o REPOS_DIR=' "$L")" "1"
+check "host_pkgs_from_hostpkg" "$(grep -c "url: \"file://$T/dist/hostpkg\"" "$L")" "1"
+check "hostpkg_not_shipped" "$([ -e "$T/mnt/usr/local/share/rustmad/dist/hostpkg" ] && echo yes || echo no)" "no"
+check "jail_repo_shipped" "$([ -d "$T/mnt/usr/local/share/rustmad/dist/pkg" ] && echo yes || echo no)" "yes"
 check "secret_check_before_export" "$(awk '/^== check secrets/ { c = NR } /^zpool export rustmadimg/ { e = NR } END { print (c && e && c < e) ? "yes" : "no" }' "$L")" "yes"
 check "export_and_detach" "$(grep -c '^zpool export rustmadimg$' "$L") $(grep -c '^mdconfig -d -u md9$' "$L")" "1 1"
-check "grown_8g" "$(grep -c '^truncate -s 8G ' "$L")" "1"
+check "grown_12g" "$(grep -c '^truncate -s 12G ' "$L")" "1"
 # The host packages do not fit in the official ~5 GB pool: grow the disk, the partition and
 # the pool before anything is installed.
-check "grown_before_import" "$(awk '/^truncate -s 8G / { t = NR } /^zpool import / { i = NR } END { print (t && i && t < i) ? "yes" : "no" }' "$L")" "yes"
+check "grown_before_import" "$(awk '/^truncate -s 12G / { t = NR } /^zpool import / { i = NR } END { print (t && i && t < i) ? "yes" : "no" }' "$L")" "yes"
 check "partition_resized" "$(grep -c '^gpart recover md9$' "$L") $(grep -c '^gpart resize -i 4 .*md9$' "$L")" "1 1"
+# Packages and libraries compress well: zstd on the pool before anything is written.
+check "pool_compressed" "$(awk '/^zpool import / { i = NR } /^zfs set compression=zstd rustmadimg$/ { c = NR } /^pkg / { p = NR } END { print (i && c && p && i < c && c < p) ? "yes" : "no" }' "$L")" "yes"
 check "pool_expanded" "$(awk '/^zpool import / { i = NR } /^zpool online -e rustmadimg \/dev\/md9p4$/ { o = NR } /^pkg / { p = NR } END { print (i && o && p && i < o && o < p) ? "yes" : "no" }' "$L")" "yes"
 check "outputs" "$(cd "$T/out" && printf '%s ' *)" "rustmad-0.9.0-freebsd-amd64.img.xz rustmad-0.9.0-freebsd-amd64.qcow2 rustmad-0.9.0-freebsd-amd64.sha256 "
 check "sha_lists_both" "$(grep -c 'rustmad-0.9.0-freebsd-amd64\.\(img\.xz\|qcow2\)' "$T/out/rustmad-0.9.0-freebsd-amd64.sha256")" "2"

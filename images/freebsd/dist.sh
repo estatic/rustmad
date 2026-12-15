@@ -4,9 +4,10 @@
 #   <out>/bin/       prebuilt binaries (rustmad-*, sausagewiki, zeroclaw, versatiles) and
 #                    maps-assets.tar (the map client assets)
 #   <out>/pkg/       a pkg repository with every package the templates install
+#   <out>/hostpkg/   a pkg repository with the image host packages (image.sh only, not shipped)
 #   <out>/base.txz   the FreeBSD base for the jails
 #   <out>/src.tar    this repository (git archive HEAD): the installer and the templates
-# images/freebsd/dist.sh --list — only the package list (any OS).
+# images/freebsd/dist.sh --list | --host-list — only the jail or the host package list (any OS).
 # Env: RUSTMAD_DIST_BIN — a dir with the 8 binaries built by bin.sh (CI builds them on Linux);
 # without it dist.sh runs bin.sh here.
 set -eu
@@ -25,13 +26,15 @@ pkg_list() {
     } | grep -v '^$' | grep -vx 'rust\|git\|ollama\|qdrant' | sort -u
 }
 
+host_list() { grep -v '^#' "$here/host-packages.txt" | grep -v '^$' | sort -u; }
 case ${1:-} in
     --list) pkg_list; exit 0 ;;
-    "" | -*) echo "usage: $0 <out dir> | --list" >&2; exit 2 ;;
+    --host-list) host_list; exit 0 ;;
+    "" | -*) echo "usage: $0 <out dir> | --list | --host-list" >&2; exit 2 ;;
 esac
 out=$1
 [ "$(uname -s)" = FreeBSD ] || { echo "dist: run on FreeBSD" >&2; exit 1; }
-mkdir -p "$out/bin" "$out/pkg"
+mkdir -p "$out/bin" "$out/pkg" "$out/hostpkg"
 out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -68,6 +71,9 @@ echo "== packages"
 # shellcheck disable=SC2046 # one word per package
 pkg fetch -d -y -o "$out/pkg" $(pkg_list)
 pkg repo "$out/pkg"
+# shellcheck disable=SC2046 # one word per package
+pkg fetch -d -y -o "$out/hostpkg" $(host_list)
+pkg repo "$out/hostpkg"
 
 echo "== base.txz $RELEASE"
 fetch -o "$out/base.txz" "https://download.freebsd.org/releases/amd64/$RELEASE/base.txz"
@@ -76,4 +82,4 @@ echo "== source"
 git -C "$repo" archive --format=tar -o "$out/src.tar" HEAD
 
 echo "== sizes"
-du -sh "$out/bin" "$out/pkg" "$out/base.txz" "$out/src.tar"
+du -sh "$out/bin" "$out/pkg" "$out/hostpkg" "$out/base.txz" "$out/src.tar"
