@@ -7,14 +7,13 @@
 #   <out>/base.txz   the FreeBSD base for the jails
 #   <out>/src.tar    this repository (git archive HEAD): the installer and the templates
 # images/freebsd/dist.sh --list — only the package list (any OS).
+# Env: RUSTMAD_DIST_BIN — a dir with the 8 binaries built by bin.sh (CI builds them on Linux);
+# without it dist.sh runs bin.sh here.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 RELEASE=${RUSTMAD_FREEBSD_RELEASE:-15.2-RELEASE}
-ZEROCLAW_REV=6e83982340297d4682c5399792549ee9e2f275f0
-SAUSAGEWIKI_REV=b034dcf61ab299f48b6dce4bad15745e31fc0bca
-SAUSAGEWIKI_SHA=9b05061198af6c9c22365f3d92a9ffd66f5c3ee0aefb89a0c45bcdfc9908eb57
-VERSATILES=5.16.0
+BINS="rustmad-core rustmad-fetch rustmad-maps rustmad-mesh rustmad-sync versatiles sausagewiki zeroclaw"
 
 # Every pkg_add argument of the templates and packages.txt, without build tools and
 # services that the image does not carry (Qdrant: the image uses the disk index; Ollama:
@@ -37,32 +36,27 @@ out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-echo "== rustmad binaries"
-(cd "$repo" && cargo build --release --locked -p rustmad-core -p rustmad-fetch -p rustmad-maps -p rustmad-mesh -p rustmad-sync)
-for b in rustmad-core rustmad-fetch rustmad-maps rustmad-mesh rustmad-sync; do
-    install -m 755 "$repo/target/release/$b" "$out/bin/$b"
+echo "== binaries"
+if [ -n "${RUSTMAD_DIST_BIN:-}" ]; then
+    for b in $BINS; do
+        [ -f "$RUSTMAD_DIST_BIN/$b" ] || { echo "dist: no $b in $RUSTMAD_DIST_BIN" >&2; exit 1; }
+        install -m 755 "$RUSTMAD_DIST_BIN/$b" "$out/bin/$b"
+    done
+else
+    sh "$here/bin.sh" "$out/bin"
+fi
+
+echo "== check binaries"
+# Built elsewhere: each one must load here (every library and symbol version found).
+for b in $BINS; do
+    l=$(ldd "$out/bin/$b" 2>&1) || true
+    case $l in
+        *"not found"*) echo "dist: $b: a library is missing:" >&2; echo "$l" >&2; exit 1 ;;
+    esac
 done
-
-echo "== versatiles $VERSATILES"
-cargo install --locked "versatiles@$VERSATILES" --root "$work/vt"
-install -m 755 "$work/vt/bin/versatiles" "$out/bin/versatiles"
-
-echo "== sausagewiki $SAUSAGEWIKI_REV"
-fetch -o "$work/sw.tar.gz" "https://github.com/maghoff/sausagewiki/archive/$SAUSAGEWIKI_REV.tar.gz"
-[ "$(sha256 -q "$work/sw.tar.gz")" = "$SAUSAGEWIKI_SHA" ] || { echo "dist: sausagewiki sha256 mismatch" >&2; exit 1; }
-mkdir -p "$work/sw"
-tar -xf "$work/sw.tar.gz" -C "$work/sw" --strip-components 1
-(cd "$work/sw" && cargo build --release)
-install -m 755 "$work/sw/target/release/sausagewiki" "$out/bin/sausagewiki"
-
-echo "== zeroclaw $ZEROCLAW_REV"
-# The full commit id, fetched alone and checked: a short id or a branch could change.
-git init -q "$work/zc"
-git -C "$work/zc" fetch -q --depth 1 https://github.com/zeroclaw-labs/zeroclaw "$ZEROCLAW_REV"
-git -C "$work/zc" checkout -q FETCH_HEAD
-[ "$(git -C "$work/zc" rev-parse HEAD)" = "$ZEROCLAW_REV" ] || { echo "dist: zeroclaw commit mismatch" >&2; exit 1; }
-(cd "$work/zc" && CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --release --locked --bin zeroclaw)
-install -m 755 "$work/zc/target/release/zeroclaw" "$out/bin/zeroclaw"
+for b in versatiles sausagewiki zeroclaw; do
+    "$out/bin/$b" --version >/dev/null || { echo "dist: $b does not run" >&2; exit 1; }
+done
 
 echo "== map client assets"
 mkdir -p "$work/maps"
