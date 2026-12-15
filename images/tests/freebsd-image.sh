@@ -43,6 +43,11 @@ check "host_pkgs_offline_repo" "$(grep -c '^pkg -o REPOS_DIR=' "$L")" "1"
 check "secret_check_before_export" "$(awk '/^== check secrets/ { c = NR } /^zpool export rustmadimg/ { e = NR } END { print (c && e && c < e) ? "yes" : "no" }' "$L")" "yes"
 check "export_and_detach" "$(grep -c '^zpool export rustmadimg$' "$L") $(grep -c '^mdconfig -d -u md9$' "$L")" "1 1"
 check "grown_8g" "$(grep -c '^truncate -s 8G ' "$L")" "1"
+# The host packages do not fit in the official ~5 GB pool: grow the disk, the partition and
+# the pool before anything is installed.
+check "grown_before_import" "$(awk '/^truncate -s 8G / { t = NR } /^zpool import / { i = NR } END { print (t && i && t < i) ? "yes" : "no" }' "$L")" "yes"
+check "partition_resized" "$(grep -c '^gpart recover md9$' "$L") $(grep -c '^gpart resize -i 4 .*md9$' "$L")" "1 1"
+check "pool_expanded" "$(awk '/^zpool import / { i = NR } /^zpool online -e rustmadimg \/dev\/md9p4$/ { o = NR } /^pkg / { p = NR } END { print (i && o && p && i < o && o < p) ? "yes" : "no" }' "$L")" "yes"
 check "outputs" "$(cd "$T/out" && printf '%s ' *)" "rustmad-0.9.0-freebsd-amd64.img.xz rustmad-0.9.0-freebsd-amd64.qcow2 rustmad-0.9.0-freebsd-amd64.sha256 "
 check "sha_lists_both" "$(grep -c 'rustmad-0.9.0-freebsd-amd64\.\(img\.xz\|qcow2\)' "$T/out/rustmad-0.9.0-freebsd-amd64.sha256")" "2"
 

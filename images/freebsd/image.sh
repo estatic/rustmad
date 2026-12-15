@@ -6,7 +6,8 @@
 #   <out>/rustmad-<ver>-freebsd-amd64.sha256
 # Env: RUSTMAD_VERSION (default: the core crate version), RUSTMAD_FREEBSD_RELEASE
 # (15.2-RELEASE), RUSTMAD_FREEBSD_VM_IMAGE (a local .raw.xz instead of the download),
-# RUSTMAD_IMAGE_MNT (/mnt/img), RUSTMAD_IMAGE_MAX_BYTES (2 GiB: the GitHub release limit).
+# RUSTMAD_IMAGE_MNT (/mnt/img), RUSTMAD_IMAGE_SIZE (8G: the raw disk),
+# RUSTMAD_IMAGE_MAX_BYTES (2 GiB: the GitHub release limit).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -20,6 +21,7 @@ VER=${RUSTMAD_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/crates/rust
 MNT=${RUSTMAD_IMAGE_MNT:-/mnt/img}
 MAX=${RUSTMAD_IMAGE_MAX_BYTES:-2147483648}
 POOL=rustmadimg
+SIZE=${RUSTMAD_IMAGE_SIZE:-8G}
 NAME=rustmad-$VER-freebsd-amd64
 # The packages of the image host itself (the jails get theirs at install time).
 HOST_PKGS="dnsmasq cage firefox seatd"
@@ -46,16 +48,23 @@ if [ -z "${RUSTMAD_FREEBSD_VM_IMAGE:-}" ]; then
 fi
 raw=$work/$NAME.img
 xz -d -c "$vm" > "$raw"
+# The official pool (~5 GB) has no room for the host packages and the distribution: grow the
+# disk first, then the partition and the pool. The first boot grows them again to the disk.
+truncate -s "$SIZE" "$raw"
 
 echo "== attach and import"
 md=$(mdconfig -a -t vnode -f "$raw")
 # The pool is on the freebsd-zfs partition of the image, not on the whole disk.
 zp=$(gpart show -p "$md" | awk '$4 == "freebsd-zfs" { print $3; exit }')
 [ -n "$zp" ] || { echo "image: no freebsd-zfs partition on $md" >&2; exit 1; }
+# The backup GPT header moves to the new end of the disk; the zfs partition is the last one.
+gpart recover "$md"
+gpart resize -i "${zp##*p}" -a 4k "$md"
 # The build VM's own pool is also zroot: a temporary name for this import only (-t), the
 # name on disk stays zroot.
 zpool import -f -t -N -R "$MNT" -d "/dev/$zp" zroot "$POOL"
 imported=1
+zpool online -e "$POOL" "/dev/$zp"
 zfs mount "$POOL/ROOT/default"
 zfs mount -a
 
@@ -91,12 +100,11 @@ if [ -n "$found" ]; then
 fi
 
 echo "== export"
+zpool list "$POOL"
 zpool export "$POOL"
 imported=0
 mdconfig -d -u "$md"
 md=""
-# The first boot grows the partition and the pool (growfs) to the disk.
-truncate -s 8G "$raw"
 
 echo "== outputs"
 xz -T0 -9 -c "$raw" > "$out/$NAME.img.xz"
