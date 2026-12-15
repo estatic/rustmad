@@ -25,6 +25,7 @@ jobs:
           prepare: |
             pkg install -y rust git qemu-tools xorriso
             kldload -n pf
+            git config --global --add safe.directory "*"
           run: |
             set -e
             sh images/tests/freebsd-net.sh
