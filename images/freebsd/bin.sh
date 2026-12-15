@@ -72,7 +72,7 @@ get "$work/sw.tar.gz" "https://github.com/maghoff/sausagewiki/archive/$SAUSAGEWI
 mkdir -p "$work/sw"
 tar -xf "$work/sw.tar.gz" -C "$work/sw" --strip-components 1
 # shellcheck disable=SC2086
-(cd "$work/sw" && cargo build --release $tgt)
+(cd "$work/sw" && cargo build --release --locked $tgt)
 install -m 755 "$bin/sausagewiki" "$out/sausagewiki"
 
 echo "== zeroclaw $ZEROCLAW_REV"

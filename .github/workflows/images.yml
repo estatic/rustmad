@@ -14,8 +14,13 @@ jobs:
   freebsd-bin:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # Third-party build scripts run here: no write token for them.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Cross tools
         run: |

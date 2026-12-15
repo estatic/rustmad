@@ -44,6 +44,8 @@ check "cross_target" "$(grep '^cargo ' "$L" | grep -vc -- '--target x86_64-unkno
 check "cross_pkg_config" "$(grep -c "^cargo .*pkgsys=$T/sysroot " "$L")" "$(grep -c '^cargo ' "$L")"
 check "cross_linker" "$(grep -c '^cargo .*linker=clang ' "$L")" "$(grep -c '^cargo ' "$L")"
 check "cross_cflags" "$(grep -c "^cargo .*cflags=--target=x86_64-unknown-freebsd15.2 --sysroot=$T/sysroot" "$L")" "$(grep -c '^cargo ' "$L")"
+# Every build uses the lockfile of its source: no dependency changes between two builds.
+check "all_locked" "$(grep '^cargo ' "$L" | grep -vc -- '--locked')" "0"
 check "zeroclaw_pin" "$(grep -c "^git .*fetch .* $ZC\$" "$L")" "1"
 check "versatiles_pin" "$(grep -c '^cargo install .*versatiles@5.16.0' "$L")" "1"
 n=0
