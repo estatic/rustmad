@@ -6,7 +6,7 @@
 #   <out>/rustmad-<ver>-freebsd-amd64.sha256
 # Env: RUSTMAD_VERSION (default: the core crate version), RUSTMAD_FREEBSD_RELEASE
 # (15.2-RELEASE), RUSTMAD_FREEBSD_VM_IMAGE (a local .raw.xz instead of the download),
-# RUSTMAD_IMAGE_MNT (/mnt/img), RUSTMAD_IMAGE_SIZE (8G: the raw disk),
+# RUSTMAD_IMAGE_MNT (/mnt/img), RUSTMAD_IMAGE_SIZE (12G: the raw disk),
 # RUSTMAD_IMAGE_MAX_BYTES (2 GiB: the GitHub release limit).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +21,7 @@ VER=${RUSTMAD_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/crates/rust
 MNT=${RUSTMAD_IMAGE_MNT:-/mnt/img}
 MAX=${RUSTMAD_IMAGE_MAX_BYTES:-2147483648}
 POOL=rustmadimg
-SIZE=${RUSTMAD_IMAGE_SIZE:-8G}
+SIZE=${RUSTMAD_IMAGE_SIZE:-12G}
 NAME=rustmad-$VER-freebsd-amd64
 # The packages of the image host itself (the jails get theirs at install time).
 HOST_PKGS="dnsmasq cage firefox seatd"
@@ -65,6 +65,8 @@ gpart resize -i "${zp##*p}" -a 4k "$md"
 zpool import -f -t -N -R "$MNT" -d "/dev/$zp" zroot "$POOL"
 imported=1
 zpool online -e "$POOL" "/dev/$zp"
+# The desktop packages (llvm, firefox) are large and compress well: zstd for every new write.
+zfs set compression=zstd "$POOL"
 zfs mount "$POOL/ROOT/default"
 zfs mount -a
 
