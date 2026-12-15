@@ -3,7 +3,7 @@
 # the official bootonly iso (small live system, UEFI and BIOS boot) + the rustmad image
 # (/rustmad/<image>.img.xz: the full distribution) + /etc/rc.local that runs
 # rustmad-write-disk.sh instead of bsdinstall. Output: <out>/<name>.iso and .iso.sha256.
-# Env: RUSTMAD_FREEBSD_RELEASE (15.0-RELEASE), RUSTMAD_FREEBSD_BOOTONLY (a local iso instead of
+# Env: RUSTMAD_FREEBSD_RELEASE (15.2-RELEASE), RUSTMAD_FREEBSD_BOOTONLY (a local iso instead of
 # the download), RUSTMAD_IMAGE_MAX_BYTES (2 GiB: the GitHub release limit).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,7 @@ img=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 [ -f "$img" ] || { echo "iso: no image $1" >&2; exit 2; }
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
-RELEASE=${RUSTMAD_FREEBSD_RELEASE:-15.0-RELEASE}
+RELEASE=${RUSTMAD_FREEBSD_RELEASE:-15.2-RELEASE}
 MAX=${RUSTMAD_IMAGE_MAX_BYTES:-2147483648}
 name=$(basename "$img" .img.xz)
 work=$(mktemp -d)

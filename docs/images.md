@@ -108,7 +108,7 @@ Copy them with `scp` or a USB stick. The servers start by themselves when a file
 
 ## What the image holds
 
-- FreeBSD 15.0 (the official ZFS VM image), pf, dnsmasq, cage, Firefox, seatd.
+- FreeBSD 15.2 (the official ZFS VM image), pf, dnsmasq, cage, Firefox, seatd.
 - `/usr/local/share/rustmad/dist/`: prebuilt `rustmad-core`, `rustmad-fetch`, `rustmad-maps`,
   `rustmad-mesh`, `sausagewiki`, `zeroclaw`, `versatiles`, the map client assets, a pkg
   repository (kiwix-tools, nginx, mosquitto, llama-cpp, …), `base.txz` for the jails, and

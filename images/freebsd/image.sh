@@ -5,7 +5,7 @@
 #   <out>/rustmad-<ver>-freebsd-amd64.qcow2   (virtual machines)
 #   <out>/rustmad-<ver>-freebsd-amd64.sha256
 # Env: RUSTMAD_VERSION (default: the core crate version), RUSTMAD_FREEBSD_RELEASE
-# (15.0-RELEASE), RUSTMAD_FREEBSD_VM_IMAGE (a local .raw.xz instead of the download),
+# (15.2-RELEASE), RUSTMAD_FREEBSD_VM_IMAGE (a local .raw.xz instead of the download),
 # RUSTMAD_IMAGE_MNT (/mnt/img), RUSTMAD_IMAGE_MAX_BYTES (2 GiB: the GitHub release limit).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,7 +15,7 @@ dist=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 [ "${RUSTMAD_IMAGE_NOROOT:-0}" = 1 ] || [ "$(id -u)" = 0 ] || { echo "image: run as root" >&2; exit 1; }
-RELEASE=${RUSTMAD_FREEBSD_RELEASE:-15.0-RELEASE}
+RELEASE=${RUSTMAD_FREEBSD_RELEASE:-15.2-RELEASE}
 VER=${RUSTMAD_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/crates/rustmad-core/Cargo.toml" | head -n 1)}
 MNT=${RUSTMAD_IMAGE_MNT:-/mnt/img}
 MAX=${RUSTMAD_IMAGE_MAX_BYTES:-2147483648}
