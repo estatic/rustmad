@@ -49,9 +49,12 @@ xz -d -c "$vm" > "$raw"
 
 echo "== attach and import"
 md=$(mdconfig -a -t vnode -f "$raw")
+# The pool is on the freebsd-zfs partition of the image, not on the whole disk.
+zp=$(gpart show -p "$md" | awk '$4 == "freebsd-zfs" { print $3; exit }')
+[ -n "$zp" ] || { echo "image: no freebsd-zfs partition on $md" >&2; exit 1; }
 # The build VM's own pool is also zroot: a temporary name for this import only (-t), the
 # name on disk stays zroot.
-zpool import -f -t -N -R "$MNT" -d "/dev/$md" zroot "$POOL"
+zpool import -f -t -N -R "$MNT" -d "/dev/$zp" zroot "$POOL"
 imported=1
 zfs mount "$POOL/ROOT/default"
 zfs mount -a
