@@ -9,11 +9,58 @@ permissions:
   contents: write
 
 jobs:
+  # The FreeBSD binaries, cross-built on Linux (clang, lld, a sysroot from base.txz): no
+  # Rust build in the FreeBSD VM. The tar.xz is also a release file (RUSTMAD_PREBUILT_DIR).
+  freebsd-bin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cross tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld llvm cmake pkg-config
+          rustup target add x86_64-unknown-freebsd
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: freebsd-bin-${{ hashFiles('Cargo.lock', 'images/freebsd/bin.sh') }}
+          restore-keys: freebsd-bin-
+
+      - name: Build the FreeBSD binaries
+        run: |
+          sh images/freebsd/bin.sh images/prebuilt
+          ver=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/rustmad-core/Cargo.toml | head -n 1)
+          mkdir -p images/out
+          (cd images/prebuilt && tar -cJf "../out/rustmad-$ver-freebsd-amd64-bin.tar.xz" *)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freebsd-amd64-bin
+          path: images/out/*-freebsd-amd64-bin.tar.xz
+          retention-days: 7
+
   freebsd-amd64:
+    needs: freebsd-bin
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: freebsd-amd64-bin
+          path: images/out
+
+      - name: Unpack the FreeBSD binaries
+        run: |
+          mkdir -p images/prebuilt
+          tar -xJf images/out/*-freebsd-amd64-bin.tar.xz -C images/prebuilt
 
       - name: Build the distribution, the image and the iso (FreeBSD VM)
         uses: vmactions/freebsd-vm@v1
@@ -23,16 +70,16 @@ jobs:
           usesh: true
           copyback: true
           prepare: |
-            pkg install -y rust git qemu-tools xorriso
+            pkg install -y git qemu-tools xorriso
             kldload -n pf
             git config --global --add safe.directory "*"
           run: |
             set -e
             sh images/tests/freebsd-net.sh
-            sh images/freebsd/dist.sh images/out/dist
+            RUSTMAD_DIST_BIN=images/prebuilt sh images/freebsd/dist.sh images/out/dist
             sh images/freebsd/image.sh images/out/dist images/out
             sh images/freebsd/iso.sh images/out/rustmad-*-freebsd-amd64.img.xz images/out
-            rm -rf images/out/dist
+            rm -rf images/out/dist images/prebuilt
 
       - name: Enable KVM
         run: |

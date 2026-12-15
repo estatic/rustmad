@@ -15,6 +15,7 @@ Alpine Linux image come later.
 | `rustmad-<ver>-freebsd-amd64.img.xz` | write to a disk or USB stick, boot from it |
 | `rustmad-<ver>-freebsd-amd64.qcow2` | import into a virtual machine (Proxmox, QEMU, virt-manager) |
 | `rustmad-<ver>-freebsd-amd64.iso` | installer: boot it, choose a disk, it writes the image there |
+| `rustmad-<ver>-freebsd-amd64-bin.tar.xz` | the FreeBSD 15 binaries alone, for an install on your own FreeBSD host: unpack and pass the dir as `RUSTMAD_PREBUILT_DIR` to the installer |
 | `*.sha256` | checksums |
 
 Download from the GitHub release page. Check the file:
@@ -110,7 +111,7 @@ Copy them with `scp` or a USB stick. The servers start by themselves when a file
 
 - FreeBSD 15.2 (the official ZFS VM image), pf, dnsmasq, cage, Firefox, seatd.
 - `/usr/local/share/rustmad/dist/`: prebuilt `rustmad-core`, `rustmad-fetch`, `rustmad-maps`,
-  `rustmad-mesh`, `sausagewiki`, `zeroclaw`, `versatiles`, the map client assets, a pkg
+  `rustmad-mesh`, `rustmad-sync`, `sausagewiki`, `zeroclaw`, `versatiles`, the map client assets, a pkg
   repository (kiwix-tools, nginx, mosquitto, llama-cpp, …), `base.txz` for the jails, and
   the rustmad source with the installer.
 - No content: you add books, wikis and maps after the install (Library → *Add books*, Maps).
@@ -123,3 +124,15 @@ without network) and releases the image on a `v*` tag. On a FreeBSD 15 amd64 mac
 ```sh
 sh images/build.sh --os freebsd --arch amd64 --out images/out
 ```
+
+The workflow builds the binaries on Linux, outside the FreeBSD VM: a cross build for
+`x86_64-unknown-freebsd` with clang, lld and a sysroot unpacked from the FreeBSD `base.txz`.
+To do the same on a Linux machine (needs `clang`, `llvm-ar`, `cmake`, `pkg-config`, curl):
+
+```sh
+rustup target add x86_64-unknown-freebsd
+sh images/freebsd/bin.sh images/prebuilt
+```
+
+Then on the FreeBSD machine `RUSTMAD_DIST_BIN=images/prebuilt sh images/freebsd/dist.sh
+images/out/dist` uses these binaries instead of building them.
