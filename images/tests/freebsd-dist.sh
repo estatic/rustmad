@@ -7,8 +7,14 @@ fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fail=1; fi; }
 l=$(sh "$D" --list 2>/dev/null)
 w() { printf '%s\n' "$l" | grep -cx "$1"; }
-for p in kiwix-tools nginx mosquitto llama-cpp dnsmasq curl cage firefox seatd; do
+for p in kiwix-tools nginx mosquitto llama-cpp curl; do
     check "has_$p" "$(w "$p")" "1"
+done
+# The host packages only build the image: a repository of their own, not shipped in it.
+h=$(sh "$D" --host-list 2>/dev/null)
+for p in dnsmasq cage firefox seatd; do
+    check "host_has_$p" "$(printf '%s\n' "$h" | grep -cx "$p")" "1"
+    check "jails_no_$p" "$(w "$p")" "0"
 done
 # Build tools and services outside the image: not in the package repository.
 for p in rust git ollama qdrant; do
@@ -43,6 +49,8 @@ n=0; for b in $B; do [ -x "$T/out/bin/$b" ] && n=$((n + 1)); done
 check "prebuilt_copied" "$n" "8"
 check "maps_assets" "$([ -s "$T/out/bin/maps-assets.tar" ] && echo yes)" "yes"
 check "no_cargo_with_prebuilt" "$(grep -c '^cargo ' "$L")" "0"
+check "host_repo_fetched" "$(grep -c "^pkg fetch .*-o $T/out/hostpkg .*firefox" "$L") $(grep -c "^pkg repo $T/out/hostpkg\$" "$L")" "1 1"
+check "jail_repo_no_firefox" "$(grep "^pkg fetch .*-o $T/out/pkg " "$L" | grep -c firefox)" "0"
 
 mv "$T/pre/zeroclaw" "$T/zc"
 if drun; then r=no; else r=yes; fi

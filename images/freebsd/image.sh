@@ -24,7 +24,7 @@ POOL=rustmadimg
 SIZE=${RUSTMAD_IMAGE_SIZE:-12G}
 NAME=rustmad-$VER-freebsd-amd64
 # The packages of the image host itself (the jails get theirs at install time).
-HOST_PKGS="dnsmasq cage firefox seatd"
+HOST_PKGS=$(grep -v '^#' "$here/host-packages.txt" | grep -v '^$' | tr '\n' ' ')
 
 work=$(mktemp -d)
 md=""
@@ -74,12 +74,14 @@ echo "== distribution"
 d=$MNT/usr/local/share/rustmad/dist
 mkdir -p "$d/src"
 cp -R "$dist/." "$d/"
+# The host package repository only builds the image: the jails never install from it.
+rm -rf "$d/hostpkg"
 tar -xf "$dist/src.tar" -C "$d/src"
 rm -f "$d/src.tar"
 
 echo "== host packages (from the distribution repository)"
 mkdir -p "$work/repos"
-printf 'FreeBSD: { enabled: no }\nrustmad: { url: "file://%s/pkg", enabled: yes }\n' "$dist" > "$work/repos/rustmad.conf"
+printf 'FreeBSD: { enabled: no }\nrustmad: { url: "file://%s/hostpkg", enabled: yes }\n' "$dist" > "$work/repos/rustmad.conf"
 # shellcheck disable=SC2086 # one word per package
 pkg -o REPOS_DIR="$work/repos" -o ABI=FreeBSD:15:amd64 -r "$MNT" install -y $HOST_PKGS
 
