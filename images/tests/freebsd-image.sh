@@ -11,6 +11,8 @@ fake() { n=$1; shift; printf '#!/bin/sh\n%s\n' "$*" > "$T/bin/$n"; chmod +x "$T/
 L=$T/log
 fake mdconfig 'echo "mdconfig $*" >> '"$L"'; case "$1" in -a) echo md9 ;; esac; exit 0'
 fake zpool 'echo "zpool $*" >> '"$L"'; [ "$1" = import ] && mkdir -p "$RUSTMAD_IMAGE_MNT/usr/local/etc" "$RUSTMAD_IMAGE_MNT/etc"; exit 0'
+# gpart show -p of the official ZFS VM image: the pool is on a partition, not on the disk.
+fake gpart 'echo "gpart $*" >> '"$L"'; printf "%s\n" "=>  3  10485757  md9  GPT  (5.0G)" "  3  123  md9p1  freebsd-boot  (62K)" "  126  66584  md9p2  efi  (33M)" "  66710  2097152  md9p3  freebsd-swap  (1.0G)" "  2163862  8321898  md9p4  freebsd-zfs  (4.0G)"'
 fake zfs 'echo "zfs $*" >> '"$L"'; exit 0'
 fake pkg 'echo "pkg $*" >> '"$L"'; [ -f '"$T"'/pkg-fails ] && exit 1; exit 0'
 fake xz 'echo "xz $*" >> '"$L"'; case " $* " in *" -d "*) echo raw ;; *) echo xz ;; esac'
@@ -30,6 +32,7 @@ run() {
 run
 check "build_exit" "$?" "0"
 check "import_not_zroot" "$(grep -c '^zpool import .* zroot rustmadimg$' "$L") $(grep -c '^zpool import .*-t' "$L")" "1 1"
+check "import_from_zfs_partition" "$(grep -c '^zpool import .*-d /dev/md9p4 ' "$L")" "1"
 check "import_altroot" "$(grep -c "^zpool import .*-R $T/mnt" "$L")" "1"
 check "root_dataset_mounted" "$(grep -c '^zfs mount rustmadimg/ROOT/default$' "$L")" "1"
 check "dist_copied" "$([ -f "$T/mnt/usr/local/share/rustmad/dist/base.txz" ] && echo yes)" "yes"
