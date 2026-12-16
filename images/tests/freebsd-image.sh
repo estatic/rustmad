@@ -21,6 +21,7 @@ fake xz 'echo "xz $*" >> '"$L"'; case " $* " in *" -d "*) echo raw ;; *) echo xz
 fake qemu-img 'echo "qemu-img $*" >> '"$L"'; eval "o=\${$#}"; echo qcow > "$o"'
 fake fetch 'echo "fetch $*" >> '"$L"'; exit 1'
 fake truncate 'echo "truncate $*" >> '"$L"
+fake sysctl 'echo "sysctl $*" >> '"$L"
 echo vm > "$T/vm.raw.xz"
 printf 'b%.0s' $(seq 64) > "$T/keyprint"
 tar -cf "$T/dist/src.tar" -C "$H" dist.sh
@@ -42,9 +43,21 @@ check "dist_copied" "$([ -f "$T/mnt/usr/local/share/rustmad/dist/base.txz" ] && 
 check "src_unpacked" "$([ -f "$T/mnt/usr/local/share/rustmad/dist/src/dist.sh" ] && echo yes)" "yes"
 check "overlay_copied" "$([ -f "$T/mnt/etc/pf.conf" ] && [ -f "$T/mnt/usr/local/etc/rc.d/rustmad_firstboot" ] && echo yes)" "yes"
 check "host_pkgs_local_repo" "$(grep -c "^pkg .*-r $T/mnt install -y .*dnsmasq.*cage.*firefox.*seatd" "$L")" "1"
-check "host_pkgs_offline_repo" "$(grep -c '^pkg -o REPOS_DIR=' "$L")" "1"
-check "host_pkgs_from_hostpkg" "$(grep -c "url: \"file://$T/dist/hostpkg\"" "$L")" "1"
+check "host_pkgs_offline_repo" "$(grep -c '^pkg -o REPOS_DIR=.* install ' "$L")" "1"
+check "host_pkgs_from_hostpkg" "$(grep -c "url: \"file://$T/dist/hostpkg\"" "$L" | sed 's/^[1-9][0-9]*$/1/')" "1"
 check "hostpkg_not_shipped" "$([ -e "$T/mnt/usr/local/share/rustmad/dist/hostpkg" ] && echo yes || echo no)" "no"
+# Deleted files stay on the disk image as old blocks: the host repository is never written
+# to the pool (an unreadable copy would fail the build).
+if [ "$(id -u)" != 0 ]; then
+    echo pkg > "$T/dist/hostpkg/big.pkg"; chmod 000 "$T/dist/hostpkg"
+    run
+    check "hostpkg_never_copied" "$?" "0"
+    chmod 755 "$T/dist/hostpkg"
+    run
+fi
+check "pkg_cache_cleaned" "$(awk -v m="$T/mnt" '$0 ~ "^pkg .*-r " m " install " { i = NR } $0 ~ "^pkg .*-r " m " clean -ay$" { c = NR } /^zpool export / { e = NR } END { print (i && c && e && i < c && c < e) ? "yes" : "no" }' "$L")" "yes"
+# Free space is zeros: xz and qemu-img keep almost nothing of it.
+check "free_space_zeroed" "$(awk '/^== check secrets/ { s = NR } /^sysctl vfs.zfs.initialize_value=0$/ { v = NR } /^zpool initialize -w rustmadimg$/ { z = NR } /^zpool export / { e = NR } END { print (s && v && z && e && s < v && v < z && z < e) ? "yes" : "no" }' "$L")" "yes"
 check "jail_repo_shipped" "$([ -d "$T/mnt/usr/local/share/rustmad/dist/pkg" ] && echo yes || echo no)" "yes"
 check "secret_check_before_export" "$(awk '/^== check secrets/ { c = NR } /^zpool export rustmadimg/ { e = NR } END { print (c && e && c < e) ? "yes" : "no" }' "$L")" "yes"
 check "export_and_detach" "$(grep -c '^zpool export rustmadimg$' "$L") $(grep -c '^mdconfig -d -u md9$' "$L")" "1 1"
