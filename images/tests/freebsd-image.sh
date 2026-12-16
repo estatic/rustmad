@@ -10,7 +10,9 @@ mkdir -p "$T/bin" "$T/dist/bin" "$T/dist/pkg" "$T/dist/hostpkg"
 fake() { n=$1; shift; printf '#!/bin/sh\n%s\n' "$*" > "$T/bin/$n"; chmod +x "$T/bin/$n"; }
 L=$T/log
 fake mdconfig 'echo "mdconfig $*" >> '"$L"'; case "$1" in -a) echo md9 ;; esac; exit 0'
-fake zpool 'echo "zpool $*" >> '"$L"'; [ "$1" = import ] && mkdir -p "$RUSTMAD_IMAGE_MNT/usr/local/etc" "$RUSTMAD_IMAGE_MNT/etc"; exit 0'
+# import: the official image has /etc/freebsd-update.conf with KeyPrint, a public key
+# fingerprint of 64 hex digits.
+fake zpool 'echo "zpool $*" >> '"$L"'; if [ "$1" = import ]; then mkdir -p "$RUSTMAD_IMAGE_MNT/usr/local/etc" "$RUSTMAD_IMAGE_MNT/etc"; printf "KeyPrint %s\nServerName update.FreeBSD.org\n" "$(cat '"$T"'/keyprint)" > "$RUSTMAD_IMAGE_MNT/etc/freebsd-update.conf"; [ -f '"$T"'/update-extra ] && cat '"$T"'/update-extra >> "$RUSTMAD_IMAGE_MNT/etc/freebsd-update.conf"; fi; exit 0'
 # gpart show -p of the official ZFS VM image: the pool is on a partition, not on the disk.
 fake gpart 'echo "gpart $*" >> '"$L"'; printf "%s\n" "=>  3  10485757  md9  GPT  (5.0G)" "  3  123  md9p1  freebsd-boot  (62K)" "  126  66584  md9p2  efi  (33M)" "  66710  2097152  md9p3  freebsd-swap  (1.0G)" "  2163862  8321898  md9p4  freebsd-zfs  (4.0G)"'
 fake zfs 'echo "zfs $*" >> '"$L"'; exit 0'
@@ -20,6 +22,7 @@ fake qemu-img 'echo "qemu-img $*" >> '"$L"'; eval "o=\${$#}"; echo qcow > "$o"'
 fake fetch 'echo "fetch $*" >> '"$L"'; exit 1'
 fake truncate 'echo "truncate $*" >> '"$L"
 echo vm > "$T/vm.raw.xz"
+printf 'b%.0s' $(seq 64) > "$T/keyprint"
 tar -cf "$T/dist/src.tar" -C "$H" dist.sh
 : > "$T/dist/base.txz"
 run() {
@@ -73,6 +76,12 @@ check "secret_found_exit" "$?" "1"
 check "secret_found_named" "$(grep -c 'leak.toml' "$L")" "1"
 check "secret_no_outputs" "$([ -e "$T/out/rustmad-0.9.0-freebsd-amd64.img.xz" ] && echo yes || echo no)" "no"
 check "secret_still_exports" "$(grep -c '^zpool export rustmadimg$' "$L")" "1"
+
+# freebsd-update.conf: only its KeyPrint line is public; any other key there is still found.
+printf 'Token %s\n' "$(printf 'c%.0s' $(seq 64))" > "$T/update-extra"
+run
+check "update_conf_other_key_found" "$? $(grep -c 'freebsd-update.conf' "$L")" "1 1"
+rm -f "$T/update-extra"
 
 # A release file over the limit (GitHub: 2 GiB).
 run RUSTMAD_IMAGE_MAX_BYTES=2
