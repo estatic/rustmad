@@ -51,6 +51,8 @@ check "grown_12g" "$(grep -c '^truncate -s 12G ' "$L")" "1"
 check "grown_before_import" "$(awk '/^truncate -s 12G / { t = NR } /^zpool import / { i = NR } END { print (t && i && t < i) ? "yes" : "no" }' "$L")" "yes"
 check "partition_resized" "$(grep -c '^gpart recover md9$' "$L") $(grep -c '^gpart resize -i 4 .*md9$' "$L")" "1 1"
 # Packages and libraries compress well: zstd on the pool before anything is written.
+# The official pool has no zstd feature: enable that one feature only (not zpool upgrade).
+check "zstd_feature_first" "$(awk '/^zpool set feature@zstd_compress=enabled rustmadimg$/ { f = NR } /^zfs set compression=zstd / { c = NR } END { print (f && c && f < c) ? "yes" : "no" }' "$L") $(grep -c '^zpool upgrade' "$L")" "yes 0"
 check "pool_compressed" "$(awk '/^zpool import / { i = NR } /^zfs set compression=zstd rustmadimg$/ { c = NR } /^pkg / { p = NR } END { print (i && c && p && i < c && c < p) ? "yes" : "no" }' "$L")" "yes"
 check "pool_expanded" "$(awk '/^zpool import / { i = NR } /^zpool online -e rustmadimg \/dev\/md9p4$/ { o = NR } /^pkg / { p = NR } END { print (i && o && p && i < o && o < p) ? "yes" : "no" }' "$L")" "yes"
 check "outputs" "$(cd "$T/out" && printf '%s ' *)" "rustmad-0.9.0-freebsd-amd64.img.xz rustmad-0.9.0-freebsd-amd64.qcow2 rustmad-0.9.0-freebsd-amd64.sha256 "
