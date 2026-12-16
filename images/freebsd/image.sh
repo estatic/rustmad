@@ -94,11 +94,20 @@ cp -R "$here/overlay/." "$MNT/"
 
 echo "== check secrets"
 # No token (64 hex) or private key may ship: each install makes its own.
+secret='[0-9a-f]{64}|PRIVATE KEY'
 found=""
 for p in "$MNT/usr/local/etc" "$MNT/etc" "$MNT/root" "$MNT/boot/efi"; do
     [ -d "$p" ] || continue
-    f=$(grep -rElI '[0-9a-f]{64}|PRIVATE KEY' "$p" 2>/dev/null || true)
-    found="$found$f"
+    for f in $(grep -rElI "$secret" "$p" 2>/dev/null || true); do
+        # FreeBSD's own freebsd-update.conf: its KeyPrint is the public key fingerprint of
+        # the update server. Only that line is skipped.
+        if [ "$f" = "$MNT/etc/freebsd-update.conf" ] &&
+            ! grep -vE '^KeyPrint [0-9a-f]{64}$' "$f" | grep -qE "$secret"; then
+            continue
+        fi
+        found="$found$f
+"
+    done
 done
 if [ -n "$found" ]; then
     echo "image: a secret in the image (token or private key):" >&2
