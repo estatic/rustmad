@@ -38,6 +38,11 @@ shasum -a 256 -c rustmad-<ver>-freebsd-amd64.sha256  # macOS
 
 The image is 12 GiB: a disk or USB stick of 12 GiB or more (16 GiB or more for real use).
 
+The image has no debug symbols, tests, 32-bit libraries or documents of the base system, and
+no compilers: of llvm19 only libLLVM stays (mesa needs it), of gcc14 only its run-time
+libraries. The list is `images/freebsd/prune.txt`; the build stops if a program loses a
+library. `pkg check` reports the removed files; `pkg upgrade` brings the packages back whole.
+
 UEFI and legacy BIOS both boot.
 
 ## First boot
