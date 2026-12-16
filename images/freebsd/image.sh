@@ -76,9 +76,12 @@ zfs mount -a
 echo "== distribution"
 d=$MNT/usr/local/share/rustmad/dist
 mkdir -p "$d/src"
-cp -R "$dist/." "$d/"
-# The host package repository only builds the image: the jails never install from it.
-rm -rf "$d/hostpkg"
+# The host package repository only builds the image: the jails never install from it. It is
+# never copied: a deleted file stays in the disk image as old blocks.
+for e in "$dist"/* "$dist"/.[!.]*; do
+    [ -e "$e" ] || continue
+    [ "$(basename "$e")" = hostpkg ] || cp -R "$e" "$d/"
+done
 tar -xf "$dist/src.tar" -C "$d/src"
 rm -f "$d/src.tar"
 
@@ -87,6 +90,7 @@ mkdir -p "$work/repos"
 printf 'FreeBSD: { enabled: no }\nrustmad: { url: "file://%s/hostpkg", enabled: yes }\n' "$dist" > "$work/repos/rustmad.conf"
 # shellcheck disable=SC2086 # one word per package
 pkg -o REPOS_DIR="$work/repos" -o ABI=FreeBSD:15:amd64 -r "$MNT" install -y $HOST_PKGS
+pkg -o REPOS_DIR="$work/repos" -o ABI=FreeBSD:15:amd64 -r "$MNT" clean -ay
 
 echo "== overlay"
 cp -R "$here/overlay/." "$MNT/"
@@ -114,6 +118,13 @@ if [ -n "$found" ]; then
     echo "$found" >&2
     exit 1
 fi
+
+echo "== zero the free space"
+# Old blocks of deleted files and of the official image compress badly: zeros instead, so
+# xz and qemu-img keep almost nothing of the free space.
+# Without the tunable: the default pattern, which also compresses well.
+sysctl vfs.zfs.initialize_value=0 || echo "image: zfs initialize writes its default pattern" >&2
+zpool initialize -w "$POOL"
 
 echo "== export"
 zpool list "$POOL"
