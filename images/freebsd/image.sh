@@ -118,7 +118,14 @@ grep -v '^#' "$here/prune.txt" | grep -v '^$' | while read -r kind name rest; do
     esac
 done
 # No program or library of the image may lose a library.
-lddout=$(chroot "$MNT" /bin/sh -c 'find /usr/local /usr/bin /usr/lib /lib -type f \( -name "*.so*" -o -perm -111 \) -print0 | xargs -0 ldd 2>/dev/null' || true)
+# The image never booted, so it has no ld-elf hints for /usr/local/lib yet: the check makes
+# its own from the directories of rc.d/ldconfig and leaves none behind.
+# shellcheck disable=SC2016 # runs in the image root
+libcheck='h=/tmp/rustmad-ldd.hints
+ldconfig -elf -f "$h" /lib /usr/lib /usr/lib/compat /usr/local/lib /usr/local/lib/compat/pkg $(cat /usr/local/libdata/ldconfig/* 2>/dev/null)
+find /usr/local /usr/bin /usr/lib /lib -type f \( -name "*.so*" -o -perm -111 \) -print0 | LD_ELF_HINTS_PATH="$h" xargs -0 ldd 2>/dev/null
+rm -f "$h"'
+lddout=$(chroot "$MNT" /bin/sh -c "$libcheck" || true)
 [ -n "$lddout" ] || { echo "image: ldd printed nothing in $MNT: the library check proves nothing" >&2; exit 1; }
 missing=$(echo "$lddout" | awk '/:$/ { f = $0 } /not found/ { print f " " $0 }')
 if [ -n "$missing" ]; then

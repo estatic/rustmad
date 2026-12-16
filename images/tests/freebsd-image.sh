@@ -33,7 +33,7 @@ esac
 PKG
 chmod +x "$T/pkgfiles"
 # chroot <root> ldd ...: a missing library when the test asks for one.
-fake chroot 'echo "chroot $1 $2" >> '"$L"'; [ -f '"$T"'/ldd-silent ] && exit 0; printf "/usr/local/bin/cage:\n\tlibc.so.7 => /lib/libc.so.7\n"; [ -f '"$T"'/ldd-missing ] && printf "\tlibgone.so.1 => not found\n"; exit 0'
+fake chroot 'echo "chroot $1 $2" >> '"$L"'; printf "%s\n" "$4" > '"$T"'/chroot-script; [ -f '"$T"'/ldd-silent ] && exit 0; printf "/usr/local/bin/cage:\n\tlibc.so.7 => /lib/libc.so.7\n"; [ -f '"$T"'/ldd-missing ] && printf "\tlibgone.so.1 => not found\n"; exit 0'
 fake xz 'echo "xz $*" >> '"$L"'; case " $* " in *" -d "*) echo raw ;; *) echo xz ;; esac'
 fake qemu-img 'echo "qemu-img $*" >> '"$L"'; eval "o=\${$#}"; echo qcow > "$o"'
 fake fetch 'echo "fetch $*" >> '"$L"'; exit 1'
@@ -82,6 +82,12 @@ check "prune_llvm_keeps_libLLVM" "$(cd "$m/usr/local" && find llvm19 bin -type f
 check "prune_gcc_keeps_runtime" "$(cd "$m/usr/local" && find lib/gcc14 libexec -type f -path "*gcc14*" | sort | tr '\n' ' ')" "lib/gcc14/libgcc_s.so.1 lib/gcc14/libgfortran.so.5 lib/gcc14/libquadmath.so.0 "
 check "prune_whole_pkgs" "$(grep -c '^pkg -r .* delete -f -y binutils perl5$' "$L")" "1"
 check "prune_order" "$(awk '/ clean -ay$/ { c = NR } /^== prune/ { p = NR } /^chroot / { l = NR } /^== overlay/ { o = NR } END { print (c && p && l && o && c < p && p < l && l < o) ? "yes" : "no" }' "$L")" "yes"
+# The image never booted: no ld-elf hints for /usr/local/lib yet. The check makes its own,
+# from the same directories as rc.d/ldconfig, and leaves none behind.
+cs=$(cat "$T/chroot-script")
+check "ldd_own_hints" "$(echo "$cs" | grep -c 'ldconfig -elf -f "$h" /lib /usr/lib /usr/lib/compat /usr/local/lib /usr/local/lib/compat/pkg .*/usr/local/libdata/ldconfig/')" "1"
+check "ldd_uses_hints" "$(echo "$cs" | grep -c 'LD_ELF_HINTS_PATH="$h" xargs -0 ldd')" "1"
+check "ldd_hints_removed" "$(echo "$cs" | grep -c 'rm -f "$h"')" "1"
 check "sizes_reported" "$(grep -c '^== sizes' "$L")" "2"
 check "jail_repo_shipped" "$([ -d "$T/mnt/usr/local/share/rustmad/dist/pkg" ] && echo yes || echo no)" "yes"
 check "secret_check_before_export" "$(awk '/^== check secrets/ { c = NR } /^zpool export rustmadimg/ { e = NR } END { print (c && e && c < e) ? "yes" : "no" }' "$L")" "yes"
