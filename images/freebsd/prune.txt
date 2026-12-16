@@ -1,0 +1,16 @@
+# images/freebsd/prune.txt — what the image does not need at run time; image.sh removes it after
+# the host packages, then checks with ldd that no program or library lost a library.
+#   path <path under />          a part of the base system
+#   pkg <name>...                whole packages without a run-time user
+#   libs <name> <prefix>...      a package of which only the shared libraries <prefix>*.so* stay
+# Debug symbols, tests, 32-bit libraries and documents of the base system.
+path usr/lib/debug
+path usr/tests
+path usr/lib32
+path usr/share/doc
+# mesa needs only libLLVM; clang, lldb, mlir and the static libraries stay out.
+libs llvm19 libLLVM.so
+# openblas (numpy, for ffmpeg's JPEG XL) needs the Fortran run time only, not the compiler.
+libs gcc14 libgcc_s.so libgfortran.so libquadmath.so
+# Build tools of gcc14 and llvm19.
+pkg binutils perl5

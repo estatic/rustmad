@@ -92,6 +92,42 @@ printf 'FreeBSD: { enabled: no }\nrustmad: { url: "file://%s/hostpkg", enabled: 
 pkg -o REPOS_DIR="$work/repos" -o ABI=FreeBSD:15:amd64 -r "$MNT" install -y $HOST_PKGS
 pkg -o REPOS_DIR="$work/repos" -o ABI=FreeBSD:15:amd64 -r "$MNT" clean -ay
 
+sizes() {
+    echo "== sizes ($1)"
+    zfs list -o name,used,refer -r "$POOL" || true
+    du -hd 3 "$MNT/usr" 2>/dev/null | sort -h | tail -n 25 || true
+}
+sizes "before the prune"
+
+echo "== prune (prune.txt)"
+grep -v '^#' "$here/prune.txt" | grep -v '^$' | while read -r kind name rest; do
+    case $kind in
+        path) rm -rf "${MNT:?}/$name" ;;
+        pkg)
+            # shellcheck disable=SC2086 # one word per package
+            pkg -r "$MNT" delete -f -y $name $rest ;;
+        libs)
+            pkg -r "$MNT" query '%Fp' "$name" | while read -r f; do
+                keep=0
+                for p in $rest; do
+                    case $(basename "$f") in "$p"*) keep=1 ;; esac
+                done
+                [ "$keep" = 1 ] || rm -f "$MNT$f"
+            done ;;
+        *) echo "image: prune.txt: unknown kind $kind" >&2; exit 1 ;;
+    esac
+done
+# No program or library of the image may lose a library.
+lddout=$(chroot "$MNT" /bin/sh -c 'find /usr/local /usr/bin /usr/lib /lib -type f \( -name "*.so*" -o -perm -111 \) -print0 | xargs -0 ldd 2>/dev/null' || true)
+[ -n "$lddout" ] || { echo "image: ldd printed nothing in $MNT: the library check proves nothing" >&2; exit 1; }
+missing=$(echo "$lddout" | awk '/:$/ { f = $0 } /not found/ { print f " " $0 }')
+if [ -n "$missing" ]; then
+    echo "image: the prune removed a library that is still needed:" >&2
+    echo "$missing" >&2
+    exit 1
+fi
+sizes "after the prune"
+
 echo "== overlay"
 cp -R "$here/overlay/." "$MNT/"
 [ -z "${RUSTMAD_IMAGE_EXTRA_OVERLAY:-}" ] || cp -R "$RUSTMAD_IMAGE_EXTRA_OVERLAY/." "$MNT/"

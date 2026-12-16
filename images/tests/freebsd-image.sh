@@ -16,7 +16,24 @@ fake zpool 'echo "zpool $*" >> '"$L"'; if [ "$1" = import ]; then mkdir -p "$RUS
 # gpart show -p of the official ZFS VM image: the pool is on a partition, not on the disk.
 fake gpart 'echo "gpart $*" >> '"$L"'; printf "%s\n" "=>  3  10485757  md9  GPT  (5.0G)" "  3  123  md9p1  freebsd-boot  (62K)" "  126  66584  md9p2  efi  (33M)" "  66710  2097152  md9p3  freebsd-swap  (1.0G)" "  2163862  8321898  md9p4  freebsd-zfs  (4.0G)"'
 fake zfs 'echo "zfs $*" >> '"$L"'; exit 0'
-fake pkg 'echo "pkg $*" >> '"$L"'; for a in "$@"; do case $a in REPOS_DIR=*) cat "${a#REPOS_DIR=}"/*.conf >> '"$L"' ;; esac; done; [ -f '"$T"'/pkg-fails ] && exit 1; exit 0'
+fake pkg 'echo "pkg $*" >> '"$L"'; for a in "$@"; do case $a in REPOS_DIR=*) cat "${a#REPOS_DIR=}"/*.conf >> '"$L"' ;; esac; done; [ -f '"$T"'/pkg-fails ] && exit 1; '"$T"'/pkgfiles "$@"; exit 0'
+# The files of the large host packages and of the base system (pkg -r <root> install|query).
+cat > "$T/pkgfiles" <<'PKG'
+#!/bin/sh
+r=""; while [ $# -gt 0 ]; do case $1 in -r) r=$2; shift 2 ;; -o) shift 2 ;; *) break ;; esac; done
+files() { case $1 in
+    llvm19) printf '%s\n' /usr/local/llvm19/bin/clang /usr/local/llvm19/lib/libLLVM.so.19.1 /usr/local/llvm19/lib/libclang-cpp.so.19.1 /usr/local/llvm19/lib/libLLVMCore.a /usr/local/bin/clang19 ;;
+    gcc14) printf '%s\n' /usr/local/lib/gcc14/libgfortran.so.5 /usr/local/lib/gcc14/libgcc_s.so.1 /usr/local/lib/gcc14/libquadmath.so.0 /usr/local/lib/gcc14/libasan.so.8 /usr/local/libexec/gcc14/cc1 ;;
+esac; }
+case $1 in
+    install) for p in llvm19 gcc14; do for f in $(files $p); do mkdir -p "$r$(dirname "$f")"; echo x > "$r$f"; done; done
+        for d in usr/lib/debug usr/tests usr/lib32 usr/share/doc usr/lib; do mkdir -p "$r/$d"; echo x > "$r/$d/f"; done ;;
+    query) files "$3" ;;
+esac
+PKG
+chmod +x "$T/pkgfiles"
+# chroot <root> ldd ...: a missing library when the test asks for one.
+fake chroot 'echo "chroot $1 $2" >> '"$L"'; [ -f '"$T"'/ldd-silent ] && exit 0; printf "/usr/local/bin/cage:\n\tlibc.so.7 => /lib/libc.so.7\n"; [ -f '"$T"'/ldd-missing ] && printf "\tlibgone.so.1 => not found\n"; exit 0'
 fake xz 'echo "xz $*" >> '"$L"'; case " $* " in *" -d "*) echo raw ;; *) echo xz ;; esac'
 fake qemu-img 'echo "qemu-img $*" >> '"$L"'; eval "o=\${$#}"; echo qcow > "$o"'
 fake fetch 'echo "fetch $*" >> '"$L"'; exit 1'
@@ -58,6 +75,14 @@ fi
 check "pkg_cache_cleaned" "$(awk -v m="$T/mnt" '$0 ~ "^pkg .*-r " m " install " { i = NR } $0 ~ "^pkg .*-r " m " clean -ay$" { c = NR } /^zpool export / { e = NR } END { print (i && c && e && i < c && c < e) ? "yes" : "no" }' "$L")" "yes"
 # Free space is zeros: xz and qemu-img keep almost nothing of it.
 check "free_space_zeroed" "$(awk '/^== check secrets/ { s = NR } /^sysctl vfs.zfs.initialize_value=0$/ { v = NR } /^zpool initialize -w rustmadimg$/ { z = NR } /^zpool export / { e = NR } END { print (s && v && z && e && s < v && v < z && z < e) ? "yes" : "no" }' "$L")" "yes"
+# Prune: files without a run-time user go; the libraries the other packages need stay.
+m=$T/mnt
+check "prune_base" "$(for d in usr/lib/debug usr/tests usr/lib32 usr/share/doc; do [ -e "$m/$d" ] && printf '%s ' "$d"; done; [ -f "$m/usr/lib/f" ] && echo lib)" "lib"
+check "prune_llvm_keeps_libLLVM" "$(cd "$m/usr/local" && find llvm19 bin -type f | sort | tr '\n' ' ')" "llvm19/lib/libLLVM.so.19.1 "
+check "prune_gcc_keeps_runtime" "$(cd "$m/usr/local" && find lib/gcc14 libexec -type f -path "*gcc14*" | sort | tr '\n' ' ')" "lib/gcc14/libgcc_s.so.1 lib/gcc14/libgfortran.so.5 lib/gcc14/libquadmath.so.0 "
+check "prune_whole_pkgs" "$(grep -c '^pkg -r .* delete -f -y binutils perl5$' "$L")" "1"
+check "prune_order" "$(awk '/ clean -ay$/ { c = NR } /^== prune/ { p = NR } /^chroot / { l = NR } /^== overlay/ { o = NR } END { print (c && p && l && o && c < p && p < l && l < o) ? "yes" : "no" }' "$L")" "yes"
+check "sizes_reported" "$(grep -c '^== sizes' "$L")" "2"
 check "jail_repo_shipped" "$([ -d "$T/mnt/usr/local/share/rustmad/dist/pkg" ] && echo yes || echo no)" "yes"
 check "secret_check_before_export" "$(awk '/^== check secrets/ { c = NR } /^zpool export rustmadimg/ { e = NR } END { print (c && e && c < e) ? "yes" : "no" }' "$L")" "yes"
 check "export_and_detach" "$(grep -c '^zpool export rustmadimg$' "$L") $(grep -c '^mdconfig -d -u md9$' "$L")" "1 1"
@@ -80,6 +105,20 @@ run
 check "fail_exit" "$?" "1"
 check "fail_still_exports" "$(grep -c '^zpool export rustmadimg$' "$L") $(grep -c '^mdconfig -d -u md9$' "$L")" "1 1"
 rm -f "$T/pkg-fails"
+
+# A library lost by the prune: stop before the outputs.
+: > "$T/ldd-missing"
+run
+check "prune_lost_lib_exit" "$?" "1"
+check "prune_lost_lib_named" "$(grep -c '^/usr/local/bin/cage: .*libgone.so.1 => not found' "$L")" "1"
+check "prune_lost_lib_no_outputs" "$([ -e "$T/out/rustmad-0.9.0-freebsd-amd64.img.xz" ] && echo yes || echo no)" "no"
+rm -f "$T/ldd-missing"
+
+# ldd printed nothing (chroot failed): the check proves nothing, so stop.
+: > "$T/ldd-silent"
+run
+check "prune_ldd_silent_exit" "$? $(grep -c 'ldd printed nothing' "$L")" "1 1"
+rm -f "$T/ldd-silent"
 
 # A token in the image: stop before the outputs.
 mkdir -p "$T/ovl/usr/local/etc"
