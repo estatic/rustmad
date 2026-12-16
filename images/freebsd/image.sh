@@ -66,6 +66,9 @@ zpool import -f -t -N -R "$MNT" -d "/dev/$zp" zroot "$POOL"
 imported=1
 zpool online -e "$POOL" "/dev/$zp"
 # The desktop packages (llvm, firefox) are large and compress well: zstd for every new write.
+# The official pool has no zstd feature: enable that one only (the FreeBSD 15 loader reads
+# zstd); zpool upgrade would enable features the loader may not know.
+zpool set feature@zstd_compress=enabled "$POOL"
 zfs set compression=zstd "$POOL"
 zfs mount "$POOL/ROOT/default"
 zfs mount -a
