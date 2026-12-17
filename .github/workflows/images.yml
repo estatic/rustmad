@@ -67,6 +67,13 @@ jobs:
           mkdir -p images/prebuilt
           tar -xJf images/out/*-freebsd-amd64-bin.tar.xz -C images/prebuilt
 
+      # The VM downloads slowly (110 kB/s: 1 h 20 min for this iso); the runner is fast.
+      - name: Download the FreeBSD bootonly iso
+        run: |
+          mkdir -p images/cache
+          curl -fsSL --retry 5 -o images/cache/bootonly.iso \
+            https://download.freebsd.org/releases/ISO-IMAGES/15.2/FreeBSD-15.2-RELEASE-amd64-bootonly.iso
+
       - name: Build the distribution, the image and the iso (FreeBSD VM)
         uses: vmactions/freebsd-vm@v1
         with:
@@ -75,7 +82,7 @@ jobs:
           usesh: true
           copyback: true
           prepare: |
-            pkg install -y git qemu-tools xorriso
+            pkg install -y git qemu-tools
             kldload -n pf
             git config --global --add safe.directory "*"
           run: |
@@ -83,8 +90,8 @@ jobs:
             sh images/tests/freebsd-net.sh
             RUSTMAD_DIST_BIN=images/prebuilt sh images/freebsd/dist.sh images/out/dist
             sh images/freebsd/image.sh images/out/dist images/out
-            sh images/freebsd/iso.sh images/out/rustmad-*-freebsd-amd64.img.xz images/out
-            rm -rf images/out/dist images/prebuilt
+            RUSTMAD_FREEBSD_BOOTONLY=images/cache/bootonly.iso sh images/freebsd/iso.sh images/out/rustmad-*-freebsd-amd64.img.xz images/out
+            rm -rf images/out/dist images/prebuilt images/cache
 
       - name: Enable KVM
         run: |
