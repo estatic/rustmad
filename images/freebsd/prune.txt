@@ -8,6 +8,9 @@ path usr/lib/debug
 path usr/tests
 path usr/lib32
 path usr/share/doc
+# Headers and documents of the packages: nothing builds in the image.
+path usr/local/include
+path usr/local/share/doc
 # mesa needs only libLLVM; clang, lldb, mlir and the static libraries stay out.
 libs llvm19 libLLVM.so
 # openblas (numpy, for ffmpeg's JPEG XL) needs the Fortran run time only, not the compiler.

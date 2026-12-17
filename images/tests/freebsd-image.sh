@@ -33,7 +33,7 @@ esac
 PKG
 chmod +x "$T/pkgfiles"
 # chroot <root> ldd ...: a missing library when the test asks for one.
-fake chroot 'echo "chroot $1 $2" >> '"$L"'; printf "%s\n" "$4" > '"$T"'/chroot-script; [ -f '"$T"'/ldd-silent ] && exit 0; printf "/usr/local/bin/cage:\n\tlibc.so.7 => /lib/libc.so.7\n"; [ -f '"$T"'/ldd-missing ] && printf "\tlibgone.so.1 => not found\n"; exit 0'
+fake chroot 'echo "chroot $1 $2" >> '"$L"'; printf "%s\n" "$4" > '"$T"'/chroot-script; [ -f '"$T"'/ldd-silent ] && exit 0; printf "/usr/local/bin/cage:\n\tlibc.so.7 => /lib/libc.so.7\n"; [ -f '"$T"'/ldd-missing ] && printf "\tlibgone.so.1 => not found\n"; if [ -f '"$T"'/ldd-sibling ]; then mkdir -p "$1/usr/local/lib/firefox"; : > "$1/usr/local/lib/firefox/libgkcodecs.so"; printf "/usr/local/lib/firefox/libxul.so:\n\tlibgkcodecs.so => not found (0)\n"; fi; exit 0'
 fake xz 'echo "xz $*" >> '"$L"'; case " $* " in *" -d "*) echo raw ;; *) echo xz ;; esac'
 fake qemu-img 'echo "qemu-img $*" >> '"$L"'; eval "o=\${$#}"; echo qcow > "$o"'
 fake fetch 'echo "fetch $*" >> '"$L"'; exit 1'
@@ -119,6 +119,12 @@ check "prune_lost_lib_exit" "$?" "1"
 check "prune_lost_lib_named" "$(grep -c '^/usr/local/bin/cage: .*libgone.so.1 => not found' "$L")" "1"
 check "prune_lost_lib_no_outputs" "$([ -e "$T/out/rustmad-0.9.0-freebsd-amd64.img.xz" ] && echo yes || echo no)" "no"
 rm -f "$T/ldd-missing"
+
+# A private library next to the program (firefox loads it from its own directory): not lost.
+: > "$T/ldd-sibling"
+run
+check "prune_sibling_lib_ok" "$? $(grep -c 'libgkcodecs.so' "$L")" "0 0"
+rm -f "$T/ldd-sibling"
 
 # ldd printed nothing (chroot failed): the check proves nothing, so stop.
 : > "$T/ldd-silent"

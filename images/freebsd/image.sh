@@ -127,7 +127,11 @@ find /usr/local /usr/bin /usr/lib /lib -type f \( -name "*.so*" -o -perm -111 \)
 rm -f "$h"'
 lddout=$(chroot "$MNT" /bin/sh -c "$libcheck" || true)
 [ -n "$lddout" ] || { echo "image: ldd printed nothing in $MNT: the library check proves nothing" >&2; exit 1; }
-missing=$(echo "$lddout" | awk '/:$/ { f = $0 } /not found/ { print f " " $0 }')
+# A program can load a private library from its own directory (firefox: libxul, libmozgtk):
+# ldd does not find it through the hints, but it is there, so it is not lost.
+missing=$(echo "$lddout" | awk -v root="$MNT" '
+    /:$/ { f = $0; d = f; sub(/\/[^\/]*:$/, "", d) }
+    /not found/ { if (system("test -e \"" root d "/" $1 "\"") != 0) print f " " $0 }')
 if [ -n "$missing" ]; then
     echo "image: the prune removed a library that is still needed:" >&2
     echo "$missing" >&2
