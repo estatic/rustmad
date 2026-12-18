@@ -37,22 +37,30 @@ reset
 run < /dev/null > "$T/out" 2>&1
 check "firstboot_dialogs_without_answers" "$(cat "$T/calls")" "install  IMAGE=1 BACKEND=jail"
 
-reset; echo 'LANG=en' > "$T/answers"; echo 1 > "$T/fail-left"
+# Dialogs (no answers file): a failure offers a re-run on the terminal.
+reset; echo 1 > "$T/fail-left"
 printf 'y\n' | run > "$T/out" 2>&1
 check "firstboot_failure_offers_rerun" "$(grep -c '^install ' "$T/calls") $(grep -c 'Run the installer again' "$T/out")" "2 1"
 check "firstboot_failure_shows_log" "$(grep -c 'boom: jail failed' "$T/out")" "1"
 check "firstboot_rerun_marker_once" "$([ -f "$T/state/.image-installed" ] && echo yes) $(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "yes 1"
 
-reset; echo 'LANG=en' > "$T/answers"; echo 1 > "$T/fail-left"
+reset; echo 1 > "$T/fail-left"
 printf 'n\n' | run > "$T/out" 2>&1
 check "firstboot_no_rerun_exit_1" "$?" "1"
 check "firstboot_failed_line" "$(grep -c '^RUSTMAD-INSTALL-FAILED$' "$T/console")" "1"
 check "firstboot_failed_no_marker" "$([ -f "$T/state/.image-installed" ] && echo yes || echo no)" "no"
 
-# No terminal answer (CI, EOF): no endless loop, FAILED.
-reset; echo 'LANG=en' > "$T/answers"; echo 5 > "$T/fail-left"
+# No terminal answer (EOF): no endless loop, FAILED.
+reset; echo 5 > "$T/fail-left"
 run < /dev/null > "$T/out" 2>&1
 check "firstboot_eof_stops" "$? $(grep -c '^install ' "$T/calls")" "1 1"
+
+# Answers file: nobody is at the terminal (CI waited 40 min on the question). A failure asks
+# nothing: the code and FAILED go to the console; the next boot runs the installer again.
+reset; echo 'LANG=en' > "$T/answers"; echo 5 > "$T/fail-left"
+printf 'y\ny\n' | run > "$T/out" 2>&1
+check "firstboot_answers_failure_no_question" "$? $(grep -c '^install ' "$T/calls") $(grep -c 'Run the installer again' "$T/out")" "1 1 0"
+check "firstboot_answers_failure_console" "$(grep -c 'the installer failed (code 1)' "$T/console") $(grep -c '^RUSTMAD-INSTALL-FAILED$' "$T/console")" "1 1"
 # SMOKE=1 in the answers file (CI only): the ops token goes to the console for the checks.
 printf 'ops_token = "%s"\n' "0123abcd" > "$T/rustmad.toml"
 reset; printf 'LANG=en\nSMOKE=1\n' > "$T/answers"

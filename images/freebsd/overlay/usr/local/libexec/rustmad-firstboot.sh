@@ -1,7 +1,8 @@
 #!/bin/sh
 # rustmad-firstboot.sh — the first boot of the rustmad OS image: runs the installer once.
 # An answers file on the EFI partition (editable from any computer) → install.sh --answers;
-# none → install.sh with dialogs. On failure: the log tail and "Run the installer again?";
+# none → install.sh with dialogs. On failure with dialogs: the log tail and "Run the installer
+# again?" (with the answers file: FAILED, the next boot runs it again);
 # a re-run reuses or replaces half-made jails (the installer default). The marker stops
 # later boots from running it again. Before the install: the home node (lib/sync_ui.sh: find,
 # pair, choose); after it, the first migration (a failed one does not fail the install).
@@ -89,7 +90,13 @@ while :; do
         fi
         exit 0
     fi
-    echo "rustmad: the installer failed (code $rc)."
+    say "rustmad: the installer failed (code $rc)."
+    # Answers file: nobody is at the terminal and the output is already on the console. Ask
+    # nothing; the next boot runs the installer again (no marker).
+    if [ -f "$answers" ]; then
+        say "rustmad: the log is $log; fix the answers file or the cause and reboot."
+        break
+    fi
     [ -f "$log" ] && tail -n 20 "$log"
     printf 'Run the installer again? [Y/n] '
     # No answer (no terminal, end of input): stop, do not loop.
