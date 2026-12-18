@@ -1,4 +1,5 @@
-# rustmad OS image: the internal jail network (bridge1, 10.77.0.0/24), pf, dnsmasq, jails.
+# rustmad OS image: the internal jail network (bridge1, 10.77.0.0/24), pf, dnsmasq. The installer
+# sets jail_enable and jail_list (it refuses jail_enable=YES with an empty jail_list).
 # The LAN uplink (DHCP, pf group "uplink") is set per real interface by rustmad_uplink at boot:
 # ifconfig_DEFAULT would also run DHCP on the host side of every jail epair.
 cloned_interfaces="bridge1"
@@ -7,7 +8,6 @@ rustmad_uplink_enable="YES"
 gateway_enable="YES"
 pf_enable="YES"
 dnsmasq_enable="YES"
-jail_enable="YES"
 rustmad_firstboot_enable="YES"
 rustmad_kiosk_enable="YES"
 mdnsd_enable="YES"

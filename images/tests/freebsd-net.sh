@@ -14,9 +14,12 @@ check "rc_bridge_addr" "$(has $R 'ifconfig_bridge1="inet 10.77.0.1/24 up"')" "1"
 # No ifconfig_DEFAULT: it would run DHCP on the host side of every jail epair.
 check "rc_no_default_dhcp" "$(grep -c '^ifconfig_DEFAULT' "$O/$R" 2>/dev/null)" "0"
 check "rc_uplink_script" "$(has $R 'rustmad_uplink_enable="YES"')" "1"
-for v in gateway_enable pf_enable dnsmasq_enable jail_enable; do
+for v in gateway_enable pf_enable dnsmasq_enable; do
     check "rc_$v" "$(has $R "$v=\"YES\"")" "1"
 done
+# No jail_enable: the installer sets it with jail_list (it refuses jail_enable=YES with an
+# empty jail_list), and rc.conf.local would override its rc.conf.
+check "rc_no_jail_enable" "$(grep -c '^jail_enable' "$O/$R" 2>/dev/null)" "0"
 
 E=usr/local/etc/rustmad/image.env
 D=/usr/local/share/rustmad/dist
