@@ -59,6 +59,8 @@ check "root_dataset_mounted" "$(grep -c '^zfs mount rustmadimg/ROOT/default$' "$
 check "dist_copied" "$([ -f "$T/mnt/usr/local/share/rustmad/dist/base.txz" ] && echo yes)" "yes"
 check "src_unpacked" "$([ -f "$T/mnt/usr/local/share/rustmad/dist/src/dist.sh" ] && echo yes)" "yes"
 check "overlay_copied" "$([ -f "$T/mnt/etc/pf.conf" ] && [ -f "$T/mnt/usr/local/etc/rc.d/rustmad_firstboot" ] && echo yes)" "yes"
+# rc runs only executable scripts: a script without x never starts (the first boot did nothing).
+check "rc_scripts_executable" "$(find "$T/mnt/usr/local/etc/rc.d" "$T/mnt/usr/local/libexec" -type f -name 'rustmad*' ! -perm -u+x | wc -l | tr -d ' ')" "0"
 check "host_pkgs_local_repo" "$(grep -c "^pkg .*-r $T/mnt install -y .*dnsmasq.*cage.*firefox.*seatd" "$L")" "1"
 check "host_pkgs_offline_repo" "$(grep -c '^pkg -o REPOS_DIR=.* install ' "$L")" "1"
 check "host_pkgs_from_hostpkg" "$(grep -c "url: \"file://$T/dist/hostpkg\"" "$L" | sed 's/^[1-9][0-9]*$/1/')" "1"

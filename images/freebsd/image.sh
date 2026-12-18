@@ -142,6 +142,8 @@ sizes "after the prune"
 echo "== overlay"
 cp -R "$here/overlay/." "$MNT/"
 [ -z "${RUSTMAD_IMAGE_EXTRA_OVERLAY:-}" ] || cp -R "$RUSTMAD_IMAGE_EXTRA_OVERLAY/." "$MNT/"
+# rc runs only executable scripts; git and copies can lose the x bit.
+find "$MNT/usr/local/etc/rc.d" "$MNT/usr/local/libexec" -type f -name 'rustmad*' -exec chmod 755 {} +
 
 echo "== check secrets"
 # No token (64 hex) or private key may ship: each install makes its own.
