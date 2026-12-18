@@ -10,6 +10,7 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2],
 cat > "$T/install.sh" <<F
 #!/bin/sh
 echo "install \$* IMAGE=\${RUSTMAD_IMAGE:-} BACKEND=\${RUSTMAD_BACKEND:-}" >> "$T/calls"
+echo "installer step: jails"
 n=\$(cat "$T/fail-left" 2>/dev/null || echo 0)
 if [ "\$n" -gt 0 ]; then echo \$((n - 1)) > "$T/fail-left"; echo "boom: jail failed"; exit 1; fi
 exit 0
@@ -32,6 +33,10 @@ check "firstboot_answers_exit" "$?" "0"
 check "firstboot_answers_file_used" "$(cat "$T/calls")" "install --answers=$T/answers IMAGE=1 BACKEND=jail"
 check "firstboot_marker_written" "$([ -f "$T/state/.image-installed" ] && echo yes)" "yes"
 check "firstboot_done_line" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "1"
+# Unattended: the installer output goes to the log and to the console (the serial line in CI),
+# so a stuck install shows where it stands.
+check "firstboot_answers_output_console" "$(grep -c '^installer step: jails$' "$T/console") $(grep -c '^installer step: jails$' "$T/fb.log")" "1 1"
+check "firstboot_answers_start_console" "$(grep -c '^rustmad: installing with the answers file' "$T/console")" "1"
 
 reset
 run < /dev/null > "$T/out" 2>&1

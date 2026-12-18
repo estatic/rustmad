@@ -53,9 +53,13 @@ set --
 
 while :; do
     if [ -f "$answers" ]; then
-        echo "rustmad: installing with the answers file $answers (log: $log)"
-        sh "$installer" --answers="$answers" "$@" >> "$log" 2>&1
-        rc=$?
+        say "rustmad: installing with the answers file $answers (log: $log)"
+        # The output goes to the log and to the console (the serial line in CI): a stuck
+        # install shows where it stands. tee hides the installer's code: a file keeps it.
+        rcf=$(mktemp)
+        { sh "$installer" --answers="$answers" "$@" 2>&1; echo $? > "$rcf"; } | tee -a "$log" >> "$console" 2>/dev/null
+        rc=$(cat "$rcf"); rm -f "$rcf"
+        [ -n "$rc" ] || rc=1
     else
         sh "$installer" "$@"
         rc=$?
