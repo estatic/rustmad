@@ -37,7 +37,7 @@ case $1 in
     discover) [ -s '"$T"'/found ] || exit 3; cat '"$T"'/found ;;
     check) rc=$(cat '"$T"'/check-rc 2>/dev/null || echo 0); [ "$rc" = 0 ] && echo "{\"url\":\"https://$2\",\"name\":\"home\"}"; exit "$rc" ;;
     pair) rc=0; if [ -s '"$T"'/pair-rc ]; then rc=$(head -n 1 '"$T"'/pair-rc); sed -i 1d '"$T"'/pair-rc; fi
-        [ "$rc" = 0 ] || exit "$rc"
+        [ "$rc" = 0 ] || { echo "https://$2: no answer" >&2; exit "$rc"; }
         while [ $# -gt 0 ]; do [ "$1" = --out ] && echo "{\"name\":\"home\"}" > "$2"; shift; done ;;
     plan) cat '"$T"'/plan ;;
 esac'
@@ -152,6 +152,16 @@ check "answers_no_dialog" "$(calls bsddialog)" "0"
 check "answers_paired" "$(calls 'rustmad-sync pair 192.0.2.9 ABCD-2345')" "1"
 check "answers_install" "$(calls "^install --answers=$T/answers --sync-peer-file=$T/sync/peer.json")" "1"
 check "answers_kinds" "$(grep '^jexec' "$T/calls")" "jexec -U rustmad rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first --kinds books,maps"
+
+# Unattended (answers file): the pairing result is on the console (the serial line), with the reason.
+reset; printf 'LANG=en\nSYNC_PEER=192.0.2.9\nSYNC_CODE=ABCD-2345\n' > "$T/answers"; echo 3 > "$T/pair-rc"
+fb
+check "answers_pair_failed_console" "$(grep -c 'pairing with 192.0.2.9 failed: https://192.0.2.9: no answer' "$T/console")" "1"
+check "answers_pair_failed_installs" "$(grep '^install' "$T/calls")" "install --answers=$T/answers"
+# A failed migration: the message is on the console too.
+reset; printf 'LANG=en\nSYNC_PEER=192.0.2.9\nSYNC_CODE=ABCD-2345\n' > "$T/answers"; echo 1 > "$T/run-rc"
+fb
+check "answers_migration_stopped_console" "$(grep -c 'Migration stopped' "$T/console")" "1"
 
 # SYNC_PEER=auto at first boot: no search, no pairing, the normal install.
 reset; printf 'LANG=en\nSYNC_PEER=auto\nSYNC_CODE=ABCD-2345\n' > "$T/answers"

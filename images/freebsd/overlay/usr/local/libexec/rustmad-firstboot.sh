@@ -49,7 +49,11 @@ if [ -f "$sync_ui" ]; then
     # shellcheck source=/dev/null
     . "$sync_ui"
     if [ -f "$answers" ]; then
-        sync_answers "$answers"
+        # Unattended: the messages go to the console too (the serial line in CI).
+        _so=$(mktemp)
+        sync_answers "$answers" > "$_so" 2>&1
+        while IFS= read -r _l; do say "$_l"; done < "$_so"
+        rm -f "$_so"
     else
         sync_screens
     fi
@@ -94,7 +98,13 @@ while :; do
                 jexec rustmad-llm sh -c 'mkdir -p "${1%/*}" && cat > "$1"' _ "/var/db/rustmad-llm/models/chat/$(basename "$f")" < "$f"
             done
         fi
-        [ -z "$SYNC_PEER_FILE" ] || sync_migrate
+        if [ -n "$SYNC_PEER_FILE" ]; then
+            # The run output goes to the console (sync_migrate); its last word through say.
+            _so=$(mktemp)
+            sync_migrate > "$_so" 2>&1
+            while IFS= read -r _l; do say "$_l"; done < "$_so"
+            rm -f "$_so"
+        fi
         say RUSTMAD-INSTALL-DONE
         # CI smoke test only (SMOKE=1 in the answers file): the ops token on the console.
         if [ "$smoke" = 1 ]; then
