@@ -76,7 +76,8 @@ backend_create() {
     as_root zfs create -p -o mountpoint="$_p" "$(_dataset "$1")" || die 1 "jail: could not create the dataset $(_dataset "$1")"
     as_root mkdir -p "$_p/etc"
     as_root tar -xf "$_base" -C "$_p" || die 1 "jail: could not unpack base.txz into $_p"
-    as_root cp /etc/resolv.conf "$_p/etc/resolv.conf"
+    # The jail gets DNS by DHCP too; an offline host may have no resolv.conf.
+    [ ! -f /etc/resolv.conf ] || as_root cp /etc/resolv.conf "$_p/etc/resolv.conf"
     as_root sysrc -f "$_p/etc/rc.conf" "ifconfig_epair${_u}b=SYNCDHCP" sendmail_enable=NONE >/dev/null
     as_root mkdir -p "$RUSTMAD_JAIL_CONF_DIR"
     as_root tee "$(_conf "$1")" >/dev/null <<CONF
@@ -145,7 +146,13 @@ backend_destroy() {
         */rustmad/?*)
             # No dataset (creation interrupted) — nothing to remove.
             if zfs list -H -o name "$_ds" >/dev/null 2>&1; then
-                as_root zfs destroy -r "$_ds" || die 1 "jail: could not remove the dataset $_ds"
+                # Just after the jail stops the dataset can be busy for a moment: try again.
+                _try=0
+                until as_root zfs destroy -r "$_ds"; do
+                    _try=$((_try + 1))
+                    [ "$_try" -lt 5 ] || die 1 "jail: could not remove the dataset $_ds"
+                    sleep "${RUSTMAD_POLL_SECS:-2}"
+                done
             fi
             # An empty mount point stays in the parent dataset.
             as_root rmdir "$(_path "$1")" 2>/dev/null || true

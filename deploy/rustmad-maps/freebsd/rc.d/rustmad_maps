@@ -28,7 +28,7 @@ load_rc_config $name
 pidfile="/var/run/${name}.pid"
 rustmad_maps_bin="/usr/local/bin/rustmad-maps"
 command="/usr/sbin/daemon"
-command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_maps_bin} ${rustmad_maps_config}"
+command_args="-f -r -P ${pidfile} -S -T ${name} ${rustmad_maps_bin} ${rustmad_maps_config}"
 
 start_precmd="${name}_precmd"
 

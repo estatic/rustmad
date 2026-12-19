@@ -12,6 +12,8 @@ cat > "$T/install.sh" <<F
 echo "install \$* IMAGE=\${RUSTMAD_IMAGE:-} BACKEND=\${RUSTMAD_BACKEND:-}" >> "$T/calls"
 echo "installer step: jails"
 echo "\$PATH" > "$T/path"
+# A service the installer starts may keep its stdout (daemon without -f).
+[ ! -f "$T/hold-stdout" ] || sleep 20 &
 n=\$(cat "$T/fail-left" 2>/dev/null || echo 0)
 if [ "\$n" -gt 0 ]; then echo \$((n - 1)) > "$T/fail-left"; echo "boom: jail failed"; exit 1; fi
 exit 0
@@ -38,6 +40,11 @@ check "firstboot_done_line" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "
 # so a stuck install shows where it stands.
 check "firstboot_answers_output_console" "$(grep -c '^installer step: jails$' "$T/console") $(grep -c '^installer step: jails$' "$T/fb.log")" "1 1"
 check "firstboot_answers_start_console" "$(grep -c '^rustmad: installing with the answers file' "$T/console")" "1"
+# A process left with the installer stdout does not stop the first boot.
+reset; echo 'LANG=en' > "$T/answers"; : > "$T/hold-stdout"
+s0=$(date +%s); run < /dev/null > "$T/out" 2>&1; s1=$(date +%s)
+rm -f "$T/hold-stdout"
+check "firstboot_held_stdout_ends" "$([ $((s1 - s0)) -lt 15 ] && echo yes) $(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "yes 1"
 # rc(8) starts it with PATH=/sbin:/bin:/usr/sbin:/usr/bin: the installer and jexec need the
 # packages in /usr/local (mosquitto_passwd, indexinfo of the pkg scripts).
 reset; echo 'LANG=en' > "$T/answers"

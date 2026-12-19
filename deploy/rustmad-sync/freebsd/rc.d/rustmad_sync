@@ -28,7 +28,7 @@ load_rc_config $name
 pidfile="/var/run/${name}.pid"
 rustmad_sync_bin="/usr/local/bin/rustmad-sync"
 command="/usr/sbin/daemon"
-command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_sync_bin} serve ${rustmad_sync_config}"
+command_args="-f -r -P ${pidfile} -S -T ${name} ${rustmad_sync_bin} serve ${rustmad_sync_config}"
 
 start_precmd="${name}_precmd"
 

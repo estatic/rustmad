@@ -103,4 +103,12 @@ check "base_txz_local_unpacked" "$(grep -c "^tar -xf $TMP/local-base.txz -C $RUS
 : > "$CALLS"
 check "base_txz_missing_dies" "$( (RUSTMAD_BASE_TXZ=$TMP/none.txz backend_create rustmad-none) 2>&1 >/dev/null | grep -c "RUSTMAD_BASE_TXZ $TMP/none.txz is missing")" "1"
 check "base_txz_missing_creates_nothing" "$(grep -c '^zfs create' "$CALLS")" "0"
+# Just after the jail stops its dataset can be busy for a moment: the destroy is tried again.
+printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-busy) >/dev/null 2>&1
+: > "$CALLS"; rm -f "$TMPDIR/zfs.busy"
+log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }
+if [ "$1" = destroy ]; then n=$(cat "$TMPDIR/zfs.busy" 2>/dev/null || echo 0); echo $((n + 1)) > "$TMPDIR/zfs.busy"; [ "$n" -ge 2 ] || { echo "dataset is busy" >&2; exit 1; }; fi; exit 0'
+check "destroy_busy_retried" "$( (backend_destroy rustmad-busy) >/dev/null 2>&1; echo $?) $(grep -c '^zfs destroy -r zroot/rustmad/busy' "$CALLS")" "0 3"
+
 finish

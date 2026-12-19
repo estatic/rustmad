@@ -61,11 +61,15 @@ while :; do
     if [ -f "$answers" ]; then
         say "rustmad: installing with the answers file $answers (log: $log)"
         # The output goes to the log and to the console (the serial line in CI): a stuck
-        # install shows where it stands. tee hides the installer's code: a file keeps it.
-        rcf=$(mktemp)
-        { sh "$installer" --answers="$answers" "$@" 2>&1; echo $? > "$rcf"; } | tee -a "$log" >> "$console" 2>/dev/null
-        rc=$(cat "$rcf"); rm -f "$rcf"
-        [ -n "$rc" ] || rc=1
+        # install shows where it stands. No pipe: a service the installer starts may keep
+        # its stdout, and a pipe reader would wait for it for ever. tail copies the log.
+        : >> "$log"
+        tail -n 0 -f "$log" >> "$console" 2>/dev/null &
+        tp=$!
+        sh "$installer" --answers="$answers" "$@" >> "$log" 2>&1 < /dev/null
+        rc=$?
+        sleep 1
+        kill "$tp" 2>/dev/null
     else
         sh "$installer" "$@"
         rc=$?
