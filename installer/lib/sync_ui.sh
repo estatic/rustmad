@@ -248,7 +248,9 @@ sync_migrate() {
     _rc=$(cat "$_rcf" 2>/dev/null || echo 1)
     rm -f "$_rcf"
     if [ "$_rc" != 0 ]; then
-        _why=$(grep -v '^ *[{}"]' "$SYNC_STATE/migrate.log" 2>/dev/null | tail -n 1)
+        # The "error" of the run report; else the last line that is not JSON.
+        _why=$(sed -n 's/^ *"error": "\(.*\)",\{0,1\}$/\1/p' "$SYNC_STATE/migrate.log" 2>/dev/null | tail -n 1)
+        [ -n "$_why" ] || _why=$(grep -v '^ *[][{}"]' "$SYNC_STATE/migrate.log" 2>/dev/null | tail -n 1)
         echo "rustmad: Migration stopped: ${_why:-code $_rc}; it resumes from Settings → Sync"
     fi
     return 0

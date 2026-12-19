@@ -748,7 +748,8 @@ install_sync() {
         echo 'token_file = "/usr/local/etc/rustmad/sync.token"'
         echo 'data_dir = "/var/db/rustmad-sync"'
         echo 'peer_file = "/var/db/rustmad-sync/peer.json"'
-        echo "core_url = \"http://$_ca:8090\""
+        # The core listens on 127.0.0.1: its sync API through the proxy gate (default-https.conf.in).
+        echo "core_url = \"http://$_ca:8091\""
         echo 'core_token_file = "/usr/local/etc/rustmad/sync-core.token"'
         [ -n "$_wv" ] && echo "wiki_url = \"http://$(addr_of "$_wv"):8080\""
         if [ -n "$_mv" ]; then

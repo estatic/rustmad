@@ -25,3 +25,19 @@ server {
         return 444;
     }
 }
+# The core listens on 127.0.0.1 only. The sync jail reaches the core sync API (/ops/sync/,
+# opened by its sync_ops_token only) through this gate: from the sync address only, plain
+# HTTP inside the jail network, no rate limit (a migration pulls the index in many calls).
+server {
+    listen 8091;
+    allow @SYNC_ADDR@;
+    deny all;
+    location ^~ /ops/sync/ {
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_pass http://127.0.0.1:8090;
+    }
+    location / {
+        return 404;
+    }
+}
