@@ -110,5 +110,12 @@ printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
 log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }
 if [ "$1" = destroy ]; then n=$(cat "$TMPDIR/zfs.busy" 2>/dev/null || echo 0); echo $((n + 1)) > "$TMPDIR/zfs.busy"; [ "$n" -ge 2 ] || { echo "dataset is busy" >&2; exit 1; }; fi; exit 0'
 check "destroy_busy_retried" "$( (backend_destroy rustmad-busy) >/dev/null 2>&1; echo $?) $(grep -c '^zfs destroy -r zroot/rustmad/busy' "$CALLS")" "0 3"
+# A dying jail (its TCP connections close slowly) keeps the dataset busy for minutes: the last
+# try unmounts it by force.
+log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }
+[ "$1 $2 $3" = "destroy -r -f" ] && exit 0; [ "$1" = destroy ] && { echo "dataset is busy" >&2; exit 1; }; exit 0'
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-dying) >/dev/null 2>&1
+: > "$CALLS"
+check "destroy_dying_forced" "$( (backend_destroy rustmad-dying) >/dev/null 2>&1; echo $?) $(grep -c '^zfs destroy -r -f zroot/rustmad/dying' "$CALLS")" "0 1"
 
 finish

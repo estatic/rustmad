@@ -146,11 +146,16 @@ backend_destroy() {
         */rustmad/?*)
             # No dataset (creation interrupted) — nothing to remove.
             if zfs list -H -o name "$_ds" >/dev/null 2>&1; then
-                # Just after the jail stops the dataset can be busy for a moment: try again.
+                # Just after the jail stops the dataset can be busy for a moment: try again. A
+                # dying jail (its TCP connections close slowly) keeps it busy for minutes: the
+                # last try unmounts it by force (our own dataset: backend_guard above).
                 _try=0
                 until as_root zfs destroy -r "$_ds"; do
                     _try=$((_try + 1))
-                    [ "$_try" -lt 5 ] || die 1 "jail: could not remove the dataset $_ds"
+                    if [ "$_try" -ge 3 ]; then
+                        as_root zfs destroy -r -f "$_ds" || die 1 "jail: could not remove the dataset $_ds"
+                        break
+                    fi
                     sleep "${RUSTMAD_POLL_SECS:-2}"
                 done
             fi
