@@ -8,11 +8,18 @@
 set -eu
 [ $# -eq 1 ] || { echo "usage: $0 <img.xz>" >&2; exit 2; }
 img=$1
-OVMF=${OVMF:-/usr/share/ovmf/OVMF.fd}
+OVMF=${OVMF:-/usr/share/ovmf/OVMF.fd}  # Arch: /usr/share/edk2/x64/OVMF.4m.fd
 WAIT=${SMOKE_WAIT_SECS:-2400}
 work=$(mktemp -d)
 pids=""
-cleanup() { for p in $pids; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
+# SMOKE_LOG_DIR: the serial logs of the VMs are kept there (CI uploads them on failure).
+cleanup() {
+    for p in $pids; do kill "$p" 2>/dev/null || true; done
+    if [ -n "${SMOKE_LOG_DIR:-}" ]; then
+        mkdir -p "$SMOKE_LOG_DIR" && cp "$work"/serial*.log "$SMOKE_LOG_DIR/" 2>/dev/null || true
+    fi
+    rm -rf "$work"
+}
 trap cleanup EXIT
 
 cat > "$work/answers" <<A

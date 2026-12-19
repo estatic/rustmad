@@ -21,4 +21,12 @@ pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
 command_args="-f -r -P ${pidfile} -t ${name} /bin/sh /usr/local/libexec/rustmad-llm-wait.sh /var/db/rustmad-llm/models/chat 8080"
 
+start_precmd="${name}_precmd"
+
+rustmad_llm_chat_precmd()
+{
+    # daemon(8) runs as the service user (rc.subr: ${name}_user) and writes the pidfile as it.
+    install -o "${rustmad_llm_chat_user}" -m 644 /dev/null "${pidfile}"
+}
+
 run_rc_command "$1"
