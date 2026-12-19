@@ -79,6 +79,9 @@ backend_create() {
     # The jail gets DNS by DHCP too; an offline host may have no resolv.conf.
     [ ! -f /etc/resolv.conf ] || as_root cp /etc/resolv.conf "$_p/etc/resolv.conf"
     as_root sysrc -f "$_p/etc/rc.conf" "ifconfig_epair${_u}b=SYNCDHCP" sendmail_enable=NONE >/dev/null
+    # A MAC from the name (locally administered): a re-made jail keeps its DHCP lease, so
+    # dnsmasq gives it its fixed address again (rustmad-core: 10.77.0.10).
+    _mac=$(printf '%s' "$1" | cksum | awk '{ n = $1; printf "02:72:6d:%02x:%02x:%02x", int(n / 65536) % 256, int(n / 256) % 256, n % 256 }')
     as_root mkdir -p "$RUSTMAD_JAIL_CONF_DIR"
     as_root tee "$(_conf "$1")" >/dev/null <<CONF
 $1 {
@@ -88,6 +91,7 @@ $1 {
     vnet.interface = "epair${_u}b";
     exec.prestart = "/sbin/ifconfig epair${_u} create up";
     exec.prestart += "/sbin/ifconfig $_br addm epair${_u}a";
+    exec.prestart += "/sbin/ifconfig epair${_u}b ether $_mac";
     exec.created = "/sbin/devfs -m $_p/dev rule apply path bpf* unhide";
     exec.start = "/bin/sh /etc/rc";
     exec.stop = "/bin/sh /etc/rc.shutdown";

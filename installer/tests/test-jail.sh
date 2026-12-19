@@ -64,7 +64,7 @@ check "status_absent" "$(backend_status rustmad-nope)" "absent"
 
 backend_create rustmad-kiwix
 check "base_cached" "$(grep -c '^fetch ' "$CALLS")" "2"
-check "second_epair_unit" "$(grep -c 'epair52b' "$RUSTMAD_JAIL_CONF_DIR/rustmad-kiwix.conf")" "1"
+check "second_epair_unit" "$(grep -c 'vnet.interface = "epair52b"' "$RUSTMAD_JAIL_CONF_DIR/rustmad-kiwix.conf")" "1"
 check "list" "$(backend_list | tr '\n' ' ')" "rustmad-kiwix rustmad-qdrant "
 
 backend_start rustmad-qdrant
@@ -117,5 +117,19 @@ log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac
 (RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-dying) >/dev/null 2>&1
 : > "$CALLS"
 check "destroy_dying_forced" "$( (backend_destroy rustmad-dying) >/dev/null 2>&1; echo $?) $(grep -c '^zfs destroy -r -f zroot/rustmad/dying' "$CALLS")" "0 1"
+
+# The same environment name gets the same MAC: a re-made jail keeps its DHCP lease (dnsmasq
+# gives rustmad-core 10.77.0.10 only while no other MAC holds that lease).
+log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }; exit 0'
+printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
+mac() { sed -n 's/.*ifconfig epair[0-9]*b ether \([0-9a-f:]*\)";$/\1/p' "$RUSTMAD_JAIL_CONF_DIR/$1.conf"; }
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-core) >/dev/null 2>&1
+m1=$(mac rustmad-core)
+(backend_destroy rustmad-core) >/dev/null 2>&1
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-core) >/dev/null 2>&1
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-llm) >/dev/null 2>&1
+check "mac_local_unicast" "$(printf '%s' "$m1" | grep -cE '^02:72:6d(:[0-9a-f]{2}){3}$')" "1"
+check "mac_same_name_same" "$(mac rustmad-core)" "$m1"
+check "mac_other_name_other" "$([ "$(mac rustmad-llm)" != "$m1" ] && echo yes)" "yes"
 
 finish
