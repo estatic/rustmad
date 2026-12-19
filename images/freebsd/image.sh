@@ -137,6 +137,24 @@ if [ -n "$missing" ]; then
     echo "$missing" >&2
     exit 1
 fi
+
+echo "== package triggers"
+# pkg -r defers the triggers (font, icon, MIME, GTK module caches) to the first boot, where
+# rc.d/pkg_triggers runs them before rc.d/ldconfig: libglib is not found, the caches are never
+# built (no fonts in the kiosk). Run them here, in the image root, with ld-elf hints made from
+# the rc.d/ldconfig directories (rc makes them again at boot).
+if [ -d "$MNT/var/db/pkg/triggers" ]; then
+    mount -t devfs devfs "$MNT/dev"
+    # shellcheck disable=SC2016 # runs in the image root
+    chroot "$MNT" /bin/sh -c 'ldconfig -elf /lib /usr/lib /usr/lib/compat /usr/local/lib /usr/local/lib/compat/pkg $(cat /usr/local/libdata/ldconfig/* 2>/dev/null) && /usr/local/sbin/pkg triggers' && trc=0 || trc=$?
+    umount "$MNT/dev"
+    [ "$trc" = 0 ] || { echo "image: pkg triggers failed (code $trc)" >&2; exit 1; }
+    if [ -n "$(ls "$MNT/var/db/pkg/triggers" 2>/dev/null)" ]; then
+        echo "image: deferred package triggers are left in /var/db/pkg/triggers:" >&2
+        ls "$MNT/var/db/pkg/triggers" >&2
+        exit 1
+    fi
+fi
 sizes "after the prune"
 
 echo "== overlay"
