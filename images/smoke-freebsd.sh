@@ -10,6 +10,10 @@ set -eu
 img=$1
 OVMF=${OVMF:-/usr/share/ovmf/OVMF.fd}  # Arch: /usr/share/edk2/x64/OVMF.4m.fd
 WAIT=${SMOKE_WAIT_SECS:-2400}
+# Per VM. VMs 1 and 2 run one after the other; VMs 3 and 4 run together, so a hosted runner
+# (4 vCPU, 16 GB) needs less than the default: CI sets SMOKE_MEM.
+MEM=${SMOKE_MEM:-6G}
+SMP=${SMOKE_SMP:-2}
 work=$(mktemp -d)
 pids=""
 # SMOKE_LOG_DIR: the serial logs of the VMs are kept there (CI uploads them on failure).
@@ -47,7 +51,8 @@ prepare() {
 boot() {
     fwd=""
     [ -z "${3:-}" ] || fwd=",guestfwd=tcp:$3"
-    qemu-system-x86_64 -enable-kvm -m 6G -smp 2 -bios "$OVMF" \
+    # nice: the guests must not starve the host (a CI runner loses its server when they do).
+    nice -n 10 qemu-system-x86_64 -enable-kvm -m "$MEM" -smp "$SMP" -bios "$OVMF" \
         -drive "file=$work/disk$1.raw,format=raw,if=virtio" \
         -nic "user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:$2-:443$fwd" \
         -display none -serial "file:$work/serial$1.log" &
@@ -95,20 +100,22 @@ check() {
     echo "smoke: VM $1 OK"
 }
 
+# VMs 1 and 2 one after the other: two parallel installs need twice the memory.
 prepare 1
-prepare 2
 boot 1 8443
-boot 2 8444
 wait_done 1
-wait_done 2
 check 1 8443
+stop 1
+rm -f "$work/disk1.raw"
+prepare 2
+boot 2 8444
+wait_done 2
 check 2 8444
+stop 2
+rm -f "$work/disk2.raw"
 # Each install makes its own secrets.
 [ "$(cat "$work/token1")" != "$(cat "$work/token2")" ] || { echo "smoke: both installs have the same token" >&2; exit 1; }
 [ "$(cat "$work/fp1")" != "$(cat "$work/fp2")" ] || { echo "smoke: both installs have the same TLS certificate" >&2; exit 1; }
-stop 1
-stop 2
-rm -f "$work/disk1.raw" "$work/disk2.raw"
 
 # Migration: VM 3 is the home node with sync, a ZIM and a model.
 cat > "$work/answers3" <<A

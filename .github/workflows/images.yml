@@ -110,7 +110,9 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q qemu-system-x86 ovmf mtools netcat-openbsd
-          SMOKE_LOG_DIR=images/smoke-logs sh images/smoke-freebsd.sh images/out/rustmad-*-freebsd-amd64.img.xz
+          # Memory and disk of the runner every 30 s: shows which one ran out if the runner dies.
+          (while sleep 30; do echo "res: $(free -m | awk '/^Mem/ { print "mem used " $3 " avail " $7 " MB" }'), $(free -m | awk '/^Swap/ { print "swap " $3 " MB" }'), disk $(df -h --output=avail / | tail -n 1) free"; done) &
+          SMOKE_MEM=5G SMOKE_LOG_DIR=images/smoke-logs sh images/smoke-freebsd.sh images/out/rustmad-*-freebsd-amd64.img.xz
 
       - uses: actions/upload-artifact@v4
         if: failure()
