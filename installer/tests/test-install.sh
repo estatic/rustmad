@@ -223,6 +223,12 @@ check "mesh_core_token_both_jails" "$(grep -c "mesh-core.token 6[04]0" "$TMP/jex
 check "mesh_core_section" "$(grep -c 'token_file = "/usr/local/etc/rustmad/mesh-core.token"' "$TMP/jexec.log")" "1"
 check "mesh_hosts_line" "$(grep -c 'rustmad.home' "$TMP/jexec.log" | awk '{print ($1 > 0)}')" "1"
 check "mesh_started" "$(grep -c 'service rustmad_mesh start' "$TMP/jexec.log")" "1"
+# A re-made core has an empty component registry: its components are made again too.
+echo rustmad-core >> "$RUSTMAD_STATE_DIR/pending"
+MESH_NODE_URL=http://10.0.0.5 $I --yes --backend=mock --services=core,mesh --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+check "core_remade_exit" "$?" "0"
+check "core_remade_components_too" "$(grep '^backend_destroy' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-mesh "
+check "core_remade_mesh_provisioned" "$(grep -c '^rustmad-mesh ' "$PROV")" "2"
 reset
 MESH_NODE_URL='http://x" y' $I --yes --backend=mock --services=core,mesh --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
 check "mesh_bad_node_url_exit_2" "$?" "2"

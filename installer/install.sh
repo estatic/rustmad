@@ -468,6 +468,14 @@ do_install() {
         # Our own half-made environment (the last run stopped in its setup): make it again.
         if [ -n "$_ex" ] && [ "$_ex" = "$(svc_env "$_s")" ] && backend_is_pending "$_ex"; then
             log "service $_s: $_ex is half-made (the last install stopped): it is made again"
+            # The components are registered in the core (its registry goes with it): they
+            # are made again after it (they come later in the order).
+            if [ "$_s" = core ]; then
+                for _d in fetch maps mesh sync assistant; do
+                    _de=$(svc_env "$_d")
+                    [ "$(backend_status "$_de")" = absent ] || backend_pending "$_de"
+                done
+            fi
             case $_s in kiwix | core | fetch | maps | llm | sync) unshare_library "$_ex" ;; esac
             backend_destroy "$_ex"
             _ex=""
