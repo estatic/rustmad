@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -30,7 +30,7 @@ jobs:
           sudo apt-get install -y -q clang lld llvm cmake pkg-config
           rustup target add x86_64-unknown-freebsd
 
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -46,7 +46,7 @@ jobs:
           mkdir -p images/out
           (cd images/prebuilt && tar -cJf "../out/rustmad-$ver-freebsd-amd64-bin.tar.xz" *)
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: freebsd-amd64-bin
           path: images/out/*-freebsd-amd64-bin.tar.xz
@@ -58,11 +58,11 @@ jobs:
     timeout-minutes: 360
     steps:
       # No token in .git/config: the workspace is copied into the build VM.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: freebsd-amd64-bin
           path: images/out
@@ -99,7 +99,7 @@ jobs:
             rm -rf images/out/dist images/prebuilt images/cache
 
       # The image before the smoke test: a failed test still leaves it to debug locally (QEMU/KVM).
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: freebsd-amd64-image
           path: images/out/*.img.xz
@@ -128,14 +128,14 @@ jobs:
           (while sleep 30; do echo "res: $(free -m | awk '/^Mem/ { print "mem used " $3 " avail " $7 " MB" }'), $(free -m | awk '/^Swap/ { print "swap " $3 " MB" }'), disk $(df -h --output=avail / | tail -n 1) free"; done) &
           SMOKE_MEM=5G SMOKE_LOG_DIR=images/smoke-logs sh images/smoke-freebsd.sh images/out/rustmad-*-freebsd-amd64.img.xz
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: freebsd-amd64-smoke-logs
           path: images/smoke-logs/
           retention-days: 7
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: freebsd-amd64
           path: images/out/
@@ -152,7 +152,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: freebsd-amd64
           path: out
