@@ -39,6 +39,16 @@ fi
 
 say() { echo "$1"; echo "$1" >> "$console" 2>/dev/null; }
 
+# Every machine of the image is named freebsd, and pairing refuses two nodes with one name:
+# a name of its own (rustmad-<6 hex>), kept in rc.conf. A name the owner gave stays.
+case $(hostname -s 2>/dev/null) in
+    "" | freebsd)
+        _hn=rustmad-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+        hostname "$_hn" && sysrc hostname="$_hn" >/dev/null
+        say "rustmad: the host name is $_hn"
+        ;;
+esac
+
 # The home node (node sync): before the installer, once.
 SYNC_PEER_FILE=""
 if [ -f "$sync_ui" ]; then
