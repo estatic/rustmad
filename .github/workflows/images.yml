@@ -93,6 +93,13 @@ jobs:
             RUSTMAD_FREEBSD_BOOTONLY=images/cache/bootonly.iso sh images/freebsd/iso.sh images/out/rustmad-*-freebsd-amd64.img.xz images/out
             rm -rf images/out/dist images/prebuilt images/cache
 
+      # The image before the smoke test: a failed test still leaves it to debug locally (QEMU/KVM).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freebsd-amd64-image
+          path: images/out/*.img.xz
+          retention-days: 3
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -103,7 +110,14 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q qemu-system-x86 ovmf mtools
-          sh images/smoke-freebsd.sh images/out/rustmad-*-freebsd-amd64.img.xz
+          SMOKE_LOG_DIR=images/smoke-logs sh images/smoke-freebsd.sh images/out/rustmad-*-freebsd-amd64.img.xz
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: freebsd-amd64-smoke-logs
+          path: images/smoke-logs/
+          retention-days: 7
 
       - uses: actions/upload-artifact@v4
         with:

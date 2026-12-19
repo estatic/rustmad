@@ -21,4 +21,12 @@ pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
 command_args="-f -r -P ${pidfile} -t ${name} /usr/bin/env HOME=/home/zeroclaw SSL_CERT_FILE=/usr/local/etc/rustmad/home.crt /usr/local/bin/zeroclaw daemon --host 0.0.0.0"
 
+start_precmd="${name}_precmd"
+
+zeroclaw_precmd()
+{
+    # daemon(8) runs as the service user (rc.subr: ${name}_user) and writes the pidfile as it.
+    install -o "${zeroclaw_user}" -m 644 /dev/null "${pidfile}"
+}
+
 run_rc_command "$1"
