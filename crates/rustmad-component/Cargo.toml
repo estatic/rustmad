@@ -19,13 +19,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 axum = "0.8"
-rumqttc = "0.25"
+rumqttc = { version = "0.25", default-features = false }  # plain MQTT inside the jail network: no TLS stack (RustSec: rustls 0.22)
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
-rumqttd = "0.20"
+rumqttd = { version = "0.20", default-features = false }  # test broker: plain TCP only (RustSec: rustls 0.22, ws_stream_tungstenite)
 toml = "0.8"
 
 [[example]]

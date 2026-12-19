@@ -24,6 +24,6 @@ toml = "0.8"
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tower-http = { version = "0.6", features = ["fs"] }
-rumqttc = "0.25"
-rumqttd = "0.20"
+rumqttc = { version = "0.25", default-features = false }  # plain MQTT inside the jail network: no TLS stack (RustSec: rustls 0.22)
+rumqttd = { version = "0.20", default-features = false }  # test broker: plain TCP only (RustSec: rustls 0.22, ws_stream_tungstenite)
 futures-util = "0.3"
