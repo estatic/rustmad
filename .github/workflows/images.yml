@@ -5,8 +5,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# Read only everywhere: the build runs third-party code (build scripts, the FreeBSD VM action).
+# Only the release job, which runs no build code, can write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # The FreeBSD binaries, cross-built on Linux (clang, lld, a sysroot from base.txz): no
@@ -18,7 +20,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -28,7 +30,7 @@ jobs:
           sudo apt-get install -y -q clang lld llvm cmake pkg-config
           rustup target add x86_64-unknown-freebsd
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -44,7 +46,7 @@ jobs:
           mkdir -p images/out
           (cd images/prebuilt && tar -cJf "../out/rustmad-$ver-freebsd-amd64-bin.tar.xz" *)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: freebsd-amd64-bin
           path: images/out/*-freebsd-amd64-bin.tar.xz
@@ -55,9 +57,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v4
+      # No token in .git/config: the workspace is copied into the build VM.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: freebsd-amd64-bin
           path: images/out
@@ -75,7 +80,7 @@ jobs:
             https://download.freebsd.org/releases/ISO-IMAGES/15.2/FreeBSD-15.2-RELEASE-amd64-bootonly.iso
 
       - name: Build the distribution, the image and the iso (FreeBSD VM)
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           release: "15.2"
           mem: 8192
@@ -94,7 +99,7 @@ jobs:
             rm -rf images/out/dist images/prebuilt images/cache
 
       # The image before the smoke test: a failed test still leaves it to debug locally (QEMU/KVM).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: freebsd-amd64-image
           path: images/out/*.img.xz
@@ -123,24 +128,47 @@ jobs:
           (while sleep 30; do echo "res: $(free -m | awk '/^Mem/ { print "mem used " $3 " avail " $7 " MB" }'), $(free -m | awk '/^Swap/ { print "swap " $3 " MB" }'), disk $(df -h --output=avail / | tail -n 1) free"; done) &
           SMOKE_MEM=5G SMOKE_LOG_DIR=images/smoke-logs sh images/smoke-freebsd.sh images/out/rustmad-*-freebsd-amd64.img.xz
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: freebsd-amd64-smoke-logs
           path: images/smoke-logs/
           retention-days: 7
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: freebsd-amd64
           path: images/out/
           retention-days: 7
 
+  # Release: a tag push only. Checksums and a signed build provenance (Sigstore) for every file:
+  # gh attestation verify <file> --repo estatic/rustmad
+  release:
+    needs: freebsd-amd64
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: freebsd-amd64
+          path: out
+
+      - name: Checksums
+        run: cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "rustmad $GITHUB_REF_NAME"
-          gh release upload "$GITHUB_REF_NAME" images/out/* --clobber
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber
