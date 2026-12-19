@@ -1,0 +1,13 @@
+# cargo-deny (CI job "audit": cargo deny check advisories).
+# Each ignored advisory has no fixed version; the reason says why it does not reach rustmad.
+# Review these by 2027-06-01: drop an entry when its crate is replaced or fixed.
+[advisories]
+ignore = [
+    # zim 0.5 (ZIM reader, rustmad-core) maps files with memmap: unmaintained, no known flaw.
+    { id = "RUSTSEC-2020-0077", reason = "memmap via zim 0.5: unmaintained only; review 2027-06-01" },
+    # zim 0.5 -> stopwatch -> num 0.1 pulls rustc-serialize; nothing parses JSON through it.
+    { id = "RUSTSEC-2022-0004", reason = "rustc-serialize via zim 0.5: no JSON is parsed with it; review 2027-06-01" },
+    { id = "RUSTSEC-2025-0025", reason = "rustc-serialize via zim 0.5: unmaintained only; review 2027-06-01" },
+    # pdf-extract -> lopdf reads fonts of PDFs with ttf-parser: unmaintained, no known flaw.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser via pdf-extract: unmaintained only; review 2027-06-01" },
+]
