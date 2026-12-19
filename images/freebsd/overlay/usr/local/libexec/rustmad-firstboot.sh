@@ -19,6 +19,11 @@ sync_ui=${RUSTMAD_SYNC_UI:-/usr/local/share/rustmad/dist/src/installer/lib/sync_
 
 [ -f "$marker" ] && exit 0
 
+# rc(8) gives PATH=/sbin:/bin:/usr/sbin:/usr/bin; the installer, jexec and the pkg scripts in
+# the jails need the packages too (mosquitto_passwd, indexinfo).
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH=$PATH:/usr/local/sbin:/usr/local/bin ;; esac
+export PATH
+
 # The image env: RUSTMAD_* settings only, no secrets.
 if [ -f "$envf" ]; then
     while IFS= read -r _l || [ -n "$_l" ]; do

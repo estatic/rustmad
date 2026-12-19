@@ -11,4 +11,13 @@ for f in "$REPO"/deploy/*/freebsd/rc.d/*; do
     n=$(basename "$f")
     check "rcd_pidfile_owned_$n" "$(grep -c 'install -o "\${[a-z_]*_user}" -m 644 /dev/null "\${pidfile}"' "$f") $(grep -c '^start_precmd=' "$f")" "1 1"
 done
+# Every owner (install -o <user>) of a template is made by that template: a package may
+# create no user (mosquitto 2.1 runs as nobody).
+for f in "$REPO"/deploy/*/freebsd/provision.sh; do
+    t=$(basename "$(dirname "$(dirname "$f")")")
+    for u in $(grep -oE -- '-o [a-z_]+' "$f" | awk '{ print $2 }' | sort -u); do
+        [ "$u" = root ] && continue
+        check "provision_user_made_${t}_$u" "$(grep -cE "user_add(_uid)? .*\b$u\b" "$f" | awk '{ print ($1 > 0) }')" 1
+    done
+done
 finish

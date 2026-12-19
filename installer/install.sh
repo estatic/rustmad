@@ -465,6 +465,13 @@ do_install() {
         _ex=$(find_existing "$_s") || exit 1
         # --no-reuse: only our own environment rustmad-<svc> counts as existing.
         [ "$opt_reuse" = 0 ] && [ "$_ex" != "$(svc_env "$_s")" ] && _ex=""
+        # Our own half-made environment (the last run stopped in its setup): make it again.
+        if [ -n "$_ex" ] && [ "$_ex" = "$(svc_env "$_s")" ] && backend_is_pending "$_ex"; then
+            log "service $_s: $_ex is half-made (the last install stopped): it is made again"
+            case $_s in kiwix | core | fetch | maps | llm | sync) unshare_library "$_ex" ;; esac
+            backend_destroy "$_ex"
+            _ex=""
+        fi
         if [ -n "$_ex" ] && ui_yesno "The service $_s already exists ($_ex). Reuse it?" yes; then
             ENV_NAME=$_ex
             _new=0
@@ -474,6 +481,7 @@ do_install() {
             # The core build and the LLM model do not fit into the Sylve 2 GiB limit — no limits.
             case $_s in core | llm) SYLVE_LIMITS=false ;; *) SYLVE_LIMITS=true ;; esac
             export SYLVE_LIMITS
+            backend_pending "$ENV_NAME"
             backend_create "$ENV_NAME"
             backend_start "$ENV_NAME"
             _new=1
@@ -503,6 +511,7 @@ do_install() {
             mesh) [ "$_new" = 1 ] && install_mesh ;;
             sync) [ "$_new" = 1 ] && install_sync ;;
         esac
+        [ "$_new" = 1 ] && backend_ready "$ENV_NAME"
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
     done

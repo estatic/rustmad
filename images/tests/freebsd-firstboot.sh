@@ -11,6 +11,7 @@ cat > "$T/install.sh" <<F
 #!/bin/sh
 echo "install \$* IMAGE=\${RUSTMAD_IMAGE:-} BACKEND=\${RUSTMAD_BACKEND:-}" >> "$T/calls"
 echo "installer step: jails"
+echo "\$PATH" > "$T/path"
 n=\$(cat "$T/fail-left" 2>/dev/null || echo 0)
 if [ "\$n" -gt 0 ]; then echo \$((n - 1)) > "$T/fail-left"; echo "boom: jail failed"; exit 1; fi
 exit 0
@@ -37,6 +38,11 @@ check "firstboot_done_line" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "
 # so a stuck install shows where it stands.
 check "firstboot_answers_output_console" "$(grep -c '^installer step: jails$' "$T/console") $(grep -c '^installer step: jails$' "$T/fb.log")" "1 1"
 check "firstboot_answers_start_console" "$(grep -c '^rustmad: installing with the answers file' "$T/console")" "1"
+# rc(8) starts it with PATH=/sbin:/bin:/usr/sbin:/usr/bin: the installer and jexec need the
+# packages in /usr/local (mosquitto_passwd, indexinfo of the pkg scripts).
+reset; echo 'LANG=en' > "$T/answers"
+PATH=/sbin:/bin:/usr/sbin:/usr/bin run < /dev/null > "$T/out" 2>&1
+check "firstboot_path_has_local" "$(tr ':' '\n' < "$T/path" | grep -cx '/usr/local/s\{0,1\}bin')" "2"
 
 reset
 run < /dev/null > "$T/out" 2>&1
