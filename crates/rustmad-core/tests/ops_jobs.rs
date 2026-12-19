@@ -12,7 +12,10 @@ const OPS: &str = "ops-secret";
 const AGENT: &str = "agent-secret";
 
 async fn serve() -> String {
-    let dir = std::env::temp_dir().join(format!("rustmad-opsjobs-{}", std::process::id()));
+    // One directory per call: the tests of this file run in parallel in one process.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rustmad-opsjobs-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let now = rustmad_core::jobs::unix_now();

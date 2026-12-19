@@ -154,7 +154,10 @@ async fn http_error_fails() {
 }
 
 fn cred(host: &str, schemes: &[&str]) -> Credential {
-    let d = std::env::temp_dir().join(format!("rustmad-fetch-pw-{}", std::process::id()));
+    // One path per call: the tests of this file run in parallel in one process.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("rustmad-fetch-pw-{}-{n}", std::process::id()));
     std::fs::write(&d, "pw").unwrap();
     Credential {
         host: host.into(),
