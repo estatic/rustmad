@@ -20,4 +20,7 @@ for f in "$REPO"/deploy/*/freebsd/provision.sh; do
         check "provision_user_made_${t}_$u" "$(grep -cE "user_add(_uid)? .*\b$u\b" "$f" | awk '{ print ($1 > 0) }')" 1
     done
 done
+# The package rc script reads the broker pid from /var/run/mosquitto.pid; mosquitto writes it
+# only with pid_file (without it: "not running", reload fails).
+check "mqtt_conf_pid_file" "$(grep -cx 'pid_file /var/run/mosquitto.pid' "$REPO/deploy/mqtt/freebsd/mosquitto.conf")" 1
 finish
