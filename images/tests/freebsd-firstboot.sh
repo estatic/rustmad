@@ -39,6 +39,13 @@ check "firstboot_done_line" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "
 # Unattended: the installer output goes to the log and to the console (the serial line in CI),
 # so a stuck install shows where it stands.
 check "firstboot_answers_output_console" "$(grep -c '^installer step: jails$' "$T/console") $(grep -c '^installer step: jails$' "$T/fb.log")" "1 1"
+# A slow machine (CI runner): the copier starts after the installer wrote and ended.
+# No line of the installer may be lost, at the start or at the end.
+mkdir -p "$T/slow"; rt=$(command -v tail)
+printf '#!/bin/sh\nsleep 1\nexec %s "$@"\n' "$rt" > "$T/slow/tail"; chmod +x "$T/slow/tail"
+reset; echo 'LANG=en' > "$T/answers"
+PATH="$T/slow:$PATH" run < /dev/null > "$T/out" 2>&1
+check "firstboot_slow_output_console" "$(grep -c '^installer step: jails$' "$T/console")" "1"
 check "firstboot_answers_start_console" "$(grep -c '^rustmad: installing with the answers file' "$T/console")" "1"
 # A process left with the installer stdout does not stop the first boot.
 reset; echo 'LANG=en' > "$T/answers"; : > "$T/hold-stdout"

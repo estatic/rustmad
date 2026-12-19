@@ -38,6 +38,13 @@ if [ -f "$envf" ]; then
 fi
 
 say() { echo "$1"; echo "$1" >> "$console" 2>/dev/null; }
+# copy_new — the bytes of $log after $off to $console; $off moves to the end of what was copied.
+copy_new() {
+    _n=$(wc -c < "$log")
+    [ "$_n" -gt "$off" ] || return 0
+    tail -c +$((off + 1)) "$log" | head -c $((_n - off)) >> "$console" 2>/dev/null
+    off=$_n
+}
 
 # Every machine of the image is named freebsd, and pairing refuses two nodes with one name:
 # a name of its own (rustmad-<6 hex>), kept in rc.conf. A name the owner gave stays.
@@ -76,14 +83,20 @@ while :; do
         say "rustmad: installing with the answers file $answers (log: $log)"
         # The output goes to the log and to the console (the serial line in CI): a stuck
         # install shows where it stands. No pipe: a service the installer starts may keep
-        # its stdout, and a pipe reader would wait for it for ever. tail copies the log.
+        # its stdout, and a pipe reader would wait for it for ever. The new bytes of the log
+        # go to the console each second and once more after the installer ends: no line is
+        # lost on a slow machine (tail -f could start after the first lines).
         : >> "$log"
-        tail -n 0 -f "$log" >> "$console" 2>/dev/null &
-        tp=$!
-        sh "$installer" --answers="$answers" "$@" >> "$log" 2>&1 < /dev/null
+        off=$(wc -c < "$log")
+        sh "$installer" --answers="$answers" "$@" >> "$log" 2>&1 < /dev/null &
+        ip=$!
+        while kill -0 "$ip" 2>/dev/null; do
+            copy_new
+            sleep 1
+        done
+        wait "$ip"
         rc=$?
-        sleep 1
-        kill "$tp" 2>/dev/null
+        copy_new
     else
         sh "$installer" "$@"
         rc=$?
