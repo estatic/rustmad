@@ -27,7 +27,7 @@ percent-encoding = "2"
 fs4 = "0.13"
 axum = "0.8"
 rust-stemmers = "1.2"
-toml_edit = "0.22"
+toml_edit = "0.25"
 futures-util = { version = "0.3", default-features = false }
 pdf-extract = "0.12.1"
 rustmad-component = { path = "../rustmad-component" }
