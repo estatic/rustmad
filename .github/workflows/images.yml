@@ -109,7 +109,7 @@ jobs:
       - name: Smoke test (two installs and a migration, no outside network)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-x86 ovmf mtools
+          sudo apt-get install -y -q qemu-system-x86 ovmf mtools netcat-openbsd
           SMOKE_LOG_DIR=images/smoke-logs sh images/smoke-freebsd.sh images/out/rustmad-*-freebsd-amd64.img.xz
 
       - uses: actions/upload-artifact@v4

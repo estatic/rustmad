@@ -47,7 +47,8 @@ T=$TMP/sync-seen.toml
 check "sync_config_mode" "$(cat "$TMP/sync-mode")" "600"
 check "sync_node_name" "$(grep -c '^node_name = "laptop"$' "$T")" "1"
 check "sync_token_file" "$(grep -c '^token_file = "/usr/local/etc/rustmad/sync.token"$' "$T")" "1"
-check "sync_core_url" "$(grep -c '^core_url = "http://[0-9.]*:8090"$' "$T")" "1"
+# The core listens on 127.0.0.1 only: sync reaches /ops/sync/ through the proxy gate (8091).
+check "sync_core_url" "$(grep -c '^core_url = "http://[0-9.]*:8091"$' "$T")" "1"
 check "sync_core_token_file" "$(grep -c '^core_token_file = "/usr/local/etc/rustmad/sync-core.token"$' "$T")" "1"
 check "sync_library_kind" "$(grep -c '^dir = "/var/db/rustmad-sync/kinds/library"$' "$T")" "2"
 check "sync_no_secret_in_config" "$(grep -Ec '[0-9a-f]{64}' "$T")" "0"
@@ -62,6 +63,10 @@ check "proxy_sync_locations" "$(grep -c 'location ^~ /sync/\|location = /.well-k
 check "proxy_sync_address" "$(grep -c 'proxy_pass http://[0-9.]*:8098;' "$TMP/default-https.seen")" "2"
 check "proxy_sync_own_rate" "$(grep -c '^limit_req_zone \$binary_remote_addr zone=sync:1m rate=200r/s;\|limit_req zone=sync burst=400 nodelay;' "$TMP/default-https.seen")" "2"
 check "proxy_rest_closed" "$(grep -c 'return 444;' "$TMP/default-https.seen")" "1"
+sa=$(grep '^backend_addr rustmad-sync' "$RUSTMAD_MOCK_LOG" >/dev/null && cat "$RUSTMAD_MOCK_DIR/addr/rustmad-sync")
+check "proxy_core_gate_listen" "$(grep -c '^    listen 8091;$' "$TMP/default-https.seen")" "1"
+check "proxy_core_gate_only_sync" "$(grep -c "allow $sa;" "$TMP/default-https.seen") $(grep -c 'deny all;' "$TMP/default-https.seen")" "1 1"
+check "proxy_core_gate_ops_sync" "$(grep -c 'location ^~ /ops/sync/ {' "$TMP/default-https.seen") $(grep -c 'proxy_pass http://127.0.0.1:8090;' "$TMP/default-https.seen")" "1 1"
 check "proxy_reloaded" "$(grep -c 'nginx -t' "$TMP/jexec.log")" "1"
 check "sync_registered" "$(grep -c 'component sync' "$TMP/out")" "1"
 check "sync_started" "$(grep -c 'service rustmad_sync start' "$TMP/jexec.log")" "1"

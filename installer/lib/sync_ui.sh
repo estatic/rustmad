@@ -100,8 +100,9 @@ EOF
 # _sync_pair <target> <code> — writes the peer file; prints nothing; the pair exit code.
 _sync_pair() {
     mkdir -p "$SYNC_STATE" && chmod 700 "$SYNC_STATE"
+    # The reason of a failure (no answer, wrong code) stays in pair.err for the message.
     (umask 077 && "$SYNC_BIN" pair "$1" "$2" --out "$SYNC_STATE/peer.json" \
-        --name "$(hostname -s 2>/dev/null || hostname)" --self-url "$(_sync_self_url)" >/dev/null 2>&1)
+        --name "$(hostname -s 2>/dev/null || hostname)" --self-url "$(_sync_self_url)" >/dev/null 2> "$SYNC_STATE/pair.err")
 }
 
 # _sync_pair_dialog — code 1: given up.
@@ -224,7 +225,8 @@ sync_answers() {
         return 0
     fi
     if ! _sync_pair "$_peer" "$_code"; then
-        echo "rustmad: pairing with $_peer failed: install without the home node"
+        _why=$(tail -n 1 "$SYNC_STATE/pair.err" 2>/dev/null)
+        echo "rustmad: pairing with $_peer failed: ${_why:-no reason}; install without the home node"
         return 0
     fi
     SYNC_PEER_FILE=$SYNC_STATE/peer.json
@@ -246,7 +248,9 @@ sync_migrate() {
     _rc=$(cat "$_rcf" 2>/dev/null || echo 1)
     rm -f "$_rcf"
     if [ "$_rc" != 0 ]; then
-        _why=$(grep -v '^ *[{}"]' "$SYNC_STATE/migrate.log" 2>/dev/null | tail -n 1)
+        # The "error" of the run report; else the last line that is not JSON.
+        _why=$(sed -n 's/^ *"error": "\(.*\)",\{0,1\}$/\1/p' "$SYNC_STATE/migrate.log" 2>/dev/null | tail -n 1)
+        [ -n "$_why" ] || _why=$(grep -v '^ *[][{}"]' "$SYNC_STATE/migrate.log" 2>/dev/null | tail -n 1)
         echo "rustmad: Migration stopped: ${_why:-code $_rc}; it resumes from Settings → Sync"
     fi
     return 0

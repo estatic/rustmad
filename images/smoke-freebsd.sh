@@ -4,7 +4,7 @@
 # migration: VM 3 (the home node, with sync, a small ZIM and a tiny model) and VM 4 (a new
 # node that pairs with VM 3 at first boot and takes both). VM 4 reaches VM 3 only through
 # a guestfwd to VM 3's forwarded port (restrict=on stays).
-# Needs: qemu-system-x86_64 (KVM), OVMF, mtools, curl, openssl, sfdisk, xz. Prints SMOKE OK.
+# Needs: qemu-system-x86_64 (KVM), OVMF, mtools, curl, openssl, sfdisk, xz, nc. Prints SMOKE OK.
 set -eu
 [ $# -eq 1 ] || { echo "usage: $0 <img.xz>" >&2; exit 2; }
 img=$1
@@ -42,7 +42,8 @@ prepare() {
     [ -z "${3:-}" ] || mcopy -s -o -i "$d@@$((start * 512))" "$3" ::/rustmad-smoke
 }
 
-# boot <n> <https port> [guestfwd] — guestfwd: a guest address:port to a host port.
+# boot <n> <https port> [guestfwd] — guestfwd: <guest address:port>-cmd:<program>; QEMU starts
+# the program for each connection (a chardev target would carry one connection only).
 boot() {
     fwd=""
     [ -z "${3:-}" ] || fwd=",guestfwd=tcp:$3"
@@ -138,7 +139,7 @@ SYNC_PEER=10.0.2.100
 SYNC_CODE=$code
 A
 prepare 4 "$work/answers4"
-boot 4 8446 "10.0.2.100:443-tcp:127.0.0.1:8445"
+boot 4 8446 "10.0.2.100:443-cmd:nc 127.0.0.1 8445"
 wait_done 4
 check 4 8446
 grep -q 'Migration stopped' "$work/serial4.log" && { echo "smoke: VM 4: the migration stopped" >&2; tail -n 40 "$work/serial4.log" >&2; exit 1; }

@@ -27,13 +27,17 @@ files() { case $1 in
 esac; }
 case $1 in
     install) for p in llvm19 gcc14; do for f in $(files $p); do mkdir -p "$r$(dirname "$f")"; echo x > "$r$f"; done; done
-        for d in usr/lib/debug usr/tests usr/lib32 usr/share/doc usr/lib; do mkdir -p "$r/$d"; echo x > "$r/$d/f"; done ;;
+        for d in usr/lib/debug usr/tests usr/lib32 usr/share/doc usr/lib; do mkdir -p "$r/$d"; echo x > "$r/$d/f"; done
+        # pkg -r defers the triggers (font, icon, MIME caches) to the first boot.
+        mkdir -p "$r/var/db/pkg/triggers"; echo x > "$r/var/db/pkg/triggers/fontconfig" ;;
     query) files "$3" ;;
 esac
 PKG
 chmod +x "$T/pkgfiles"
 # chroot <root> ldd ...: a missing library when the test asks for one.
-fake chroot 'echo "chroot $1 $2" >> '"$L"'; printf "%s\n" "$4" > '"$T"'/chroot-script; [ -f '"$T"'/ldd-silent ] && exit 0; printf "/usr/local/bin/cage:\n\tlibc.so.7 => /lib/libc.so.7\n"; [ -f '"$T"'/ldd-missing ] && printf "\tlibgone.so.1 => not found\n"; if [ -f '"$T"'/ldd-sibling ]; then mkdir -p "$1/usr/local/lib/firefox"; : > "$1/usr/local/lib/firefox/libgkcodecs.so"; printf "/usr/local/lib/firefox/libxul.so:\n\tlibgkcodecs.so => not found (0)\n"; fi; exit 0'
+fake mount 'echo "mount $*" >> '"$L"
+fake umount 'echo "umount $*" >> '"$L"
+fake chroot 'echo "chroot $1 $2" >> '"$L"'; case "$4" in *"pkg triggers"*) printf "%s\n" "$4" > '"$T"'/triggers-script; [ -f '"$T"'/triggers-stuck ] || rm -f "$1"/var/db/pkg/triggers/*; exit 0 ;; esac; printf "%s\n" "$4" > '"$T"'/chroot-script; [ -f '"$T"'/ldd-silent ] && exit 0; printf "/usr/local/bin/cage:\n\tlibc.so.7 => /lib/libc.so.7\n"; [ -f '"$T"'/ldd-missing ] && printf "\tlibgone.so.1 => not found\n"; if [ -f '"$T"'/ldd-sibling ]; then mkdir -p "$1/usr/local/lib/firefox"; : > "$1/usr/local/lib/firefox/libgkcodecs.so"; printf "/usr/local/lib/firefox/libxul.so:\n\tlibgkcodecs.so => not found (0)\n"; fi; exit 0'
 fake xz 'echo "xz $*" >> '"$L"'; case " $* " in *" -d "*) echo raw ;; *) echo xz ;; esac'
 fake qemu-img 'echo "qemu-img $*" >> '"$L"'; eval "o=\${$#}"; echo qcow > "$o"'
 fake fetch 'echo "fetch $*" >> '"$L"'; exit 1'
@@ -90,6 +94,12 @@ cs=$(cat "$T/chroot-script")
 check "ldd_own_hints" "$(echo "$cs" | grep -c 'ldconfig -elf -f "$h" /lib /usr/lib /usr/lib/compat /usr/local/lib /usr/local/lib/compat/pkg .*/usr/local/libdata/ldconfig/')" "1"
 check "ldd_uses_hints" "$(echo "$cs" | grep -c 'LD_ELF_HINTS_PATH="$h" xargs -0 ldd')" "1"
 check "ldd_hints_removed" "$(echo "$cs" | grep -c 'rm -f "$h"')" "1"
+# The deferred triggers run in the image root (own ld-elf hints, devfs), after the prune.
+ts=$(cat "$T/triggers-script" 2>/dev/null)
+check "triggers_run" "$(ls "$T/mnt/var/db/pkg/triggers" 2>/dev/null | wc -l | tr -d ' ')" "0"
+check "triggers_own_hints" "$(echo "$ts" | grep -c 'ldconfig -elf /lib /usr/lib /usr/lib/compat /usr/local/lib /usr/local/lib/compat/pkg .*/usr/local/libdata/ldconfig/.* && /usr/local/sbin/pkg triggers')" "1"
+check "triggers_devfs" "$(grep -c "^mount -t devfs devfs $T/mnt/dev\$" "$L") $(grep -c "^umount $T/mnt/dev\$" "$L")" "1 1"
+check "triggers_order" "$(awk '/^== prune/ { p = NR } /^== package triggers/ { t = NR } /^== overlay/ { o = NR } END { print (p && t && o && p < t && t < o) ? "yes" : "no" }' "$L")" "yes"
 check "sizes_reported" "$(grep -c '^== sizes' "$L")" "2"
 check "jail_repo_shipped" "$([ -d "$T/mnt/usr/local/share/rustmad/dist/pkg" ] && echo yes || echo no)" "yes"
 check "secret_check_before_export" "$(awk '/^== check secrets/ { c = NR } /^zpool export rustmadimg/ { e = NR } END { print (c && e && c < e) ? "yes" : "no" }' "$L")" "yes"
@@ -153,4 +163,10 @@ rm -f "$T/update-extra"
 run RUSTMAD_IMAGE_MAX_BYTES=2
 check "too_big_exit" "$?" "1"
 check "too_big_said" "$(grep -c 'over the release limit' "$L")" "2"
+
+# A trigger left after pkg triggers: the image would build no cache at boot either: stop.
+: > "$T/triggers-stuck"
+run
+check "triggers_stuck_fails" "$? $(grep -c 'deferred package triggers are left' "$L")" "1 1"
+rm -f "$T/triggers-stuck"
 exit "$fail"

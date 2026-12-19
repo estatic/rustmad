@@ -19,6 +19,11 @@ sync_ui=${RUSTMAD_SYNC_UI:-/usr/local/share/rustmad/dist/src/installer/lib/sync_
 
 [ -f "$marker" ] && exit 0
 
+# rc(8) gives PATH=/sbin:/bin:/usr/sbin:/usr/bin; the installer, jexec and the pkg scripts in
+# the jails need the packages too (mosquitto_passwd, indexinfo).
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH=$PATH:/usr/local/sbin:/usr/local/bin ;; esac
+export PATH
+
 # The image env: RUSTMAD_* settings only, no secrets.
 if [ -f "$envf" ]; then
     while IFS= read -r _l || [ -n "$_l" ]; do
@@ -34,6 +39,16 @@ fi
 
 say() { echo "$1"; echo "$1" >> "$console" 2>/dev/null; }
 
+# Every machine of the image is named freebsd, and pairing refuses two nodes with one name:
+# a name of its own (rustmad-<6 hex>), kept in rc.conf. A name the owner gave stays.
+case $(hostname -s 2>/dev/null) in
+    "" | freebsd)
+        _hn=rustmad-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+        hostname "$_hn" && sysrc hostname="$_hn" >/dev/null
+        say "rustmad: the host name is $_hn"
+        ;;
+esac
+
 # The home node (node sync): before the installer, once.
 SYNC_PEER_FILE=""
 if [ -f "$sync_ui" ]; then
@@ -44,7 +59,11 @@ if [ -f "$sync_ui" ]; then
     # shellcheck source=/dev/null
     . "$sync_ui"
     if [ -f "$answers" ]; then
-        sync_answers "$answers"
+        # Unattended: the messages go to the console too (the serial line in CI).
+        _so=$(mktemp)
+        sync_answers "$answers" > "$_so" 2>&1
+        while IFS= read -r _l; do say "$_l"; done < "$_so"
+        rm -f "$_so"
     else
         sync_screens
     fi
@@ -56,11 +75,15 @@ while :; do
     if [ -f "$answers" ]; then
         say "rustmad: installing with the answers file $answers (log: $log)"
         # The output goes to the log and to the console (the serial line in CI): a stuck
-        # install shows where it stands. tee hides the installer's code: a file keeps it.
-        rcf=$(mktemp)
-        { sh "$installer" --answers="$answers" "$@" 2>&1; echo $? > "$rcf"; } | tee -a "$log" >> "$console" 2>/dev/null
-        rc=$(cat "$rcf"); rm -f "$rcf"
-        [ -n "$rc" ] || rc=1
+        # install shows where it stands. No pipe: a service the installer starts may keep
+        # its stdout, and a pipe reader would wait for it for ever. tail copies the log.
+        : >> "$log"
+        tail -n 0 -f "$log" >> "$console" 2>/dev/null &
+        tp=$!
+        sh "$installer" --answers="$answers" "$@" >> "$log" 2>&1 < /dev/null
+        rc=$?
+        sleep 1
+        kill "$tp" 2>/dev/null
     else
         sh "$installer" "$@"
         rc=$?
@@ -85,7 +108,13 @@ while :; do
                 jexec rustmad-llm sh -c 'mkdir -p "${1%/*}" && cat > "$1"' _ "/var/db/rustmad-llm/models/chat/$(basename "$f")" < "$f"
             done
         fi
-        [ -z "$SYNC_PEER_FILE" ] || sync_migrate
+        if [ -n "$SYNC_PEER_FILE" ]; then
+            # The run output goes to the console (sync_migrate); its last word through say.
+            _so=$(mktemp)
+            sync_migrate > "$_so" 2>&1
+            while IFS= read -r _l; do say "$_l"; done < "$_so"
+            rm -f "$_so"
+        fi
         say RUSTMAD-INSTALL-DONE
         # CI smoke test only (SMOKE=1 in the answers file): the ops token on the console.
         if [ "$smoke" = 1 ]; then

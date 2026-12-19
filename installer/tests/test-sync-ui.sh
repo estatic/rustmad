@@ -37,11 +37,11 @@ case $1 in
     discover) [ -s '"$T"'/found ] || exit 3; cat '"$T"'/found ;;
     check) rc=$(cat '"$T"'/check-rc 2>/dev/null || echo 0); [ "$rc" = 0 ] && echo "{\"url\":\"https://$2\",\"name\":\"home\"}"; exit "$rc" ;;
     pair) rc=0; if [ -s '"$T"'/pair-rc ]; then rc=$(head -n 1 '"$T"'/pair-rc); sed -i 1d '"$T"'/pair-rc; fi
-        [ "$rc" = 0 ] || exit "$rc"
+        [ "$rc" = 0 ] || { echo "https://$2: no answer" >&2; exit "$rc"; }
         while [ $# -gt 0 ]; do [ "$1" = --out ] && echo "{\"name\":\"home\"}" > "$2"; shift; done ;;
     plan) cat '"$T"'/plan ;;
 esac'
-fake jexec 'echo "jexec $*" >> '"$T"'/calls; echo "books: 10 %" >&2; exit $(cat '"$T"'/run-rc 2>/dev/null || echo 0)'
+fake jexec 'echo "jexec $*" >> '"$T"'/calls; echo "books: 10 %" >&2; [ -f '"$T"'/run-report ] && cat '"$T"'/run-report; exit $(cat '"$T"'/run-rc 2>/dev/null || echo 0)'
 fake zfs 'cat '"$T"'/avail'
 fake pciconf 'cat '"$T"'/pci 2>/dev/null'
 fake sysctl 'echo 17179869184'
@@ -63,7 +63,7 @@ INTEL_IGPU="vgapci0@pci0:0:2:0: class=0x030000 rev=0x0c hdr=0x00 vendor=0x8086 d
     class      = display
     subclass   = VGA"
 reset() {
-    rm -rf "$T/calls" "$T/q" "$T/found" "$T/check-rc" "$T/pair-rc" "$T/run-rc" "$T/state" "$T/console" "$T/answers" "$T/sync"
+    rm -rf "$T/run-report" "$T/calls" "$T/q" "$T/found" "$T/check-rc" "$T/pair-rc" "$T/run-rc" "$T/state" "$T/console" "$T/answers" "$T/sync"
     printf '{"url":"https://192.0.2.9","name":"home","version":"1","sync":1}\n' > "$T/found"
     printf 'kind\tbooks\t%s\t2\nkind\tmodels\t%s\t1\nmodel\tchat\t%s\tchat/qwen-3b.gguf\nkind\twiki\t0\t5\n' \
         $((2 * GIB)) $((2 * GIB)) $((2 * GIB)) > "$T/plan"
@@ -152,6 +152,21 @@ check "answers_no_dialog" "$(calls bsddialog)" "0"
 check "answers_paired" "$(calls 'rustmad-sync pair 192.0.2.9 ABCD-2345')" "1"
 check "answers_install" "$(calls "^install --answers=$T/answers --sync-peer-file=$T/sync/peer.json")" "1"
 check "answers_kinds" "$(grep '^jexec' "$T/calls")" "jexec -U rustmad rustmad-sync rustmad-sync run --config /usr/local/etc/rustmad/sync.toml --first --kinds books,maps"
+
+# Unattended (answers file): the pairing result is on the console (the serial line), with the reason.
+reset; printf 'LANG=en\nSYNC_PEER=192.0.2.9\nSYNC_CODE=ABCD-2345\n' > "$T/answers"; echo 3 > "$T/pair-rc"
+fb
+check "answers_pair_failed_console" "$(grep -c 'pairing with 192.0.2.9 failed: https://192.0.2.9: no answer' "$T/console")" "1"
+check "answers_pair_failed_installs" "$(grep '^install' "$T/calls")" "install --answers=$T/answers"
+# A failed migration: the message is on the console too.
+reset; printf 'LANG=en\nSYNC_PEER=192.0.2.9\nSYNC_CODE=ABCD-2345\n' > "$T/answers"; echo 1 > "$T/run-rc"
+fb
+check "answers_migration_stopped_console" "$(grep -c 'Migration stopped' "$T/console")" "1"
+# The reason is the error of the run report (JSON on stdout), not a line of its brackets.
+reset; printf 'LANG=en\nSYNC_PEER=192.0.2.9\nSYNC_CODE=ABCD-2345\n' > "$T/answers"; echo 1 > "$T/run-rc"
+printf '{\n  "kinds": [\n    {\n      "kind": "books",\n      "copied": 1\n    }\n  ],\n  "error": "index: peer: HTTP 502 Bad Gateway"\n}\n' > "$T/run-report"
+fb
+check "migration_stopped_reason" "$(grep -c 'Migration stopped: index: peer: HTTP 502 Bad Gateway;' "$T/console")" "1"
 
 # SYNC_PEER=auto at first boot: no search, no pairing, the normal install.
 reset; printf 'LANG=en\nSYNC_PEER=auto\nSYNC_CODE=ABCD-2345\n' > "$T/answers"

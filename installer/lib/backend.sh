@@ -50,8 +50,26 @@ backend_record() {
     grep -qxF "$1" "$_f" 2>/dev/null || printf '%s\n' "$1" | as_root tee -a "$_f" >/dev/null
 }
 
+_pending_file() { printf '%s/pending\n' "${RUSTMAD_STATE_DIR:-/var/db/rustmad-installer}"; }
+
+# backend_pending <env> — the environment is being set up; backend_ready <env> — it is set up.
+# An environment still pending at the next run is half-made (a template failed, the power went off).
+backend_pending() {
+    _f=$(_pending_file)
+    as_root mkdir -p "$(dirname "$_f")"
+    grep -qxF "$1" "$_f" 2>/dev/null || printf '%s\n' "$1" | as_root tee -a "$_f" >/dev/null
+}
+backend_ready() {
+    _f=$(_pending_file)
+    [ -f "$_f" ] || return 0
+    # shellcheck disable=SC2016 # the inner sh expands $1 and $2
+    as_root sh -c 'grep -vxF "$1" "$2" > "$2.new"; mv "$2.new" "$2"' _ "$1" "$_f"
+}
+backend_is_pending() { grep -qxF "$1" "$(_pending_file)" 2>/dev/null; }
+
 # backend_forget <env> — drop the record after removal.
 backend_forget() {
+    backend_ready "$1"
     _f=$(_created_file)
     [ -f "$_f" ] || return 0
     # The journal belongs to root (as_root): replace it whole under as_root.

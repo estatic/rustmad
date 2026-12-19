@@ -64,7 +64,7 @@ check "status_absent" "$(backend_status rustmad-nope)" "absent"
 
 backend_create rustmad-kiwix
 check "base_cached" "$(grep -c '^fetch ' "$CALLS")" "2"
-check "second_epair_unit" "$(grep -c 'epair52b' "$RUSTMAD_JAIL_CONF_DIR/rustmad-kiwix.conf")" "1"
+check "second_epair_unit" "$(grep -c 'vnet.interface = "epair52b"' "$RUSTMAD_JAIL_CONF_DIR/rustmad-kiwix.conf")" "1"
 check "list" "$(backend_list | tr '\n' ' ')" "rustmad-kiwix rustmad-qdrant "
 
 backend_start rustmad-qdrant
@@ -103,4 +103,33 @@ check "base_txz_local_unpacked" "$(grep -c "^tar -xf $TMP/local-base.txz -C $RUS
 : > "$CALLS"
 check "base_txz_missing_dies" "$( (RUSTMAD_BASE_TXZ=$TMP/none.txz backend_create rustmad-none) 2>&1 >/dev/null | grep -c "RUSTMAD_BASE_TXZ $TMP/none.txz is missing")" "1"
 check "base_txz_missing_creates_nothing" "$(grep -c '^zfs create' "$CALLS")" "0"
+# Just after the jail stops its dataset can be busy for a moment: the destroy is tried again.
+printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-busy) >/dev/null 2>&1
+: > "$CALLS"; rm -f "$TMPDIR/zfs.busy"
+log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }
+if [ "$1" = destroy ]; then n=$(cat "$TMPDIR/zfs.busy" 2>/dev/null || echo 0); echo $((n + 1)) > "$TMPDIR/zfs.busy"; [ "$n" -ge 2 ] || { echo "dataset is busy" >&2; exit 1; }; fi; exit 0'
+check "destroy_busy_retried" "$( (backend_destroy rustmad-busy) >/dev/null 2>&1; echo $?) $(grep -c '^zfs destroy -r zroot/rustmad/busy' "$CALLS")" "0 3"
+# A dying jail (its TCP connections close slowly) keeps the dataset busy for minutes: the last
+# try unmounts it by force.
+log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }
+[ "$1 $2 $3" = "destroy -r -f" ] && exit 0; [ "$1" = destroy ] && { echo "dataset is busy" >&2; exit 1; }; exit 0'
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-dying) >/dev/null 2>&1
+: > "$CALLS"
+check "destroy_dying_forced" "$( (backend_destroy rustmad-dying) >/dev/null 2>&1; echo $?) $(grep -c '^zfs destroy -r -f zroot/rustmad/dying' "$CALLS")" "0 1"
+
+# The same environment name gets the same MAC: a re-made jail keeps its DHCP lease (dnsmasq
+# gives rustmad-core 10.77.0.10 only while no other MAC holds that lease).
+log_fake zfs '[ "$1" = list ] && { case "$*" in *zroot/rustmad/*) exit 0 ;; esac; exit 1; }; exit 0'
+printf 'jail_enable=NO\njail_list=\n' > "$TMP/hostrc"
+mac() { sed -n 's/.*ifconfig epair[0-9]*b ether \([0-9a-f:]*\)";$/\1/p' "$RUSTMAD_JAIL_CONF_DIR/$1.conf"; }
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-core) >/dev/null 2>&1
+m1=$(mac rustmad-core)
+(backend_destroy rustmad-core) >/dev/null 2>&1
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-core) >/dev/null 2>&1
+(RUSTMAD_BASE_TXZ=$TMP/local-base.txz backend_create rustmad-llm) >/dev/null 2>&1
+check "mac_local_unicast" "$(printf '%s' "$m1" | grep -cE '^02:72:6d(:[0-9a-f]{2}){3}$')" "1"
+check "mac_same_name_same" "$(mac rustmad-core)" "$m1"
+check "mac_other_name_other" "$([ "$(mac rustmad-llm)" != "$m1" ] && echo yes)" "yes"
+
 finish

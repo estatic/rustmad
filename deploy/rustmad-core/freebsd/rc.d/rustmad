@@ -30,7 +30,7 @@ rustmad_bin="/usr/local/bin/rustmad-core"
 command="/usr/sbin/daemon"
 # rc.subr sets the user (${name}_user → su); daemon -u with -r breaks restart.
 # The pidfile holds the pid of the supervising daemon(8) (-P), so procname is not set.
-command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_bin} ${rustmad_config}"
+command_args="-f -r -P ${pidfile} -S -T ${name} ${rustmad_bin} ${rustmad_config}"
 
 start_precmd="${name}_precmd"
 

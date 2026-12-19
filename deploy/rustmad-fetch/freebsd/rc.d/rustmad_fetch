@@ -28,7 +28,7 @@ load_rc_config $name
 pidfile="/var/run/${name}.pid"
 rustmad_fetch_bin="/usr/local/bin/rustmad-fetch"
 command="/usr/sbin/daemon"
-command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_fetch_bin} ${rustmad_fetch_config}"
+command_args="-f -r -P ${pidfile} -S -T ${name} ${rustmad_fetch_bin} ${rustmad_fetch_config}"
 
 start_precmd="${name}_precmd"
 

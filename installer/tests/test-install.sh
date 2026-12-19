@@ -223,6 +223,12 @@ check "mesh_core_token_both_jails" "$(grep -c "mesh-core.token 6[04]0" "$TMP/jex
 check "mesh_core_section" "$(grep -c 'token_file = "/usr/local/etc/rustmad/mesh-core.token"' "$TMP/jexec.log")" "1"
 check "mesh_hosts_line" "$(grep -c 'rustmad.home' "$TMP/jexec.log" | awk '{print ($1 > 0)}')" "1"
 check "mesh_started" "$(grep -c 'service rustmad_mesh start' "$TMP/jexec.log")" "1"
+# A re-made core has an empty component registry: its components are made again too.
+echo rustmad-core >> "$RUSTMAD_STATE_DIR/pending"
+MESH_NODE_URL=http://10.0.0.5 $I --yes --backend=mock --services=core,mesh --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
+check "core_remade_exit" "$?" "0"
+check "core_remade_components_too" "$(grep '^backend_destroy' "$RUSTMAD_MOCK_LOG" | cut -d' ' -f2 | tr '\n' ' ')" "rustmad-core rustmad-mesh "
+check "core_remade_mesh_provisioned" "$(grep -c '^rustmad-mesh ' "$PROV")" "2"
 reset
 MESH_NODE_URL='http://x" y' $I --yes --backend=mock --services=core,mesh --provider-url=http://10.9.9.9:11434 > "$TMP/out" 2>&1
 check "mesh_bad_node_url_exit_2" "$?" "2"
@@ -302,5 +308,22 @@ check "models_swapped_exit" "$?" "0"
 check "models_swapped_unmounted" "$(grep -c '^umount .*/rustmad-core/var/db/rustmad/models$' "$TMP/mount.log")" "1"
 check "models_swapped_gone" "$(grep -c '^/swapped ' "$TMP/mounted")" "0"
 check "models_swapped_not_journaled" "$(cat "$RUSTMAD_STATE_DIR/shares" 2>/dev/null | grep -c 'rustmad-llm/models')" "0"
+
+
+# A template that failed leaves a half-made environment: the next run makes it again (first
+# boot of the OS image re-runs the installer), it does not reuse it.
+reset
+kp=$RUSTMAD_DEPLOY/kiwix/freebsd/provision.sh
+cp "$kp" "$TMP/kiwix-ok.sh"
+printf '#!/bin/sh\necho "kiwix-broken" >> "%s"\nexit 1\n' "$PROV" > "$kp"
+$I --yes --backend=mock --index=disk --services=kiwix > /dev/null 2>&1
+check "half_made_first_fails" "$?" "1"
+cp "$TMP/kiwix-ok.sh" "$kp"
+$I --yes --backend=mock --index=disk --services=kiwix > "$TMP/out" 2>&1
+check "half_made_rerun_exit" "$?" "0"
+check "half_made_destroyed" "$(grep -c '^backend_destroy rustmad-kiwix' "$RUSTMAD_MOCK_LOG")" "1"
+check "half_made_provisioned_again" "$(grep -c '^kiwix JAIL=' "$PROV")" "1"
+$I --yes --backend=mock --index=disk --services=kiwix > /dev/null 2>&1
+check "done_env_reused" "$(grep -c '^backend_destroy rustmad-kiwix' "$RUSTMAD_MOCK_LOG") $(grep -c '^kiwix JAIL=' "$PROV")" "1 1"
 
 finish

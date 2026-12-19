@@ -11,6 +11,9 @@ cat > "$T/install.sh" <<F
 #!/bin/sh
 echo "install \$* IMAGE=\${RUSTMAD_IMAGE:-} BACKEND=\${RUSTMAD_BACKEND:-}" >> "$T/calls"
 echo "installer step: jails"
+echo "\$PATH" > "$T/path"
+# A service the installer starts may keep its stdout (daemon without -f).
+[ ! -f "$T/hold-stdout" ] || sleep 20 &
 n=\$(cat "$T/fail-left" 2>/dev/null || echo 0)
 if [ "\$n" -gt 0 ]; then echo \$((n - 1)) > "$T/fail-left"; echo "boom: jail failed"; exit 1; fi
 exit 0
@@ -37,6 +40,31 @@ check "firstboot_done_line" "$(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "
 # so a stuck install shows where it stands.
 check "firstboot_answers_output_console" "$(grep -c '^installer step: jails$' "$T/console") $(grep -c '^installer step: jails$' "$T/fb.log")" "1 1"
 check "firstboot_answers_start_console" "$(grep -c '^rustmad: installing with the answers file' "$T/console")" "1"
+# A process left with the installer stdout does not stop the first boot.
+reset; echo 'LANG=en' > "$T/answers"; : > "$T/hold-stdout"
+s0=$(date +%s); run < /dev/null > "$T/out" 2>&1; s1=$(date +%s)
+rm -f "$T/hold-stdout"
+check "firstboot_held_stdout_ends" "$([ $((s1 - s0)) -lt 15 ] && echo yes) $(grep -c '^RUSTMAD-INSTALL-DONE$' "$T/console")" "yes 1"
+# Every machine of the image is named freebsd; pairing refuses two nodes with one name: the
+# first boot gives the machine a name of its own, once.
+mkdir -p "$T/fbin"
+cat > "$T/fbin/hostname" <<F
+#!/bin/sh
+if [ "\$#" = 0 ] || [ "\$1" = -s ]; then cat "$T/hn"; else echo "\$1" > "$T/hn"; fi
+F
+printf '#!/bin/sh\necho "sysrc $*" >> "%s/sysrc.log"\n' "$T" > "$T/fbin/sysrc"
+chmod +x "$T/fbin/hostname" "$T/fbin/sysrc"
+reset; echo 'LANG=en' > "$T/answers"; echo freebsd > "$T/hn"; rm -f "$T/sysrc.log"
+PATH="$T/fbin:$PATH" run < /dev/null > "$T/out" 2>&1
+check "firstboot_own_hostname" "$(grep -cE '^rustmad-[0-9a-f]{6}$' "$T/hn") $(grep -cE '^sysrc hostname=rustmad-[0-9a-f]{6}$' "$T/sysrc.log")" "1 1"
+reset; echo 'LANG=en' > "$T/answers"; echo home1 > "$T/hn"; rm -f "$T/sysrc.log"
+PATH="$T/fbin:$PATH" run < /dev/null > "$T/out" 2>&1
+check "firstboot_keeps_given_hostname" "$(cat "$T/hn") $([ -f "$T/sysrc.log" ] && echo changed || echo kept)" "home1 kept"
+# rc(8) starts it with PATH=/sbin:/bin:/usr/sbin:/usr/bin: the installer and jexec need the
+# packages in /usr/local (mosquitto_passwd, indexinfo of the pkg scripts).
+reset; echo 'LANG=en' > "$T/answers"
+PATH=/sbin:/bin:/usr/sbin:/usr/bin run < /dev/null > "$T/out" 2>&1
+check "firstboot_path_has_local" "$(tr ':' '\n' < "$T/path" | grep -cx '/usr/local/s\{0,1\}bin')" "2"
 
 reset
 run < /dev/null > "$T/out" 2>&1

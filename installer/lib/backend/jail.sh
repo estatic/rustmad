@@ -76,8 +76,12 @@ backend_create() {
     as_root zfs create -p -o mountpoint="$_p" "$(_dataset "$1")" || die 1 "jail: could not create the dataset $(_dataset "$1")"
     as_root mkdir -p "$_p/etc"
     as_root tar -xf "$_base" -C "$_p" || die 1 "jail: could not unpack base.txz into $_p"
-    as_root cp /etc/resolv.conf "$_p/etc/resolv.conf"
+    # The jail gets DNS by DHCP too; an offline host may have no resolv.conf.
+    [ ! -f /etc/resolv.conf ] || as_root cp /etc/resolv.conf "$_p/etc/resolv.conf"
     as_root sysrc -f "$_p/etc/rc.conf" "ifconfig_epair${_u}b=SYNCDHCP" sendmail_enable=NONE >/dev/null
+    # A MAC from the name (locally administered): a re-made jail keeps its DHCP lease, so
+    # dnsmasq gives it its fixed address again (rustmad-core: 10.77.0.10).
+    _mac=$(printf '%s' "$1" | cksum | awk '{ n = $1; printf "02:72:6d:%02x:%02x:%02x", int(n / 65536) % 256, int(n / 256) % 256, n % 256 }')
     as_root mkdir -p "$RUSTMAD_JAIL_CONF_DIR"
     as_root tee "$(_conf "$1")" >/dev/null <<CONF
 $1 {
@@ -87,6 +91,7 @@ $1 {
     vnet.interface = "epair${_u}b";
     exec.prestart = "/sbin/ifconfig epair${_u} create up";
     exec.prestart += "/sbin/ifconfig $_br addm epair${_u}a";
+    exec.prestart += "/sbin/ifconfig epair${_u}b ether $_mac";
     exec.created = "/sbin/devfs -m $_p/dev rule apply path bpf* unhide";
     exec.start = "/bin/sh /etc/rc";
     exec.stop = "/bin/sh /etc/rc.shutdown";
@@ -145,7 +150,18 @@ backend_destroy() {
         */rustmad/?*)
             # No dataset (creation interrupted) — nothing to remove.
             if zfs list -H -o name "$_ds" >/dev/null 2>&1; then
-                as_root zfs destroy -r "$_ds" || die 1 "jail: could not remove the dataset $_ds"
+                # Just after the jail stops the dataset can be busy for a moment: try again. A
+                # dying jail (its TCP connections close slowly) keeps it busy for minutes: the
+                # last try unmounts it by force (our own dataset: backend_guard above).
+                _try=0
+                until as_root zfs destroy -r "$_ds"; do
+                    _try=$((_try + 1))
+                    if [ "$_try" -ge 3 ]; then
+                        as_root zfs destroy -r -f "$_ds" || die 1 "jail: could not remove the dataset $_ds"
+                        break
+                    fi
+                    sleep "${RUSTMAD_POLL_SECS:-2}"
+                done
             fi
             # An empty mount point stays in the parent dataset.
             as_root rmdir "$(_path "$1")" 2>/dev/null || true

@@ -28,7 +28,7 @@ load_rc_config $name
 pidfile="/var/run/${name}.pid"
 rustmad_mesh_bin="/usr/local/bin/rustmad-mesh"
 command="/usr/sbin/daemon"
-command_args="-r -P ${pidfile} -S -T ${name} ${rustmad_mesh_bin} ${rustmad_mesh_config}"
+command_args="-f -r -P ${pidfile} -S -T ${name} ${rustmad_mesh_bin} ${rustmad_mesh_config}"
 
 start_precmd="${name}_precmd"
 

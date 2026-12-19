@@ -465,6 +465,21 @@ do_install() {
         _ex=$(find_existing "$_s") || exit 1
         # --no-reuse: only our own environment rustmad-<svc> counts as existing.
         [ "$opt_reuse" = 0 ] && [ "$_ex" != "$(svc_env "$_s")" ] && _ex=""
+        # Our own half-made environment (the last run stopped in its setup): make it again.
+        if [ -n "$_ex" ] && [ "$_ex" = "$(svc_env "$_s")" ] && backend_is_pending "$_ex"; then
+            log "service $_s: $_ex is half-made (the last install stopped): it is made again"
+            # The components are registered in the core (its registry goes with it): they
+            # are made again after it (they come later in the order).
+            if [ "$_s" = core ]; then
+                for _d in fetch maps mesh sync assistant; do
+                    _de=$(svc_env "$_d")
+                    [ "$(backend_status "$_de")" = absent ] || backend_pending "$_de"
+                done
+            fi
+            case $_s in kiwix | core | fetch | maps | llm | sync) unshare_library "$_ex" ;; esac
+            backend_destroy "$_ex"
+            _ex=""
+        fi
         if [ -n "$_ex" ] && ui_yesno "The service $_s already exists ($_ex). Reuse it?" yes; then
             ENV_NAME=$_ex
             _new=0
@@ -474,6 +489,7 @@ do_install() {
             # The core build and the LLM model do not fit into the Sylve 2 GiB limit — no limits.
             case $_s in core | llm) SYLVE_LIMITS=false ;; *) SYLVE_LIMITS=true ;; esac
             export SYLVE_LIMITS
+            backend_pending "$ENV_NAME"
             backend_create "$ENV_NAME"
             backend_start "$ENV_NAME"
             _new=1
@@ -503,6 +519,7 @@ do_install() {
             mesh) [ "$_new" = 1 ] && install_mesh ;;
             sync) [ "$_new" = 1 ] && install_sync ;;
         esac
+        [ "$_new" = 1 ] && backend_ready "$ENV_NAME"
         REPORT="$REPORT$(printf '%-12s %-20s %s:%s %s' "$_s" "$ENV_NAME" "$_addr" "$(svc_port "$_s")" "$([ "$_new" = 1 ] && echo created || echo reused)")
 "
     done
@@ -731,7 +748,8 @@ install_sync() {
         echo 'token_file = "/usr/local/etc/rustmad/sync.token"'
         echo 'data_dir = "/var/db/rustmad-sync"'
         echo 'peer_file = "/var/db/rustmad-sync/peer.json"'
-        echo "core_url = \"http://$_ca:8090\""
+        # The core listens on 127.0.0.1: its sync API through the proxy gate (default-https.conf.in).
+        echo "core_url = \"http://$_ca:8091\""
         echo 'core_token_file = "/usr/local/etc/rustmad/sync-core.token"'
         [ -n "$_wv" ] && echo "wiki_url = \"http://$(addr_of "$_wv"):8080\""
         if [ -n "$_mv" ]; then
